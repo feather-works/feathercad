@@ -1,0 +1,51 @@
+# Gera o .deb e o .tar.gz do Linux dentro de um Debian 12 (glibc 2.36), para o
+# pacote rodar no Ubuntu 22.04+, Debian 12+, Mint 21+ e Fedora. Compilado numa
+# máquina nova, o binário pedia a glibc 2.43 e não abria no Debian 13 nem no Mint 22.
+# O .tar.gz (o que o FeatherWorks Launcher baixa) sai do .deb pelo scripts/tar-linux.sh.
+name: Linux
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/workflows/linux.yml', 'scripts/tar-linux.sh', 'src-tauri/**']
+
+jobs:
+  pacote:
+    runs-on: ubuntu-latest
+    container: debian:12
+    steps:
+      - name: Ferramentas
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends gcc g++ make libc6-dev curl ca-certificates git binutils dpkg-dev file \
+            pkg-config libssl-dev libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev xdg-utils
+          curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+          apt-get install -y nodejs
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --target wasm32-unknown-unknown
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@v4
+
+      - name: Compilar o .deb (Tauri)
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: 0
+        run: |
+          npm ci
+          npx tauri build --bundles deb
+
+      - name: Montar o .tar.gz e conferir a glibc mínima
+        run: |
+          mkdir -p saida
+          deb=$(find src-tauri/target/release/bundle/deb -name '*.deb' | head -1)
+          cp "$deb" saida/feathercad-linux-amd64.deb
+          sh scripts/tar-linux.sh saida/feathercad-linux-amd64.deb saida
+          maior=$(objdump -T src-tauri/target/release/feathercad | grep -o 'GLIBC_2\.[0-9]*' | sort -V | tail -1)
+          echo "glibc mínima: $maior"; dpkg-deb -f saida/feathercad-linux-amd64.deb Depends
+          [ "$(printf '%s\nGLIBC_2.36\n' "$maior" | sort -V | tail -1)" = GLIBC_2.36 ]
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pacote-linux
+          path: saida/
