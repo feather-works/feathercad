@@ -21,6 +21,10 @@ serde_json = "1"
 # As imagens do desenho (raster por baixo dos traços).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tiff"] }
 
+# A data da página inicial no fuso do sistema (`localtime_r`); já vem junto de outras dependências.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [profile.release]
 opt-level = 3
 lto = true

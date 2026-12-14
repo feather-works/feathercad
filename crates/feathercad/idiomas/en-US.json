@@ -693,7 +693,9 @@
       "lista": "List",
       "grade": "Thumbnails"
     },
-    "tirarDaLista": "Remove from list"
+    "tirarDaLista": "Remove from list",
+    "meses": "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",
+    "dataHora": "{mes} {dia}, {ano}, {hora}"
   },
   "confirmar": {
     "titulo": "Unsaved changes",
@@ -1141,7 +1143,7 @@
       "estadoOk": "found",
       "estadoFalta": "not found",
       "encontrado": "Ready to use. The button checks that it answers.",
-      "naoEncontrado": "Not built yet. Run `npm run mcp:build` inside the feathercad folder (the command below already uses the expected path).",
+      "naoEncontrado": "Not built yet. Run `cargo build --release --manifest-path crates/feathercad-mcp/Cargo.toml` inside the feathercad folder (the command below already uses the expected path).",
       "semApp": "This window is the browser: the path below is only a template. Replace it with the path of the `feathercad-mcp` program.",
       "caminhoGenerico": "<path>/feathercad-mcp",
       "claude": "Claude Code",

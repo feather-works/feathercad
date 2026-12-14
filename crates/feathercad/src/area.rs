@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 
 use pelicano::{
-    Border, Captured, Color, CursorIcon, Event, FillRule, Font, Modifiers, MouseButton, Path, PathBuilder, Point, Program, Rect, Renderer,
+    Border, Captured, Color, CursorIcon, Event, FillRule, Font, LineCap, LineJoin, Modifiers, MouseButton, Path, PathBuilder, Point, Program, Rect, Renderer,
     Size, Stroke, Theme, Transform,
 };
 
@@ -62,6 +62,18 @@ impl Cores {
             }
         }
     }
+}
+
+/// Ponta e junção redondas: o pelicano só manda à GPU o traço assim (de cor opaca); o resto ele rasteriza na CPU a cada
+/// repintura — o desenho inteiro a cada movimento do mouse. Numa linha de 1 px não se vê a diferença.
+fn traco_na_gpu(largura: f32) -> Stroke {
+    Stroke::new(largura).cap(LineCap::Round).join(LineJoin::Round)
+}
+
+/// `c` já misturada com o `fundo` (opaco): a mesma cor na tela, mas opaca — e o traço opaco vai à GPU.
+fn sobre(c: Color, fundo: Color) -> Color {
+    let m = |a: f32, b: f32| a * c.a + b * (1.0 - c.a);
+    Color::rgb(m(c.r, fundo.r), m(c.g, fundo.g), m(c.b, fundo.b))
 }
 
 fn cor(c: u32) -> Color {
@@ -133,7 +145,7 @@ impl Cena {
             r.fill_path(p, *c, FillRule::EvenOdd);
         }
         for (c, e, p) in &self.tracos {
-            r.stroke_path(p, &Stroke::new(*e), *c);
+            r.stroke_path(p, &traco_na_gpu(*e), *c);
         }
         let mut prontos = self.textos_prontos.borrow_mut();
         let textos = prontos.get_or_insert_with(|| self.textos.iter().filter_map(|t| contorno_do_texto(r, t)).collect());
@@ -293,7 +305,8 @@ where
         r.fill_quad(b, Some(&pelicano::Background::Color(self.cores.fundo)), Border::default(), None);
         r.push_transform(Transform::translate(b.x, b.y));
         for (principal, p) in &self.cena.grade {
-            r.stroke_path(p, &Stroke::new(1.0), if *principal { self.cores.grade_principal } else { self.cores.grade });
+            let c = if *principal { self.cores.grade_principal } else { self.cores.grade };
+            r.stroke_path(p, &traco_na_gpu(1.0), sobre(c, self.cores.fundo));
         }
         if let Some(p) = &self.cena.pontos {
             r.fill_path(p, self.cores.ponto, FillRule::NonZero);

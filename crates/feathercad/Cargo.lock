@@ -1201,6 +1201,7 @@ dependencies = [
  "feathercad-mcp",
  "feathercad-ponte",
  "image",
+ "libc",
  "pelicano",
  "rfd",
  "serde",

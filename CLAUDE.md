@@ -1,14 +1,17 @@
 # FeatherCAD — instruções de trabalho
 
-**Repositório próprio desde 16/11/2026:** `feather-works/feathercad` (pasta `GitHub/feathercad`). Saiu do FeatherOffice; a pasta `FeatherOffice/feathercad` não existe mais. Não há `Cargo.toml` na raiz: cada crate em `crates/` e o `src-tauri/` compilam em separado.
+**Repositório próprio desde 16/11/2026:** `feather-works/feathercad` (pasta `GitHub/feathercad`). Saiu do FeatherOffice; a pasta `FeatherOffice/feathercad` não existe mais. Não há `Cargo.toml` na raiz: cada crate em `crates/` compila em separado.
 
-**Direção atual — 17/11/2026: interface em Rust no pelicano** (o Iced foi apagado da suíte em 02/11/2026).
+**Direção atual — tudo em Rust, interface no pelicano (o app Tauri foi apagado em 14/12/2026)** (o Iced foi apagado da suíte em 02/11/2026).
 
 ## ⚠ EM ANDAMENTO (17/11/2026): interface no pelicano — `crates/feathercad` — RETOMAR DAQUI
 
-Pedido do usuário: "passa tudo para Rust usando pelicano". O app Tauri (`src/` TypeScript + `src-tauri/`) **continua
-existindo até o novo ter tudo**; só então apagar os dois (e mover `src/idiomas/*.json` para dentro do crate, hoje lidos
-por `include_str!("../../../src/idiomas/…")`).
+Pedido do usuário: "passa tudo para Rust usando pelicano". **Feito em 14/12/2026 (pedido do usuário: "tem que fazer tudo
+em Rust"):** o app Tauri/TypeScript foi apagado (`src/`, `src-tauri/`, `index.html`, `package*.json`, `test/`, o `.wasm` da
+ponte); os textos estão em `crates/feathercad/idiomas/*.json`, os ícones em `crates/feathercad/icones/`. Release v0.2.0
+é a primeira só em Rust. **Pacote Linux:** `scripts/deb-linux.sh` (podman, Ubuntu 22.04 → glibc 2.35; compilar na
+máquina daqui, glibc 2.43, dá binário que não abre em Debian 12/Ubuntu 22.04/Mint) e `.github/workflows/linux.yml`
+(tag `v*` → anexa `.deb`/`.tar.gz` à release); os dois chamam `scripts/empacotar-linux.sh`.
 - Arquitetura: a casca fala com o motor **só pela `Ponte`** (`motor.rs`, mesmo contrato JSON do `src/ponte/index.ts`);
   o desenho vem do `quadro` FCQ1 (`quadro.rs`, decodificador com teste contra o motor) e é pintado em `area.rs` (um
   `pelicano::Program`: caminhos montados uma vez por quadro, um por cor/espessura; contornos dos textos guardados na
@@ -32,11 +35,9 @@ por `include_str!("../../../src/idiomas/…")`).
   zoom suave (eram da webview); data da página inicial em UTC (sem fuso). **Defeito visto 2×, intermitente:** o pelicano
   desenhou texto errado num campo ("drag", "> e L") com DXF cheio de textos — o valor real estava certo; suspeita no
   cache/atlas de glifos do pelicano; não reproduziu ao repetir.
-- **Para trocar de vez:** testar no uso real (Linux e Windows), depois apagar `src/`, `src-tauri/`, `index.html`,
-  `package*.json`, `vite.config.ts`, `test/` e mover `src/idiomas/*.json` para o crate.
 - Rodar: `cargo run --release --manifest-path crates/feathercad/Cargo.toml [desenho.dxf]`.
 
-Inventário anterior (abaixo) registra funcionalidades do app Tauri; não presumir que já existem no pelicano.
+Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); não presumir que já existem no pelicano.
 
 ## Auditoria de 19/11/2026 (corrigido)
 

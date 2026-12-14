@@ -1,4 +1,4 @@
-//! Os textos da interface na língua escolhida, dos mesmos arquivos que o TypeScript usava (`src/idiomas/<código>.json`),
+//! Os textos da interface na língua escolhida, de `idiomas/<código>.json` (antes em `src/idiomas`, do app TypeScript),
 //! com o pt-BR (a referência) preenchendo o que a língua não traduziu. Nenhum texto de interface no código.
 
 use std::collections::BTreeMap;
@@ -7,8 +7,8 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 const REFERENCIA: &str = "pt-BR";
-const TEXTOS: [(&str, &str); 2] = [("pt-BR", include_str!("../../../src/idiomas/pt-BR.json")), ("en-US", include_str!("../../../src/idiomas/en-US.json"))];
-const COMANDOS: [(&str, &str); 2] = [("pt-BR", include_str!("../../../src/idiomas/comandos.pt-BR.json")), ("en-US", include_str!("../../../src/idiomas/comandos.en-US.json"))];
+const TEXTOS: [(&str, &str); 2] = [("pt-BR", include_str!("../idiomas/pt-BR.json")), ("en-US", include_str!("../idiomas/en-US.json"))];
+const COMANDOS: [(&str, &str); 2] = [("pt-BR", include_str!("../idiomas/comandos.pt-BR.json")), ("en-US", include_str!("../idiomas/comandos.en-US.json"))];
 
 static ATUAL: OnceLock<(String, Value)> = OnceLock::new();
 static ESCOLHIDA: OnceLock<String> = OnceLock::new();

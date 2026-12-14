@@ -6,14 +6,21 @@ use std::path::PathBuf;
 
 use feather_ui::tema::*;
 use feathercad_io::inicio::ItemDeArquivo;
-use pelicano::{button, column, container, horizontal_space, mouse_area, row, scrollable, svg, text, Align, Border, Element, Font, Length, Style, Svg};
+use pelicano::{
+    button, column, container, horizontal_space, mouse_area, row, scrollable, svg, text, tooltip, Align, Border, Color, Element, Font, Length, Padding, Space, Status, Style, Svg, Theme,
+    TooltipPosition,
+};
 
 use crate::arquivos;
 use crate::idioma::t;
 
 #[derive(Debug, Clone)]
 pub enum MsgInicio {
+    /// `false` = Recentes; `true` = Projetos (a coluna das pastas).
+    Secao(bool),
     Navegar(Option<String>),
+    /// O mouse entrou numa linha/cartão (o caminho) ou saiu: mostra o ✕ e o realce só nela, como o `:hover` do TS.
+    Sobre(Option<String>),
     Visao(&'static str),
     Abrir(PathBuf),
     TirarRecente(String),
@@ -24,8 +31,12 @@ pub enum MsgInicio {
 }
 
 pub struct Inicio {
-    /// `None` = Recentes; `Some(pasta)` = um projeto.
+    /// Na seção Projetos (senão, Recentes).
+    pub secao_projetos: bool,
+    /// O projeto escolhido na seção Projetos.
     pub onde: Option<String>,
+    /// A linha (ou cartão) sob o mouse.
+    pub sobre: Option<String>,
     pub recentes: Vec<(ItemDeArquivo, u64)>,
     pub projetos: Vec<String>,
     pub da_pasta: Vec<ItemDeArquivo>,
@@ -36,7 +47,7 @@ pub struct Inicio {
 
 impl Inicio {
     pub fn novo() -> Inicio {
-        let mut i = Inicio { onde: None, recentes: Vec::new(), projetos: Vec::new(), da_pasta: Vec::new(), erro: None, miniaturas: HashMap::new() };
+        let mut i = Inicio { secao_projetos: false, onde: None, sobre: None, recentes: Vec::new(), projetos: Vec::new(), da_pasta: Vec::new(), erro: None, miniaturas: HashMap::new() };
         i.recarregar();
         i
     }
@@ -54,9 +65,10 @@ impl Inicio {
     }
 
     fn itens(&self) -> Vec<(&ItemDeArquivo, Option<u64>)> {
-        match &self.onde {
-            None => self.recentes.iter().map(|(i, em)| (i, Some(*em))).collect(),
-            Some(_) => self.da_pasta.iter().map(|i| (i, None)).collect(),
+        match (self.secao_projetos, &self.onde) {
+            (false, _) => self.recentes.iter().map(|(i, em)| (i, Some(*em))).collect(),
+            (true, Some(_)) => self.da_pasta.iter().map(|i| (i, None)).collect(),
+            (true, None) => Vec::new(),
         }
     }
 
@@ -70,91 +82,212 @@ impl Inicio {
     }
 
     pub fn view<'a, M: Clone + 'static>(&'a self, visao: &'a str, f: impl Fn(MsgInicio) -> M + Copy + 'a, novo: M, abrir: M, aviso: Option<&'a str>) -> Element<'a, M> {
-        let nav = |rotulo: String, ativo: bool, m: MsgInicio| button(text(rotulo).size(13)).width(Length::FILL).padding([7u16, 12]).style(estilo_botao_pequeno(ativo)).on_press(f(m));
-        let mut lateral = column![
-            button(text(format!("＋ {}", t("inicio.novo"))).size(13)).width(Length::FILL).padding([9u16, 12]).style(estilo_botao_primario).on_press(novo),
-            button(text(t("inicio.abrir")).size(13)).width(Length::FILL).padding([9u16, 12]).style(estilo_botao_secundario).on_press(abrir),
-            pelicano::Space::new(0, 12),
-            nav(t("inicio.navegacao.recentes"), self.onde.is_none(), MsgInicio::Navegar(None)),
-            text(t("inicio.navegacao.projetos")).size(11).color(COR_TEXTO_MUTED()),
+        let lateral = column![
+            container(text(t("app.nome")).size(14).font(Font::SEMIBOLD)).padding(Padding { top: 0.0, right: 18.0, bottom: 10.0, left: 18.0 }),
+            container(acao(t("inicio.abrir"), abrir)).padding([0u16, 18]),
+            container(acao(t("inicio.novo"), novo)).padding([0u16, 18]),
+            Space::new(0, 8),
+            column![nav(t("inicio.navegacao.recentes"), !self.secao_projetos, f(MsgInicio::Secao(false))), nav(t("inicio.navegacao.projetos"), self.secao_projetos, f(MsgInicio::Secao(true)))],
         ]
-        .spacing(6)
-        .width(230);
-        for p in &self.projetos {
-            let nome = std::path::Path::new(p).file_name().map_or_else(|| p.clone(), |n| n.to_string_lossy().into_owned());
-            let tirar = button(text("✕").size(11)).style(estilo_botao_pequeno(false)).on_press(f(MsgInicio::TirarProjeto(p.clone())));
-            lateral = lateral.push(row![nav(nome, self.onde.as_deref() == Some(p), MsgInicio::Navegar(Some(p.clone()))), pelicano::tooltip(tirar, t("inicio.projetos.remover"), pelicano::TooltipPosition::Right)].spacing(2).align(Align::Center));
+        .spacing(10)
+        .padding(Padding { top: 22.0, right: 0.0, bottom: 0.0, left: 0.0 });
+        let mut tela = row![container(lateral).width(220).height(Length::FILL).style(|_| Style::default().background(COR_CROMO())), linha_vertical()];
+        if self.secao_projetos {
+            tela = tela.push(self.coluna_de_projetos(f)).push(linha_vertical());
         }
-        lateral = lateral.push(button(text(t("inicio.projetos.adicionar")).size(12)).width(Length::FILL).style(estilo_botao_pequeno(false)).on_press(f(MsgInicio::AdicionarProjeto)));
-        let titulo = match &self.onde {
-            None => t("inicio.recentes.titulo"),
-            Some(p) => p.clone(),
+        let titulo = match (&self.onde, self.secao_projetos) {
+            (_, false) => t("inicio.recentes.titulo"),
+            (Some(p), true) => std::path::Path::new(p).file_name().map_or_else(|| p.clone(), |n| n.to_string_lossy().into_owned()),
+            (None, true) => t("inicio.projetos.titulo"),
         };
-        let visoes = row(["lista", "grade"].into_iter().map(|v| button(text(t(&format!("inicio.visao.{v}"))).size(12)).style(estilo_botao_pequeno(visao == v)).on_press(f(MsgInicio::Visao(v))).into())).spacing(2);
+        let visoes = row([("lista", "☰"), ("grade", "▦")].into_iter().map(|(v, simbolo)| {
+            let b = button(text(simbolo).size(15)).padding([4u16, 8]).style(estilo_visao(visao == v)).on_press(f(MsgInicio::Visao(v)));
+            tooltip(b, t(&format!("inicio.visao.{v}")), TooltipPosition::Bottom).into()
+        }))
+        .spacing(2);
         let itens = self.itens();
         let corpo: Element<'a, M> = if itens.is_empty() {
-            let vazio = match &self.onde {
-                None => "inicio.recentes.vazio",
-                Some(_) => "inicio.projetos.semDesenhos",
+            let vazio = match (&self.onde, self.secao_projetos) {
+                (_, false) => t("inicio.recentes.vazio"),
+                (Some(_), true) => t("inicio.projetos.semDesenhos"),
+                (None, true) if self.projetos.is_empty() => t("inicio.projetos.vazio"),
+                (None, true) => t("inicio.projetos.escolha"),
             };
-            text(t(vazio)).size(13).color(COR_TEXTO_MUTED()).into()
+            container(text(vazio).size(13).color(COR_TEXTO_MUTED())).padding([30u16, 4]).into()
         } else if visao == "grade" {
             self.grade(&itens, f)
         } else {
             self.lista(&itens, f)
         };
-        let mut direita = column![row![text(titulo).size(17).font(Font::SEMIBOLD), horizontal_space(), visoes].align(Align::Center), scrollable(corpo).height(Length::FILL)].spacing(14);
+        let mut conteudo = column![row![text(titulo).size(18), horizontal_space(), visoes].align(Align::Center), scrollable(corpo).height(Length::FILL)].spacing(14);
         if let Some(a) = aviso.or(self.erro.as_deref()) {
-            direita = direita.push(text(a.to_string()).size(12).color(COR_ERRO()));
+            conteudo = conteudo.push(text(a.to_string()).size(12).color(COR_ERRO()));
         }
-        container(row![lateral, container(direita).width(Length::FILL)].spacing(24).padding(28)).width(Length::FILL).height(Length::FILL).style(|_| Style::default().background(COR_FUNDO_JANELA())).into()
+        tela = tela.push(container(conteudo).width(Length::FILL).height(Length::FILL).padding(Padding { top: 22.0, right: 28.0, bottom: 0.0, left: 28.0 }));
+        container(tela).width(Length::FILL).height(Length::FILL).style(|_| Style::default().background(COR_FUNDO_JANELA())).into()
+    }
+
+    /// A coluna do meio na seção Projetos: as pastas, a escolhida marcada, e "Adicionar pasta".
+    fn coluna_de_projetos<'a, M: Clone + 'static>(&'a self, f: impl Fn(MsgInicio) -> M + Copy + 'a) -> Element<'a, M> {
+        let mut lista = column![];
+        for p in &self.projetos {
+            let nome = std::path::Path::new(p).file_name().map_or_else(|| p.clone(), |n| n.to_string_lossy().into_owned());
+            let ativo = self.onde.as_deref() == Some(p);
+            let sob = self.sobre.as_deref() == Some(p);
+            let mut linha = row![barra(ativo, 32.0), text(nome).size(13).width(Length::FILL).ellipsis()].spacing(15).align(Align::Center);
+            if sob {
+                let tirar = button(text("✕").size(11).color(COR_TEXTO_MUTED())).padding([0u16, 6]).style(estilo_mini).on_press(f(MsgInicio::TirarProjeto(p.clone())));
+                linha = linha.push(tooltip(tirar, t("inicio.projetos.remover"), TooltipPosition::Right));
+            }
+            let fundo = if ativo || sob { Some(COR_PAINEL()) } else { None };
+            let celula = container(linha).width(Length::FILL).padding(Padding { top: 0.0, right: 8.0, bottom: 0.0, left: 0.0 }).style(move |_| fundo.map_or_else(Style::default, |c| Style::default().background(c)));
+            lista = lista.push(mouse_area(celula).on_press(f(MsgInicio::Navegar(Some(p.clone())))).on_enter(f(MsgInicio::Sobre(Some(p.clone())))).on_exit(f(MsgInicio::Sobre(None))));
+        }
+        let mais = button(text(t("inicio.projetos.adicionar")).size(13).color(COR_TEXTO_MUTED())).width(Length::FILL).padding([6u16, 10]).style(estilo_acao).on_press(f(MsgInicio::AdicionarProjeto));
+        let coluna = column![
+            container(text(t("inicio.projetos.titulo")).size(18)).padding(Padding { top: 0.0, right: 18.0, bottom: 12.0, left: 18.0 }),
+            scrollable(lista).height(Length::Shrink),
+            container(mais).padding([10u16, 18]),
+        ]
+        .padding(Padding { top: 22.0, right: 0.0, bottom: 0.0, left: 0.0 });
+        container(coluna).width(260).height(Length::FILL).style(|_| Style::default().background(COR_PAINEL_FAIXA())).into()
     }
 
     fn lista<'a, M: Clone + 'static>(&'a self, itens: &[(&'a ItemDeArquivo, Option<u64>)], f: impl Fn(MsgInicio) -> M + Copy + 'a) -> Element<'a, M> {
-        let col = |s: String, w: f32| text(s).size(11).font(Font::SEMIBOLD).color(COR_TEXTO_MUTED()).width(w);
-        let quando = if self.onde.is_none() { t("inicio.colunas.aberto") } else { t("inicio.colunas.criadoEm") };
-        let cab = row![col(t("inicio.colunas.nome"), 280.0), col(quando, 150.0), col(t("inicio.colunas.tipo"), 170.0), col(t("inicio.colunas.local"), 300.0)].spacing(8);
+        let recentes = !self.secao_projetos;
+        let quando = if recentes { t("inicio.colunas.aberto") } else { t("inicio.colunas.criadoEm") };
+        // As colunas da tabela do TS (largura proporcional), com o fio entre os títulos.
+        let mut titulos = vec![(t("inicio.colunas.nome"), 3), (quando, 2), (t("inicio.colunas.tipo"), 2)];
+        if recentes {
+            titulos.push((t("inicio.colunas.local"), 4));
+        }
+        let mut cab = row![].height(32).align(Align::Center);
+        for (rotulo, peso) in titulos.iter().cloned() {
+            cab = cab.push(row![container(text(rotulo).size(13)).padding([0u16, 10]).width(Length::FILL), linha_vertical()].width(Length::Fill(peso)).height(Length::FILL).align(Align::Center));
+        }
+        if recentes {
+            cab = cab.push(Space::new(48, 0));
+        }
+        let cab = container(cab).width(Length::FILL).style(|_| Style::default().background(COR_PAINEL()));
         let linhas = itens.iter().map(|(i, em)| {
-            let data = em.or(i.criado_ms).map_or_else(String::new, arquivos::data);
+            let sob = self.sobre.as_deref() == Some(i.caminho.as_str());
+            let celula = |s: String, peso: u16| container(text(s).size(13).ellipsis()).padding([8u16, 10]).width(Length::Fill(peso));
+            let nome = row![text("╱").size(13).color(COR_AZUL_ACENTO()).width(22), text(i.nome.clone()).size(13).ellipsis()];
             let mut r = row![
-                text(i.nome.clone()).size(13).width(280),
-                text(data).size(12).color(COR_TEXTO_MUTED()).width(150),
-                text(t(&format!("inicio.tipos.{}", i.tipo))).size(12).color(COR_TEXTO_MUTED()).width(170),
-                text(i.pasta.clone()).size(12).color(COR_TEXTO_MUTED()).width(300),
+                container(nome).padding([8u16, 10]).width(Length::Fill(3)),
+                celula(em.or(i.criado_ms).map_or_else(|| "—".into(), arquivos::data), 2),
+                celula(t(&format!("inicio.tipos.{}", i.tipo)), 2),
             ]
-            .spacing(8)
             .align(Align::Center);
-            if self.onde.is_none() {
-                r = r.push(button(text("✕").size(11)).style(estilo_botao_pequeno(false)).on_press(f(MsgInicio::TirarRecente(i.caminho.clone()))));
+            if recentes {
+                r = r.push(celula(i.pasta.clone(), 4));
+                let tirar: Element<'a, M> = if sob {
+                    tooltip(button(text("✕").size(11).color(COR_TEXTO_MUTED())).padding([0u16, 6]).style(estilo_mini).on_press(f(MsgInicio::TirarRecente(i.caminho.clone()))), t("inicio.tirarDaLista"), TooltipPosition::Left).into()
+                } else {
+                    Space::new(0, 0).into()
+                };
+                r = r.push(container(tirar).width(48).center());
             }
-            button(r).width(Length::FILL).padding([7u16, 10]).style(estilo_botao_pequeno(false)).on_press(f(MsgInicio::Abrir(PathBuf::from(&i.caminho)))).into()
+            let fundo = sob.then(COR_PAINEL_FAIXA);
+            let linha = column![
+                container(r).width(Length::FILL).style(move |_| fundo.map_or_else(Style::default, |c| Style::default().background(c))),
+                linha_horizontal()
+            ];
+            let caminho = PathBuf::from(&i.caminho);
+            tooltip(
+                mouse_area(linha).on_double_click(f(MsgInicio::Abrir(caminho))).on_enter(f(MsgInicio::Sobre(Some(i.caminho.clone())))).on_exit(f(MsgInicio::Sobre(None))),
+                i.caminho.clone(),
+                TooltipPosition::Bottom,
+            )
+            .into()
         });
-        column(std::iter::once(cab.into()).chain(linhas)).spacing(2).into()
+        column(std::iter::once(cab.into()).chain(linhas)).into()
     }
 
     fn grade<'a, M: Clone + 'static>(&'a self, itens: &[(&'a ItemDeArquivo, Option<u64>)], f: impl Fn(MsgInicio) -> M + Copy + 'a) -> Element<'a, M> {
         let cartoes: Vec<Element<'a, M>> = itens
             .iter()
-            .map(|(i, _)| {
+            .map(|(i, em)| {
                 let imagem: Element<'a, M> = match self.miniaturas.get(&i.caminho) {
-                    Some(Some(s)) => svg(s.clone()).width(220).height(138).into(),
-                    _ => container(text("⬚").size(32).color(COR_TEXTO_MUTED())).width(220).height(138).center().into(),
+                    Some(Some(s)) => svg(s.clone()).width(Length::FILL).height(100).into(),
+                    _ => text("╱").size(38).color(COR_AZUL_ACENTO()).into(),
                 };
+                let sob = self.sobre.as_deref() == Some(i.caminho.as_str());
                 let cartao = column![
-                    container(imagem).style(|_| Style::default().background(COR_PAINEL()).border(Border::rounded(6.0).color(COR_BORDA(), 1.0))),
-                    text(i.nome.clone()).size(12),
-                    text(t(&format!("inicio.tipos.{}", i.tipo))).size(11).color(COR_TEXTO_MUTED()),
+                    container(imagem).width(Length::FILL).height(100).center().style(|_| Style::default().background(COR_FUNDO_JANELA())),
+                    text(i.nome.clone()).size(13).ellipsis(),
+                    text(em.or(i.criado_ms).map_or_else(|| "—".into(), arquivos::data)).size(11).color(COR_TEXTO_MUTED()),
                 ]
-                .spacing(4)
-                .width(220);
-                mouse_area(cartao).on_press(f(MsgInicio::Abrir(PathBuf::from(&i.caminho)))).into()
+                .spacing(4);
+                let borda = if sob { COR_AZUL_ACENTO() } else { COR_BORDA() };
+                let cartao = container(cartao).padding(10).width(Length::FILL).style(move |_| Style::default().background(COR_PAINEL_FAIXA()).border(Border::rounded(3.0).color(borda, 1.0)));
+                mouse_area(cartao).on_double_click(f(MsgInicio::Abrir(PathBuf::from(&i.caminho)))).on_enter(f(MsgInicio::Sobre(Some(i.caminho.clone())))).on_exit(f(MsgInicio::Sobre(None))).into()
             })
             .collect();
-        let mut linhas = column![].spacing(16);
+        let mut linhas = column![].spacing(14);
         let mut it = cartoes.into_iter().peekable();
         while it.peek().is_some() {
-            linhas = linhas.push(row(it.by_ref().take(4)).spacing(16));
+            let mut linha: Vec<Element<'a, M>> = it.by_ref().take(5).collect();
+            // A última linha fica com cartões do mesmo tamanho das outras.
+            while linha.len() < 5 {
+                linha.push(Space::new(Length::FILL, 0).into());
+            }
+            linhas = linhas.push(row(linha).spacing(14));
         }
         linhas.into()
     }
+}
+
+/// O botão Abrir/Novo da lateral: só a borda fina, que acende no destaque com o mouse.
+fn acao<'a, M: Clone + 'static>(rotulo: String, m: M) -> Element<'a, M> {
+    button(text(rotulo).size(13)).width(Length::FILL).padding([8u16, 12]).style(estilo_acao).on_press(m).into()
+}
+
+fn estilo_acao(_: &Theme, s: Status) -> Style {
+    let borda = if matches!(s, Status::Hovered | Status::Pressed) { COR_AZUL_ACENTO() } else { COR_BORDA() };
+    Style::default().border(Border::rounded(2.0).color(borda, 1.0)).text_color(COR_TEXTO())
+}
+
+fn estilo_mini(_: &Theme, s: Status) -> Style {
+    let st = Style::default();
+    if matches!(s, Status::Hovered | Status::Pressed) {
+        st.text_color(COR_TEXTO())
+    } else {
+        st
+    }
+}
+
+fn estilo_visao(ativo: bool) -> impl Fn(&Theme, Status) -> Style {
+    move |_, s| {
+        let st = Style::default().text_color(if ativo { COR_TEXTO() } else { COR_TEXTO_MUTED() });
+        if ativo {
+            st.background(COR_AZUL_FUNDO()).border(Border::default().color(COR_AZUL_ACENTO(), 1.0))
+        } else if matches!(s, Status::Hovered) {
+            st.text_color(COR_TEXTO())
+        } else {
+            st
+        }
+    }
+}
+
+/// Recentes/Projetos: a barra de 3 px do destaque à esquerda e o fundo de painel no item ativo.
+fn nav<'a, M: Clone + 'static>(rotulo: String, ativo: bool, m: M) -> Element<'a, M> {
+    let rotulo = text(rotulo).size(13).font(if ativo { Font::SEMIBOLD } else { Font::DEFAULT }).color(if ativo { COR_TEXTO() } else { COR_TEXTO_MUTED() });
+    let item = container(row![barra(ativo, 36.0), rotulo].spacing(15).align(Align::Center))
+        .width(Length::FILL)
+        .style(move |_| if ativo { Style::default().background(COR_PAINEL()) } else { Style::default() });
+    mouse_area(item).on_press(m).into()
+}
+
+fn barra<'a, M: 'a>(ativo: bool, altura: f32) -> Element<'a, M> {
+    let cor = if ativo { COR_AZUL_ACENTO() } else { Color::TRANSPARENT };
+    container(Space::new(3, altura)).style(move |_| Style::default().background(cor)).into()
+}
+
+fn linha_vertical<'a, M: 'a>() -> Element<'a, M> {
+    container(Space::new(1, Length::FILL)).height(Length::FILL).style(|_| Style::default().background(COR_BORDA())).into()
+}
+
+fn linha_horizontal<'a, M: 'a>() -> Element<'a, M> {
+    container(Space::new(Length::FILL, 1)).width(Length::FILL).style(|_| Style::default().background(COR_BORDA())).into()
 }

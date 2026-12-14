@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release que recebe os arquivos (ex.: v0.1.0)"
+        description: "Release que recebe os arquivos (ex.: v0.2.0)"
         required: true
 permissions:
   contents: write
@@ -16,27 +16,14 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-      - run: npm ci
-      - run: npx tauri build --bundles deb
+          workspaces: crates/feathercad
+      - run: cargo build --release --manifest-path crates/feathercad/Cargo.toml
+      - run: sh scripts/empacotar-linux.sh pacotes
       - name: Anexar à release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
-        run: |
-          deb=$(ls src-tauri/target/release/bundle/deb/*.deb)
-          cp "$deb" feathercad-linux-amd64.deb
-          sh scripts/tar-linux.sh feathercad-linux-amd64.deb .
-          gh release upload "$TAG" feathercad-linux-amd64.deb feathercad-linux-x86_64.tar.gz --clobber
+        run: gh release upload "$TAG" pacotes/feathercad-linux-amd64.deb pacotes/feathercad-linux-x86_64.tar.gz --clobber

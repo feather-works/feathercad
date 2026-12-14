@@ -8,9 +8,6 @@
 
 pub mod drawing_export;
 
-#[cfg(target_arch = "wasm32")]
-mod wasm;
-
 use std::collections::BTreeMap;
 
 use feathercad_core::atalhos::Interruptor;

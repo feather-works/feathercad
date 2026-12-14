@@ -22,7 +22,12 @@ fn main() -> Result<(), String> {
         None => sintetico(50_000),
     };
     let mut ponte = Ponte::default();
+    let t = Instant::now();
     ponte.chamar("documento_abrir", &bytes)?;
+    println!("documento_abrir {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+    drop(bytes.clone());
+    let rss = || std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmRSS")).map(str::to_string)).unwrap_or_default();
+    println!("depois de abrir: {}", rss());
     let vista0 = r#"{"centro":{"x":0,"y":0},"escala":1,"largura":1400,"altura":800}"#;
     let ajustada = ponte.chamar("vista_ajustar", format!(r#"{{"vista":{vista0}}}"#).as_bytes())?;
     let mut vista = String::from_utf8(ajustada).map_err(|e| e.to_string())?;
@@ -43,6 +48,11 @@ fn main() -> Result<(), String> {
         t_cursor += t.elapsed().as_secs_f64();
     }
     let ms = |t: f64| t / N as f64 * 1000.0;
+    let q = ponte.chamar("quadro", format!(r#"{{"vista":{vista},"versao_conhecida":null,"fundo_claro":false}}"#).as_bytes())?;
+    let u = |i: usize| u32::from_le_bytes([q[i], q[i + 1], q[i + 2], q[i + 3]]) as usize;
+    let n = u(12);
+    let ti = 16 + n * 24;
+    println!("segmentos {n} ({} bytes) | textos {} | resto {} bytes", n * 24, u(ti), q.len() - ti);
     println!("{} bytes de arquivo, quadro de {} bytes", bytes.len(), bytes_do_quadro);
     println!("vista_deslocar {:.3} ms | quadro {:.3} ms | cursor_mover {:.3} ms (média de {N})", ms(t_pan), ms(t_quadro), ms(t_cursor));
     Ok(())

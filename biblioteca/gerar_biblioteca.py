@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gera os componentes .fct de fábrica (pasta eletrica/) a partir do pack_eletrica.py — tamanho REAL em mm, origem no canto
 inferior esquerdo, com `{{parâmetros}}` que o MCP troca ao colocar (`cad_componente`). Rode de novo para regerar; depois
-`npm run mcp:build`. Componente novo também pode ser só um .fct escrito à mão (ou salvo pelo próprio FeatherCAD) largado aqui."""
+`cargo build --release --manifest-path crates/feathercad-mcp/Cargo.toml`. Componente novo também pode ser só um .fct escrito à mão (ou salvo pelo próprio FeatherCAD) largado aqui."""
 import os, sys
 
 AQUI = os.path.dirname(os.path.abspath(__file__))

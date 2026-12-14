@@ -1,6 +1,4 @@
-node_modules/
-dist/
 crates/*/target/
-src-tauri/target/
-src-tauri/gen/
 __pycache__/
+crates/*/target-glibc/
+pacotes/

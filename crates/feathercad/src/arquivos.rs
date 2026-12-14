@@ -1,5 +1,5 @@
 //! Abrir e salvar desenhos e a lista de recentes. A leitura/gravação do DXF e do `.fcdz` é do `feathercad-io` (pela
-//! `Ponte`); aqui só há disco e caixas de diálogo. Mesmo comportamento do antigo `src-tauri/src/arquivos.rs`.
+//! `Ponte`); aqui só há disco e caixas de diálogo.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -99,9 +99,33 @@ pub fn miniatura(caminho: &Path) -> Option<String> {
     feathercad_io::pdf::miniatura_svg(&aberto.doc, 320.0, 200.0)
 }
 
-/// Data e hora locais de um instante (ms desde 1970) como `dd/mm/aaaa hh:mm`, em UTC.
-/// shortcut: sem fuso horário (a biblioteca padrão não o conhece); trocar quando houver dependência de data na suíte.
+/// Data e hora locais de um instante (ms desde 1970), como o `Intl` do app antigo: "11 de dez. de 2026, 21:14".
 pub fn data(ms: u64) -> String {
+    let (a, m, d, h, min) = partes_locais(ms);
+    let meses = crate::idioma::t("inicio.meses");
+    let mes = meses.split_whitespace().nth((m - 1) as usize).unwrap_or_default();
+    crate::idioma::tv("inicio.dataHora", &[("dia", &d.to_string()), ("mes", mes), ("ano", &a.to_string()), ("hora", &format!("{h:02}:{min:02}"))])
+}
+
+/// (ano, mês, dia, hora, minuto) no fuso do sistema.
+#[cfg(unix)]
+fn partes_locais(ms: u64) -> (i64, i64, i64, i64, i64) {
+    let s = (ms / 1000) as libc::time_t;
+    // SAFETY: `tm` é só dados (zerar é válido) e `localtime_r` escreve apenas nele.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&s, &mut tm) }.is_null() {
+        return partes_utc(ms);
+    }
+    (i64::from(tm.tm_year) + 1900, i64::from(tm.tm_mon) + 1, i64::from(tm.tm_mday), i64::from(tm.tm_hour), i64::from(tm.tm_min))
+}
+
+/// shortcut: no Windows a data sai em UTC (sem fuso); usar `GetTimeZoneInformation` quando alguém pedir.
+#[cfg(not(unix))]
+fn partes_locais(ms: u64) -> (i64, i64, i64, i64, i64) {
+    partes_utc(ms)
+}
+
+fn partes_utc(ms: u64) -> (i64, i64, i64, i64, i64) {
     let s = (ms / 1000) as i64;
     let (dias, resto) = (s.div_euclid(86_400), s.rem_euclid(86_400));
     // Dias desde 1970 → data civil (algoritmo de Howard Hinnant).
@@ -113,8 +137,7 @@ pub fn data(ms: u64) -> String {
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let a = yoe + era * 400 + i64::from(m <= 2);
-    format!("{d:02}/{m:02}/{a} {:02}:{:02}", resto / 3600, resto % 3600 / 60)
+    (yoe + era * 400 + i64::from(m <= 2), m, d, resto / 3600, resto % 3600 / 60)
 }
 
 pub fn formato_do_caminho(caminho: &Path) -> Option<Formato> {
@@ -233,8 +256,8 @@ mod testes {
         }
         assert_eq!(recentes().len(), 2, "os dois entram nos recentes");
         assert!(miniatura(&pasta.join("a.fcdz")).is_some_and(|s| s.contains("<svg")));
-        assert_eq!(data(0), "01/01/1970 00:00");
-        assert_eq!(data(1_794_960_000_000), "18/11/2026 00:00");
+        assert_eq!(partes_utc(0), (1970, 1, 1, 0, 0));
+        assert_eq!(partes_utc(1_794_960_000_000), (2026, 11, 18, 0, 0));
         assert!(abrir(&mut Motor::default(), &pasta.join("x.doc")).is_err());
         let _ = std::fs::remove_dir_all(&pasta);
     }

@@ -797,6 +797,12 @@ impl App {
 
     fn inicio_msg(&mut self, m: MsgInicio) -> Task<Msg> {
         match m {
+            MsgInicio::Secao(projetos) => {
+                self.inicio.secao_projetos = projetos;
+                self.inicio.recarregar();
+                return self.pedir_miniaturas();
+            }
+            MsgInicio::Sobre(c) => self.inicio.sobre = c,
             MsgInicio::Navegar(onde) => {
                 self.inicio.onde = onde;
                 self.inicio.recarregar();
