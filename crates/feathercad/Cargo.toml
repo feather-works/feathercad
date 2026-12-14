@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.77.2"
 description = "FeatherCAD: CAD 2D em Rust (interface no pelicano)"
 
-# A interface fala com o motor só pela `Ponte` (o mesmo contrato JSON que o TypeScript usava);
+# A interface fala com o motor só pela `Ponte`;
 # o desenho vem do `quadro` binário (FCQ1), decodificado em `quadro.rs`.
 [dependencies]
 pelicano = "0.1.34"

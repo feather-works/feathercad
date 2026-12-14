@@ -1,5 +1,5 @@
 //! A janela por onde se olha o desenho (zoom e pan). Quem guarda a vista é a
-//! interface, mas **toda conta sobre ela é daqui**: o TypeScript manda o gesto
+//! interface, mas **toda conta sobre ela é daqui**: a interface manda o gesto
 //! (arrastou tantos pixels, girou a roda) e recebe a vista nova.
 
 use serde::{Deserialize, Serialize};

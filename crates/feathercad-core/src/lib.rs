@@ -1,4 +1,4 @@
-//! O motor do FeatherCAD. O TypeScript só desenha: toda conta, toda geometria,
+//! O motor do FeatherCAD. A interface só desenha: toda conta, toda geometria,
 //! todo texto de número e a interpretação da linha de comando moram aqui.
 
 pub mod anotacao;

@@ -1,5 +1,5 @@
 //! Os nomes que o usuário digita. As tabelas vêm do arquivo de língua
-//! (`comandos.<língua>.json` no TypeScript) e são do Rust: é o Rust quem
+//! (`crates/feathercad/idiomas/comandos.<língua>.json`) e são do Rust: é o Rust quem
 //! interpreta a linha de comando.
 //!
 //! Duas tabelas, porque o mesmo apelido significa coisas diferentes conforme o

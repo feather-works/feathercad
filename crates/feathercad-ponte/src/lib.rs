@@ -32,7 +32,7 @@ const ALCANCE_OSNAP_PX: f64 = 12.0;
 /// Quão perto do objeto, em pixels, o clique o escolhe.
 const ALCANCE_DA_ESCOLHA_PX: f64 = 6.0;
 
-/// Os nomes de comando que a ponte atende (o teste confere contra o TypeScript).
+/// Os nomes de comando que a ponte atende.
 pub const COMANDOS_DA_PONTE: [&str; 53] = [
     "estado",
     "comandos",

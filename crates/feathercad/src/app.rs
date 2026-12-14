@@ -335,7 +335,7 @@ impl App {
                 let avisos: Vec<String> = e.avisos_do_arquivo.iter().map(|m| texto_com(&m.chave, &m.vars)).collect();
                 d.aplicar(e);
                 d.ajustar();
-                // Uma aba "Sem título" intocada é trocada pelo arquivo aberto (como no TypeScript).
+                // Uma aba "Sem título" intocada é trocada pelo arquivo aberto.
                 let trocar = self.docs.len() == 1 && self.docs[0].estado.arquivo.is_none() && !self.docs[0].estado.sujo && !self.docs[0].estado.pode_desfazer;
                 if trocar {
                     self.docs.clear();

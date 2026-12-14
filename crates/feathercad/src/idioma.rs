@@ -1,4 +1,4 @@
-//! Os textos da interface na língua escolhida, de `idiomas/<código>.json` (antes em `src/idiomas`, do app TypeScript),
+//! Os textos da interface na língua escolhida, de `idiomas/<código>.json`,
 //! com o pt-BR (a referência) preenchendo o que a língua não traduziu. Nenhum texto de interface no código.
 
 use std::collections::BTreeMap;
@@ -18,7 +18,7 @@ pub fn linguas() -> Vec<(&'static str, String)> {
     TEXTOS.iter().map(|(c, t)| (*c, serde_json::from_str::<Value>(t).ok().and_then(|v| v["idioma"]["nome"].as_str().map(str::to_string)).unwrap_or_else(|| c.to_string()))).collect()
 }
 
-/// A língua escolhida nas Configurações (vale na largada; trocar pede reabrir, como no TypeScript).
+/// A língua escolhida nas Configurações (vale na largada; trocar pede reabrir).
 pub fn escolher(codigo: Option<&str>) {
     if let Some(c) = codigo.filter(|c| TEXTOS.iter().any(|(k, _)| k == c)) {
         let _ = ESCOLHIDA.set(c.to_string());

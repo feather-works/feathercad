@@ -566,7 +566,6 @@
     "segmentos": "seg",
     "textos": "txt",
     "trabalho": "work",
-    "webview": "webview",
     "pintura": "paint"
   },
   "monitor": {
@@ -589,10 +588,6 @@
         "principal": {
           "rotulo": "App (Rust)",
           "dica": "The main process: the engine and the files"
-        },
-        "webview": {
-          "rotulo": "Page (WebKit)",
-          "dica": "The interface process: the drawing on screen and JavaScript"
         },
         "pico": {
           "rotulo": "Highest peak",
@@ -709,7 +704,6 @@
     "mudouNoDisco": "\"{nome}\" changed on disk, but there are unsaved changes here. Save to overwrite it, or reopen it to see the disk version.",
     "abrir": "Could not open the drawing: {motivo}",
     "salvar": "Could not save the drawing: {motivo}",
-    "motorDesatualizado": "The app engine is out of date with the interface. Close the app and start it again (npm run app:dev) so it recompiles.",
     "folha": "Could not change the sheet: {motivo}"
   },
   "aviso": {

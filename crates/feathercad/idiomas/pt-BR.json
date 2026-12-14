@@ -566,7 +566,6 @@
     "segmentos": "seg",
     "textos": "txt",
     "trabalho": "trabalho",
-    "webview": "webview",
     "pintura": "pintura"
   },
   "monitor": {
@@ -589,10 +588,6 @@
         "principal": {
           "rotulo": "Aplicativo (Rust)",
           "dica": "O processo principal: o motor e os arquivos"
-        },
-        "webview": {
-          "rotulo": "Página (WebKit)",
-          "dica": "O processo da interface: o desenho na tela e o JavaScript"
         },
         "pico": {
           "rotulo": "Maior pico",
@@ -709,7 +704,6 @@
     "mudouNoDisco": "O arquivo \"{nome}\" mudou no disco, mas há alterações não salvas aqui. Salve para sobrescrever ou reabra para ver a versão do disco.",
     "abrir": "Não consegui abrir o desenho: {motivo}",
     "salvar": "Não consegui salvar o desenho: {motivo}",
-    "motorDesatualizado": "O motor do aplicativo está desatualizado em relação à interface. Feche o aplicativo e abra de novo (npm run app:dev) para ele recompilar.",
     "folha": "Não consegui mexer na folha: {motivo}"
   },
   "aviso": {

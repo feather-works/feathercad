@@ -1,4 +1,4 @@
-//! O texto pronto para a tela: o TypeScript nunca formata número.
+//! O texto pronto para a tela: a interface nunca formata número.
 
 use serde::{Deserialize, Serialize};
 

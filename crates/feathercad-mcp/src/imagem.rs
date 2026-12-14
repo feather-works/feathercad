@@ -80,7 +80,7 @@ fn u32_em(b: &[u8], o: usize) -> u32 {
     u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
 }
 
-/// Lê os bytes `FCQ1` que o motor devolve (o mesmo formato que o TypeScript lê).
+/// Lê os bytes `FCQ1` que o motor devolve (o mesmo formato que a interface lê).
 fn ler_quadro(b: &[u8]) -> Res<Lido> {
     if b.len() < 16 || &b[..4] != b"FCQ1" {
         return Err("quadro desconhecido".into());

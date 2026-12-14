@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::motor::{Estado, Motor};
 
-/// A pasta de dados do app: a mesma do Tauri (`br.feathercad.app`), para os recentes de antes continuarem valendo.
+/// A pasta de dados do app: `br.feathercad.app` (a do app antigo, para os recentes de antes continuarem valendo).
 pub fn pasta_de_dados() -> Option<PathBuf> {
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
@@ -41,7 +41,7 @@ pub fn lembrar(caminho: &Path) {
 }
 
 /// As preferências da página inicial (recentes e pastas de projeto). Na primeira vez, `Documentos/FeatherCAD` já
-/// entra em Projetos (pode ser tirada da lista depois), como no app Tauri.
+/// entra em Projetos (pode ser tirada da lista depois).
 pub fn preferencias() -> Preferencias {
     let Some(arq) = arquivo_de_preferencias() else { return Preferencias::default() };
     let primeira_vez = !arq.exists();

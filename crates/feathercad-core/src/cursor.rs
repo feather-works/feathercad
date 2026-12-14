@@ -1,5 +1,5 @@
 //! O que o cursor "gruda": snap ao objeto (`snap.rs`), ortogonal e guias. O
-//! TypeScript manda a posição crua do mouse e só desenha o que volta.
+//! interface manda a posição crua do mouse e só desenha o que volta.
 
 use crate::documento::Documento;
 use crate::geom::Ponto;
