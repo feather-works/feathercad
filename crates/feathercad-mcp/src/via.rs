@@ -82,6 +82,9 @@ fn planta(ag: &mut Agente, a: &Alinhamento, args: &Value) -> Res<Value> {
     p.cor = cor_de(args, "cor_dormentes")?.or(Some(0xA0_A0_A0));
     let mut n_dorm = 0usize;
     if args.get("dormentes").and_then(Value::as_bool).unwrap_or(true) {
+        if v.espaco.is_nan() || v.espaco <= 0.0 || (s1 - s0) / (v.espaco * km) > 100_000.0 {
+            return Err("`dormente.espaco` precisa ser maior que zero e dar no máximo 100 mil dormentes".into());
+        }
         let mut s = (s0 / v.espaco / km).ceil() * v.espaco * km + v.espaco * km / 2.0;
         let (cc, ll) = (v.dorm_c * km / 2.0, v.dorm_l * km / 2.0);
         while s < s1 {

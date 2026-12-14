@@ -42,7 +42,8 @@ pub fn alinhamento_ajustar(ag: &mut Agente, args: &Value) -> Res<Value> {
     if existente.len() < 5 {
         return Err("o eixo existente tem pontos de menos para ajustar".into());
     }
-    let voltas = args.get("voltas").and_then(Value::as_u64).unwrap_or(3) as usize;
+    // Cada volta refaz a busca inteira; mais de 20 só prende o app (o projeto de referência usa 5).
+    let voltas = args.get("voltas").and_then(Value::as_u64).unwrap_or(3).min(20) as usize;
     let arred_r = numero_opcional(args, "arredondar_R").unwrap_or(5.0);
     let meta = numero_opcional(args, "meta_rms").unwrap_or(0.25);
     let tol_dp = numero_opcional(args, "tolerancia_dp").unwrap_or(1.5);
@@ -98,7 +99,7 @@ pub fn greide(ag: &mut Agente, args: &Value) -> Res<Value> {
     let acima = rampa_max.map_or(0, |m| rampas.iter().filter(|r| r.abs() > m).count());
     let pivs: Vec<Value> = g.pivs.iter().map(|p| json!({ "estaca": estaca_texto(p.s + a.progressiva_inicial, passo), "s": arred(p.s + a.progressiva_inicial), "cota": arred(p.z), "rampa_chegada_pct": arred(p.g1 * 100.0), "rampa_saida_pct": arred(p.g2 * 100.0), "Lv": p.lv, "tipo": if p.convexa { "convexa" } else { "côncava" } })).collect();
     let passo_linhas = numero_opcional(args, "passo").unwrap_or(20.0);
-    let n = (a.comprimento / passo_linhas).floor() as usize + 1;
+    let n = linhas_no_passo(a.comprimento, passo_linhas)?;
     let linhas: Vec<Value> = (0..n).map(|k| { let s = k as f64 * passo_linhas; json!([estaca_texto(s + a.progressiva_inicial, passo), arred(s + a.progressiva_inicial), arred(g.z(s)), arred(g.rampa(s) * 100.0)]) }).collect();
     let resumo = json!({
         "greide": nome, "alinhamento": nome_a, "regra": texto_opcional(args, "regra").unwrap_or("so_levante"), "pivs": pivs, "rampas_pct": rampas.iter().map(|r| arred(r * 100.0)).collect::<Vec<_>>(),
@@ -162,6 +163,7 @@ pub fn tabela_estacas(ag: &mut Agente, args: &Value) -> Res<Value> {
         return Err(format!("coluna `{c}` não existe (disponíveis: {}, E, N, curvatura, progressiva)", PADRAO.join(", ")));
     }
     let passo = numero_opcional(args, "passo").unwrap_or(20.0);
+    linhas_no_passo(a.comprimento, passo)?;
     let so_curvas = args.get("so_curvas").and_then(Value::as_bool).unwrap_or(false);
     // `de`/`ate` (progressiva, m): só o trecho pedido (uma folha por trecho)
     let (de, ate) = (numero_opcional(args, "de").unwrap_or(a.progressiva_inicial), numero_opcional(args, "ate").unwrap_or(a.progressiva_final()));
@@ -217,8 +219,30 @@ pub fn tabela_estacas(ag: &mut Agente, args: &Value) -> Res<Value> {
     Ok(r)
 }
 
+/// Quantas linhas de tabela cabem no comprimento a cada `passo`; passo nulo, negativo ou miúdo demais é recusado.
+fn linhas_no_passo(comprimento: f64, passo: f64) -> Result<usize, String> {
+    const MAXIMO: f64 = 100_000.0;
+    if passo.is_nan() || passo <= 0.0 {
+        return Err("`passo` precisa ser maior que zero".into());
+    }
+    let n = (comprimento / passo).floor() + 1.0;
+    if n.is_nan() || n > MAXIMO {
+        return Err(format!("{n:.0} linhas passam do limite de {MAXIMO:.0}: aumente o `passo`"));
+    }
+    Ok(n as usize)
+}
+
 #[cfg(test)]
 mod testes {
+    #[test]
+    fn passo_nulo_ou_miudo_demais_e_recusado() {
+        assert_eq!(super::linhas_no_passo(100.0, 20.0), Ok(6));
+        assert!(super::linhas_no_passo(100.0, 0.0).is_err());
+        assert!(super::linhas_no_passo(100.0, -1.0).is_err());
+        assert!(super::linhas_no_passo(100.0, f64::NAN).is_err());
+        assert!(super::linhas_no_passo(1000.0, 1e-7).is_err());
+    }
+
     use feathercad_core::viario::alinhamento::EntradaCurva;
 
     use super::*;

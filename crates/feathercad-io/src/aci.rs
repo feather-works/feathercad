@@ -48,5 +48,9 @@ fn distancia(a: u32, b: u32) -> u32 {
 
 /// O índice ACI mais próximo de uma cor RGB (1–255; o 7 é o branco/preto do fundo).
 pub fn rgb_para_aci(rgb: u32) -> u16 {
+    // Preto puro é o 7 (preto/branco conforme o fundo); pela distância cairia no 18, um vermelho escuro.
+    if rgb == 0 {
+        return 7;
+    }
     (1..=255u16).min_by_key(|i| distancia(rgb, aci_para_rgb(*i))).unwrap_or(7)
 }

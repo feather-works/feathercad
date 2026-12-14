@@ -157,6 +157,12 @@ fn para_json(doc: &Documento) -> DesenhoJson {
 /// Grava o documento como `.fcdz`.
 pub fn gravar(doc: &Documento) -> Result<Vec<u8>, String> {
     let erro = |e: &dyn std::fmt::Display| format!("Não consegui montar o .fcdz: {e}");
+    // NaN e infinito virariam `null` no JSON: o arquivo gravado não abriria mais.
+    let mut finito = true;
+    doc.entidades().iter().map(|e| &e.geometria).chain(doc.blocos().iter().flat_map(|b| b.entidades.iter().map(|n| &n.geometria))).for_each(|g| g.para_cada_ponto_de_caixa(&mut |p| finito &= p.x.is_finite() && p.y.is_finite() && p.z.is_finite()));
+    if !finito {
+        return Err(erro(&"há coordenada que não é número (NaN ou infinito)"));
+    }
     let manifesto = serde_json::to_vec_pretty(&Manifesto { aplicativo: "feathercad".into(), formato: VERSAO }).map_err(|e| erro(&e))?;
     let desenho = serde_json::to_vec(&para_json(doc)).map_err(|e| erro(&e))?;
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));

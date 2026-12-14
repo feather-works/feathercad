@@ -843,3 +843,57 @@ fn image_le_o_arquivo_do_imagedef_e_o_tamanho_inteiro_e_volta_pelo_fcdz() {
     let dxf = gravar(&a.doc, Formato::Dxf).unwrap();
     assert!(dxf.avisos.iter().any(|m| m.chave == "aviso.imagemNaoGravada"), "{:?}", dxf.avisos);
 }
+
+// ---- consertos de 14/12/2026 ----
+
+#[test]
+fn preto_e_branco_puros_viram_o_aci_7() {
+    assert_eq!(rgb_para_aci(0x000000), 7, "preto não é o vermelho escuro 18");
+    assert_eq!(rgb_para_aci(0xFFFFFF), 7);
+}
+
+#[test]
+fn arco_horario_no_contorno_da_hachura_liga_as_retas_vizinhas() {
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testes/amostras/clockwise_arcs_hatch.dxf");
+    let a = abrir(&fs::read(raiz).unwrap()).unwrap();
+    // A aresta `73 0` de centro `c` e raio 6 (50 = 14,48; 51 = 90) vai de −14,48° a −90°: da ponta da reta
+    // (−236,84; 581,18) à da seguinte (−242,65; 576,68). É o quarto de baixo à direita do centro.
+    let c = p(-242.6467529817549, 582.6831868166429);
+    let mut do_arco = 0;
+    for g in geometrias(&a.doc) {
+        if let Geometria::Hachura { contornos, .. } = g {
+            for v in contornos.iter().flatten().filter(|v| (v.p.distancia(c) - 6.0).abs() < 1e-6) {
+                do_arco += 1;
+                assert!(v.p.x > c.x - 0.01 && v.p.y < 581.19, "ponto do arco horário fora do lugar: {:?}", v.p);
+            }
+        }
+    }
+    assert!(do_arco >= 5, "{do_arco}");
+}
+
+#[test]
+fn espaco_de_papel_que_nao_e_o_ativo_vira_aviso() {
+    let dxf = "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\n*Paper_Space0\n10\n0\n20\n0\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n1\n21\n1\n0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n1\n21\n1\n0\nENDSEC\n0\nEOF\n";
+    let a = abrir(dxf.as_bytes()).unwrap();
+    assert_eq!(a.doc.entidades().len(), 1);
+    assert!(a.avisos.iter().any(|m| m.chave == "aviso.espacoPapelIgnorado"), "{:?}", a.avisos);
+}
+
+#[test]
+fn le_par_substituto_do_utf16_e_os_bytes_80_a_9f_do_cp1252() {
+    let camada = |nome: &[u8]| {
+        let mut d = b"0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n0\nLAYER\n2\n".to_vec();
+        d.extend_from_slice(nome);
+        d.extend_from_slice(b"\n62\n2\n0\nENDTAB\n0\nENDSEC\n0\nEOF\n");
+        abrir(&d).unwrap().doc.camadas()[0].nome.clone()
+    };
+    assert_eq!(camada(b"A\\U+D83D\\U+DE00B"), "A\u{1F600}B");
+    assert_eq!(camada(&[0x93, b'a', 0x94]), "\u{201C}a\u{201D}");
+}
+
+#[test]
+fn fcdz_recusa_coordenada_que_nao_e_numero() {
+    let mut d = Documento::default();
+    d.adicionar_linha(p(0.0, 0.0), p(f64::NAN, 1.0));
+    assert!(gravar(&d, Formato::Fcdz).is_err());
+}

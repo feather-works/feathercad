@@ -68,7 +68,7 @@ fn modelo_eletrica() -> Value {
             "passos": [
                 { "ferramenta": "cad_simbolo", "argumentos": { "nome": "quadro_geral_embutido", "ponto": "=QDC", "escala": 50 } },
                 { "ferramenta": "cad_simbolo", "argumentos": { "nome": "ponto_luz_teto", "ponto": "=LUZ", "escala": 50, "circuito": 1, "potencia": "100W" } },
-                { "ferramenta": "cad_eletroduto", "argumentos": { "caminho": "= [QDC, LUZ]", "circuito": 1, "fase": 1, "neutro": 1, "terra": 1 } }
+                { "ferramenta": "cad_eletroduto", "argumentos": { "pontos": "= [QDC, LUZ]", "condutores": [{ "circuito": 1, "tipo": "fase" }, { "circuito": 1, "tipo": "neutro" }] } }
             ]
         }
     })
@@ -190,6 +190,20 @@ mod testes {
         let fer = exemplos(&json!({ "nome": "ferrovia" })).unwrap();
         assert_eq!(fer["nome"], "ferrovia");
         assert_eq!(fer["unidade"], "m");
+    }
+
+    #[test]
+    fn todo_lote_de_exemplo_roda() {
+        let fonte = crate::fonte::carregar();
+        for m in exemplos(&json!({})).unwrap()["modelos_disponiveis"].as_array().unwrap() {
+            let modelo = exemplos(&json!({ "nome": m["nome"] })).unwrap();
+            let Some(lote) = modelo.get("exemplo_cad_lote") else { continue };
+            let mut ag = crate::agente::Agente {
+                doc: feathercad_core::documento::Documento::default().com_unidade(Some(feathercad_core::documento::Unidade::Metro)),
+                ..crate::agente::Agente::default()
+            };
+            crate::lote::lote(&mut ag, &fonte, lote).unwrap_or_else(|e| panic!("exemplo `{}`: {e}", m["nome"]));
+        }
     }
 }
 

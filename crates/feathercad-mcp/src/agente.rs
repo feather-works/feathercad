@@ -27,6 +27,8 @@ pub struct Agente {
     pub nuvens: std::collections::BTreeMap<String, crate::nuvem_ferramentas::Nuvem>,
     pub nuvem_atual: Option<String>,
     pub greides: std::collections::BTreeMap<String, feathercad_core::viario::greide::Greide>,
+    /// O DXF aberto não é R12 ou perdeu algo ao abrir: regravar por cima (R12) apagaria o que não foi lido.
+    pub dxf_perderia: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -153,6 +155,8 @@ impl Agente {
         let (doc, avisos) = carregar(caminho)?;
         self.doc = doc;
         self.arquivo = Some(PathBuf::from(caminho));
+        self.dxf_perderia = formato_do_caminho(Path::new(caminho)) == Ok(DXF)
+            && (!avisos.is_empty() || std::fs::read(caminho).is_ok_and(|b| feathercad_io::dxf_mais_novo_que_r12(&b)));
         Ok(json!({ "ok": true, "arquivo": caminho, "entidades": self.doc.entidades().len(), "unidade": self.doc.unidade().map(Unidade::nome), "avisos": avisos }))
     }
 
@@ -167,6 +171,12 @@ impl Agente {
         let mesmo_arquivo = self.arquivo.as_deref() == Some(destino.as_path());
         if destino.exists() && !sobrescrever && !mesmo_arquivo {
             return Err(format!("`{}` já existe; passe `sobrescrever: true` se é isso mesmo", destino.display()));
+        }
+        if mesmo_arquivo && self.dxf_perderia && !sobrescrever {
+            return Err(format!(
+                "`{}` é um DXF mais novo que o R12 ou perdeu objetos ao abrir: gravar por cima (R12) apagaria o que não foi lido. Passe outro `caminho` (ex.: .fcdz) ou `sobrescrever: true` se é isso mesmo",
+                destino.display()
+            ));
         }
 
         if let Some(dom) = dominio.or(if verificar_checklist { Some("geral") } else { None }) {
@@ -191,6 +201,7 @@ impl Agente {
         gravar_seguro(&destino, &bytes)?;
         self.doc.marcar_salvo();
         self.arquivo = Some(destino.clone());
+        self.dxf_perderia = false;
         Ok(json!({ "ok": true, "arquivo": destino.display().to_string(), "bytes": bytes.len(), "avisos": avisos }))
     }
 }
@@ -198,6 +209,22 @@ impl Agente {
 #[cfg(test)]
 mod testes_ao_vivo {
     use super::*;
+
+    #[test]
+    fn salvar_por_cima_de_dxf_mais_novo_pede_licenca() {
+        let pasta = std::env::temp_dir().join(format!("feathercad-perderia-{}", std::process::id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let arq = pasta.join("novo.dxf");
+        // Um DXF R2000 mínimo (só o cabeçalho com a versão): regravar em R12 perderia o que ele tivesse.
+        std::fs::write(&arq, "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n").unwrap();
+        let mut ag = Agente::default();
+        ag.abrir(arq.to_str().unwrap()).unwrap();
+        assert!(ag.salvar(None, false, false, None).unwrap_err().contains("R12"));
+        ag.salvar(None, true, false, None).unwrap();
+        assert!(!ag.dxf_perderia, "depois de gravado é R12: o próximo salvar não pergunta");
+        ag.salvar(None, false, false, None).unwrap();
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
 
     #[test]
     fn ao_vivo_nao_troca_desenho_com_alteracao_sem_descartar() {

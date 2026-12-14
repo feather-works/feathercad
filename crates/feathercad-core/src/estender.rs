@@ -60,7 +60,7 @@ fn ponta_esticada(doc: &Documento, alvo: Id, de: Ponto, ponta: Ponto) -> Result<
     }
     let dir = ((ponta.x - de.x) / c, (ponta.y - de.y) / c);
     let t = ate_o_resto(doc, alvo, ponta, dir).ok_or(Recusa::SemCorte)?;
-    Ok(Ponto::novo(ponta.x + t * dir.0, ponta.y + t * dir.1))
+    Ok(Ponto::novo3d(ponta.x + t * dir.0, ponta.y + t * dir.1, ponta.z + t * (ponta.z - de.z) / c))
 }
 
 /// Estende a forma `alvo` pela ponta mais perto de `clique`.

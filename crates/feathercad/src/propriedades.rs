@@ -81,7 +81,7 @@ pub enum MsgProps {
 #[derive(Default)]
 pub struct Propriedades {
     pub resumo: Resumo,
-    rev: Option<(u64, u64)>,
+    rev: Option<(u64, u64, u64)>,
     editando: BTreeMap<&'static str, String>,
     camadas: Vec<String>,
     cores: Vec<String>,
@@ -109,7 +109,7 @@ impl Propriedades {
 
     /// Relê o resumo se a seleção ou o desenho mudaram.
     pub fn recarregar(&mut self, doc: &mut Doc) {
-        let rev = (doc.estado.versao, doc.estado.selecao_rev);
+        let rev = (doc.id, doc.estado.versao, doc.estado.selecao_rev);
         if self.rev == Some(rev) {
             return;
         }

@@ -111,7 +111,7 @@ mod testes {
             fim: 90.0,
         };
         let original = arco.clone();
-        let cena = cena_das_primitivas(&vista, &[arco.clone()]).unwrap();
+        let cena = cena_das_primitivas(&vista, std::slice::from_ref(&arco)).unwrap();
         assert!(cena.figuras.len() > 1);
         assert_eq!(arco, original);
         vista.escala = 0.0;

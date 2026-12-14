@@ -73,6 +73,7 @@ pub fn tin(ag: &Agente, args: &Value) -> Res<Value> {
     let z: Vec<f64> = pontos.iter().map(|p| p.z).collect();
     let desnivel = z.iter().copied().fold(f64::MIN, f64::max) - z.iter().copied().fold(f64::MAX, f64::min);
     let equidistancia = numero_opcional(args, "equidistancia").unwrap_or_else(|| feathercad_core::topografia::equidistancia_padrao(desnivel));
+    feathercad_core::topografia::conferir_equidistancia(desnivel, equidistancia)?;
     let passo_mestra = args.get("passo_mestra").and_then(Value::as_u64).map_or(5, |v| v as usize);
     let triangulos = feathercad_core::topografia::triangular_delaunay(&pontos, numero_opcional(args, "max_aresta"));
     let curvas = feathercad_core::topografia::gerar_curvas_nivel(&pontos, &triangulos, equidistancia, passo_mestra);

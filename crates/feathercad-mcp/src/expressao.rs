@@ -201,7 +201,13 @@ enum Ex {
 struct Analisador {
     toks: Vec<Tok>,
     pos: usize,
+    /// Quantos níveis de aninhamento estão abertos: a análise e a conta são recursivas, então um teto evita estourar a pilha.
+    prof: usize,
 }
+
+/// Teto de aninhamento (parênteses, colchetes, ternários, `-`/`!` seguidos) e de tamanho da expressão.
+const MAX_PROFUNDIDADE: usize = 200;
+const MAX_PECAS: usize = 5_000;
 
 /// Os níveis de precedência binária, do que amarra menos ao que amarra mais.
 const NIVEIS: [&[&str]; 5] = [&["||"], &["&&"], &["==", "!="], &["<", "<=", ">", ">="], &["+", "-"]];
@@ -227,7 +233,22 @@ impl Analisador {
         if self.aceitar(op) { Ok(()) } else { Err(format!("esperava `{op}`")) }
     }
 
+    fn entrar(&mut self) -> Res<()> {
+        self.prof += 1;
+        if self.prof > MAX_PROFUNDIDADE {
+            return Err(format!("expressão aninhada demais (mais de {MAX_PROFUNDIDADE} níveis)"));
+        }
+        Ok(())
+    }
+
     fn expressao(&mut self) -> Res<Ex> {
+        self.entrar()?;
+        let e = self.expressao_sem_teto();
+        self.prof -= 1;
+        e
+    }
+
+    fn expressao_sem_teto(&mut self) -> Res<Ex> {
         let cond = self.binario(0)?;
         if !self.aceitar("?") {
             return Ok(cond);
@@ -264,7 +285,10 @@ impl Analisador {
     fn unario(&mut self) -> Res<Ex> {
         for op in ["-", "!"] {
             if self.aceitar(op) {
-                return Ok(Ex::Unario(if op == "-" { "-" } else { "!" }, Box::new(self.unario()?)));
+                self.entrar()?;
+                let e = self.unario();
+                self.prof -= 1;
+                return Ok(Ex::Unario(if op == "-" { "-" } else { "!" }, Box::new(e?)));
             }
         }
         self.posfixo()
@@ -331,7 +355,12 @@ impl Analisador {
 }
 
 fn analisar(fonte: &str) -> Res<Ex> {
-    let mut a = Analisador { toks: lexar(fonte)?, pos: 0 };
+    let toks = lexar(fonte)?;
+    // Uma cadeia longa (`1+1+1+…`) também vira uma árvore funda, que estoura a pilha na conta.
+    if toks.len() > MAX_PECAS {
+        return Err(format!("expressão longa demais ({} peças; o máximo é {MAX_PECAS})", toks.len()));
+    }
+    let mut a = Analisador { toks, pos: 0, prof: 0 };
     let e = a.expressao()?;
     match a.espiar() {
         None => Ok(e),
@@ -771,6 +800,17 @@ mod testes {
         assert!(calc("1 +", &json!({})).is_err());
         assert!(calc("1 2", &json!({})).unwrap_err().contains("sobrou"));
         assert!(calc("'aberto", &json!({})).is_err());
+    }
+
+    #[test]
+    fn expressao_funda_ou_longa_e_recusada_sem_estourar_a_pilha() {
+        let funda = format!("{}1{}", "(".repeat(300), ")".repeat(300));
+        assert!(calc(&funda, &json!({})).unwrap_err().contains("aninhada"));
+        assert!(calc(&format!("{}1", "-".repeat(300)), &json!({})).unwrap_err().contains("aninhada"));
+        assert!(calc(&format!("{}1{}", "(".repeat(200_000), ")".repeat(200_000)), &json!({})).is_err());
+        assert!(calc(&"-".repeat(100_000), &json!({})).is_err());
+        assert!(calc(&vec!["1"; 50_000].join("+"), &json!({})).unwrap_err().contains("longa"));
+        assert_eq!(ok(&format!("{}1{}", "(".repeat(50), ")".repeat(50))), json!(1));
     }
 
     #[test]

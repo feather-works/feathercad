@@ -780,6 +780,10 @@ impl Sessao {
     /// Executa um comando pelo nome interno.
     pub fn executar(&mut self, doc: &mut Documento, comando: &str) {
         self.angulo_travado = None;
+        // Outro comando por botão ou atalho guarda a polilinha em andamento (como o comando digitado e o Esc).
+        if !matches!(comando, "desfazer" | "refazer") {
+            self.terminar_polilinha(doc, false);
+        }
         if !matches!(comando, "desfazer" | "refazer" | "colar") {
             self.ultimo_comando = Some(comando.to_string());
         }
@@ -831,7 +835,7 @@ impl Sessao {
         for (sufixo, u) in [("mm", Unidade::Milimetro), ("cm", Unidade::Centimetro), ("m", Unidade::Metro)] {
             if let Some(numero) = t.strip_suffix(sufixo) {
                 let valor = self.regional.ler_numero(numero.trim_end())?;
-                return Some(valor * u.em_milimetros() / self.unidade?.em_milimetros());
+                return Some(valor * u.em_milimetros() / self.unidade?.em_milimetros()).filter(|v| v.is_finite());
             }
         }
         self.regional.ler_numero(&t)

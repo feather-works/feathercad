@@ -30,7 +30,8 @@ fn main() {
 /// Com o aplicativo aberto, as chamadas de ferramenta vão para ele (agem no desenho da tela); o resto, e tudo sem o
 /// aplicativo, é atendido aqui.
 fn responder(agente: &mut agente::Agente, fonte: &fonte::Fonte, vivo: &mut ao_vivo::Cliente, linha: &str, msg: &serde_json::Value) -> Option<serde_json::Value> {
-    if msg.get("method").and_then(serde_json::Value::as_str) == Some("tools/call") {
+    // Sem `id` é notificação: o aplicativo não responde, e repassar prenderia esta ponta esperando para sempre.
+    if msg.get("method").and_then(serde_json::Value::as_str) == Some("tools/call") && msg.get("id").is_some() {
         match vivo.repassar(linha) {
             Some(Ok(r)) => return serde_json::from_str(&r).ok(),
             Some(Err(e)) => {

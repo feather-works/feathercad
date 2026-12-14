@@ -512,3 +512,86 @@ fn cota_alinhada_raio_e_diametro_tambem_viram_um_objeto_so() {
     assert_eq!(textos(&d, 2), ["Ø10,000"]);
     assert_eq!(d.entidades().len(), 4, "3 cotas e o círculo");
 }
+
+// ---- consertos de 14/12/2026 ----
+
+#[test]
+fn aparar_poligono_fechado_com_um_corte_so_recusa_em_vez_de_sumir_com_ele() {
+    use feathercad_core::aparar::{aparar, Recusa};
+    let mut d = Documento::default();
+    let q = d.adicionar_polilinha(vec![p(0.0, 0.0), p(10.0, 0.0), p(10.0, 10.0), p(0.0, 10.0)].into_iter().map(|p| Vertice { p, bulge: 0.0 }).collect(), true).unwrap();
+    d.adicionar_linha(p(5.0, 5.0), p(5.0, 15.0));
+    assert_eq!(aparar(&d, q, p(2.0, 10.0)), Err(Recusa::SemCorte));
+    assert_eq!(aparar(&d, q, p(8.0, 10.0)), Err(Recusa::SemCorte));
+}
+
+#[test]
+fn aparar_e_copiar_guardam_cota_z_espessura_e_tipo_de_linha_e_a_copia_sai_do_grupo() {
+    use feathercad_core::documento::{Mudanca, Propriedades, TipoLinha};
+    let mut d = Documento::default();
+    let mut s = Sessao::default();
+    let id = d.adicionar_linha(Ponto::novo3d(0.0, 0.0, 5.0), Ponto::novo3d(10.0, 0.0, 5.0));
+    let props = Propriedades { espessura: Some(0.5), tipo_linha: Some(TipoLinha::Eixo), grupo: Some(3) };
+    d.aplicar_mudancas(vec![Mudanca::Alterar { id, camada: None, cor: None, props: Some(props.clone()) }]);
+    d.adicionar_linha(p(4.0, -5.0), p(4.0, 5.0));
+    d.adicionar_linha(p(6.0, -5.0), p(6.0, 5.0));
+    // aparar o meio: a ponta nova fica na cota 5 e o pedaço que nasce herda espessura e tipo
+    s.executar(&mut d, "aparar");
+    clicar(&mut s, &mut d, 5.0, 0.0);
+    s.cancelar(&mut d);
+    assert_eq!(geometrias(&d)[0], Geometria::Linha { a: Ponto::novo3d(0.0, 0.0, 5.0), b: Ponto::novo3d(4.0, 0.0, 5.0) });
+    let pedaco = d.entidades().last().unwrap().clone();
+    assert_eq!(pedaco.geometria, Geometria::Linha { a: Ponto::novo3d(6.0, 0.0, 5.0), b: Ponto::novo3d(10.0, 0.0, 5.0) });
+    assert_eq!(pedaco.props, Propriedades { grupo: None, ..props.clone() });
+    // copiar: idem
+    clicar(&mut s, &mut d, 8.0, 0.0);
+    s.executar(&mut d, "copiar");
+    clicar(&mut s, &mut d, 0.0, 0.0);
+    clicar(&mut s, &mut d, 0.0, 20.0);
+    assert_eq!(d.entidades().last().unwrap().props, Propriedades { grupo: None, ..props });
+}
+
+#[test]
+fn colar_nao_entra_no_grupo_do_original() {
+    let (mut d, mut s) = duas_linhas();
+    clicar(&mut s, &mut d, 5.0, 0.0);
+    s.clique_com(&mut d, p(5.0, 5.0), TOL, true);
+    s.executar(&mut d, "agrupar");
+    clicar(&mut s, &mut d, 5.0, 0.0);
+    s.executar(&mut d, "copiar_area");
+    s.executar(&mut d, "colar");
+    clicar(&mut s, &mut d, 100.0, 100.0);
+    assert_eq!(d.entidades().len(), 4);
+    assert_eq!(d.entidades().iter().filter(|e| e.props.grupo.is_some()).count(), 2, "só os originais seguem agrupados");
+}
+
+#[test]
+fn outro_comando_por_botao_guarda_a_polilinha_em_andamento() {
+    let mut d = Documento::default();
+    let mut s = Sessao::default();
+    s.executar(&mut d, "polilinha");
+    clicar(&mut s, &mut d, 0.0, 0.0);
+    clicar(&mut s, &mut d, 10.0, 0.0);
+    clicar(&mut s, &mut d, 10.0, 10.0);
+    s.executar(&mut d, "circulo");
+    assert!(matches!(&geometrias(&d)[..], [Geometria::Polilinha { vertices, .. }] if vertices.len() == 3));
+    assert!(matches!(s.ferramenta, Ferramenta::Circulo { .. }));
+}
+
+#[test]
+fn janela_cruzando_nao_pega_linha_distante_alinhada_com_a_borda() {
+    use feathercad_core::edicao::na_janela;
+    let d = Documento::default();
+    let linha = Geometria::Linha { a: p(0.0, 0.0), b: p(10.0, 0.0) };
+    assert!(!na_janela(&d, &linha, (p(20.0, 0.0), p(30.0, 5.0)), true));
+    assert!(na_janela(&d, &linha, (p(5.0, 0.0), p(30.0, 5.0)), true));
+}
+
+#[test]
+fn arco_por_3_pontos_em_coordenada_utm_acha_o_centro() {
+    use feathercad_core::geom::arco_por_3_pontos;
+    let c = p(650_000.0, 7_500_000.0);
+    let em = |g: f64| p(c.x + 10.0 * g.to_radians().cos(), c.y + 10.0 * g.to_radians().sin());
+    let a = arco_por_3_pontos(em(0.0), em(2.0), em(4.0)).unwrap();
+    assert!(a.centro.distancia(c) < 1e-6 && (a.raio - 10.0).abs() < 1e-6, "{:?}", a);
+}

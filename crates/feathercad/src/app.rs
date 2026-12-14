@@ -64,7 +64,8 @@ pub enum Msg {
     PedirNovo,
     Abrir(Option<PathBuf>),
     Salvar { como: bool, formato: Option<Formato> },
-    Destino(Option<(PathBuf, Formato)>),
+    /// A resposta do "Salvar como" da aba de id dado (cada janela leva o seu: duas abertas não trocam de desenho).
+    Destino(u64, Option<(PathBuf, Formato)>),
     PdfDestino(Option<PathBuf>),
     Aba(usize),
     FecharAba(usize),
@@ -126,7 +127,6 @@ pub struct App {
     /// O que continua depois de salvar (fechar aba ou sair, vindo do "Salvar alterações?").
     pendente: Option<Depois>,
     /// A aba (`Doc::id`) cuja caixa "Salvar como" está aberta: o arquivo escolhido é dela, não da aba ativa.
-    salvando: Option<u64>,
     pdf: Option<Vec<u8>>,
     pub claro: bool,
     pub angulos: Vec<String>,
@@ -135,7 +135,7 @@ pub struct App {
     /// As camadas para a lista "camada atual" da faixa.
     pub camadas_fita: Vec<crate::camadas::Linha>,
     pub nomes_camadas: Vec<String>,
-    versao_fita: Option<(usize, u64)>,
+    versao_fita: Option<(u64, u64)>,
 }
 
 impl App {
@@ -177,7 +177,6 @@ impl App {
             },
             imagens: HashMap::new(),
             pendente: None,
-            salvando: None,
             pdf: None,
             claro,
             fita: Propriedades::vazia(),
@@ -210,6 +209,8 @@ impl App {
     fn ativar(&mut self, i: Option<usize>) {
         self.ativa = i.filter(|i| *i < self.docs.len());
         self.menu = None;
+        // Uma caixa aberta (carimbo, escala, hachura, PDF…) foi preenchida para a aba de antes: não vale para esta.
+        self.caixa = None;
         self.camadas = None;
         if self.ativa.is_none() {
             self.props = None;
@@ -287,7 +288,19 @@ impl App {
         }
     }
 
-    fn depois_de_salvar(&mut self) -> Task<Msg> {
+    /// O "Salvar como" desta aba foi cancelado: o que esperava por ele (fechar, sair) não acontece.
+    fn largar_pendente_de(&mut self, id: u64) {
+        if matches!(self.pendente, Some(Depois::FecharAba(p) | Depois::Sair(p)) if p == id) {
+            self.pendente = None;
+        }
+    }
+
+    /// Depois de gravar a aba `id`: segue o que esperava por ela. O pendente de outra aba (que ainda está no
+    /// "Salvar como") fica: fechar aquela aba agora a jogaria fora sem salvar.
+    fn depois_de_salvar(&mut self, id: u64) -> Task<Msg> {
+        if !matches!(self.pendente, Some(Depois::FecharAba(p) | Depois::Sair(p)) if p == id) {
+            return Task::none();
+        }
         match self.pendente.take() {
             Some(Depois::FecharAba(id)) => {
                 if let Some(i) = self.indice_do(id) {
@@ -331,7 +344,7 @@ impl App {
         match arquivos::abrir(&mut d.motor, &caminho) {
             Ok(e) => {
                 d.visto = std::fs::metadata(&caminho).and_then(|m| m.modified()).ok();
-                d.dxf_perderia = arquivos::formato_do_caminho(&caminho) == Some(Formato::Dxf) && (!e.avisos_do_arquivo.is_empty() || arquivos::dxf_mais_novo_que_r12(&caminho));
+                d.dxf_perderia = arquivos::dxf_perderia(&caminho, &e);
                 let avisos: Vec<String> = e.avisos_do_arquivo.iter().map(|m| texto_com(&m.chave, &m.vars)).collect();
                 d.aplicar(e);
                 d.ajustar();
@@ -379,15 +392,16 @@ impl App {
             let f = arquivos::formato_do_caminho(&caminho).unwrap_or(padrao);
             return self.gravar_em(i, caminho, f);
         }
-        self.salvando = Some(d.id);
+        let id = d.id;
         let base = atual.as_ref().map_or_else(|| d.nome(), |a| std::path::Path::new(&a.nome).file_stem().map_or_else(|| "desenho".into(), |s| s.to_string_lossy().into_owned()));
         let nome = format!("{base}.{}", padrao.extensao());
         let pasta = atual.map(|a| PathBuf::from(a.caminho)).or_else(|| arquivos::pasta_padrao().map(|p| p.join("x")));
-        Task::perform(arquivos::escolher_para_salvar(pasta, nome, padrao), Msg::Destino)
+        Task::perform(arquivos::escolher_para_salvar(pasta, nome, padrao), move |r| Msg::Destino(id, r))
     }
 
     fn gravar_em(&mut self, i: usize, caminho: PathBuf, formato: Formato) -> Task<Msg> {
         let Some(d) = self.docs.get_mut(i) else { return Task::none() };
+        let id = d.id;
         match arquivos::gravar(&mut d.motor, &caminho, formato) {
             Ok(e) => {
                 d.visto = std::fs::metadata(&caminho).and_then(|m| m.modified()).ok();
@@ -399,10 +413,10 @@ impl App {
                     self.avisar(avisos.join(" "), false);
                 }
                 self.inicio.recarregar();
-                self.depois_de_salvar()
+                self.depois_de_salvar(id)
             }
             Err(e) => {
-                self.pendente = None;
+                self.largar_pendente_de(id);
                 self.avisar(tv("erro.salvar", &[("motivo", &e)]), true);
                 Task::none()
             }
@@ -436,7 +450,11 @@ impl App {
             d.motor.estado_de("documento_arquivo_definir", json!({ "caminho": a.caminho, "formato": a.formato, "salvo": false }))
         });
         match r {
-            Ok(_) => d.invalidar(),
+            // O arquivo novo pode ser de outra versão (salvo no AutoCAD em R2018, por exemplo): a regra do Ctrl+S muda junto.
+            Ok(e) => {
+                d.dxf_perderia = arquivos::dxf_perderia(std::path::Path::new(&caminho), &e);
+                d.invalidar();
+            }
             Err(e) => self.avisar(e, true),
         }
     }
@@ -480,7 +498,15 @@ impl App {
             Some(i) => &mut self.docs[i],
             None => &mut self.vazio,
         };
-        let r = self.vivo.atender(&mut d.motor, &p, claro);
+        // A IA pode gravar por cima do arquivo da aba (`cad_salvar`): a data nova não é "mudou no disco".
+        let caminho = d.motor.ponte.caminho_do_arquivo().map(std::path::PathBuf::from);
+        let data = |c: &Option<std::path::PathBuf>| c.as_ref().and_then(|c| std::fs::metadata(c).and_then(|m| m.modified()).ok());
+        let antes = data(&caminho);
+        let r = self.vivo.atender(&mut d.motor, &p, claro, &mut d.dxf_perderia);
+        let salvou = r.arquivo.is_none() && data(&caminho) != antes;
+        if salvou {
+            d.visto = data(&caminho);
+        }
         if let Some(novo) = &r.arquivo {
             match novo.as_deref().and_then(|c| arquivos::formato_do_caminho(c).map(|f| (c, f))) {
                 Some((c, f)) => {
@@ -491,7 +517,7 @@ impl App {
                 None => d.motor.ponte.esquecer_arquivo(),
             }
         }
-        let mexeu = r.mudou_o_desenho || r.arquivo.is_some();
+        let mexeu = r.mudou_o_desenho || r.arquivo.is_some() || salvou;
         if mexeu {
             self.ia_em = Some(Instant::now());
             d.invalidar();
@@ -854,7 +880,8 @@ impl App {
     fn recarregar_fita(&mut self) {
         let Some(i) = self.ativa else { return };
         let d = &mut self.docs[i];
-        let chave = (i, d.estado.versao ^ (d.estado.selecao_rev << 32));
+        // Pelo id da aba, não pela posição: fechar uma aba põe outra no lugar com a mesma versão (todo arquivo abre na 1).
+        let chave = (d.id, d.estado.versao ^ (d.estado.selecao_rev << 32));
         if self.versao_fita == Some(chave) {
             return;
         }
@@ -1031,14 +1058,11 @@ impl App {
                 });
             }
             Msg::Salvar { como, formato } => return self.salvar(como, formato),
-            Msg::Destino(Some((c, f))) => match self.salvando.take().and_then(|id| self.indice_do(id)) {
+            Msg::Destino(id, Some((c, f))) => match self.indice_do(id) {
                 Some(i) => return self.gravar_em(i, c, f),
-                None => self.pendente = None,
+                None => self.largar_pendente_de(id),
             },
-            Msg::Destino(None) => {
-                self.pendente = None;
-                self.salvando = None;
-            }
+            Msg::Destino(id, None) => self.largar_pendente_de(id),
             Msg::PdfDestino(destino) => {
                 if let (Some(mut c), Some(bytes)) = (destino, self.pdf.take()) {
                     if c.extension().is_none() {

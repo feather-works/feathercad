@@ -75,14 +75,21 @@ pub fn ligar() -> String {
         }))
     };
     match ao_vivo::servir(tratar) {
-        Ok(true) => format!("MCP ao vivo escutando em {}", ao_vivo::onde_escuta().display()),
+        Ok(true) => {
+            DONO_DO_CANAL.store(true, std::sync::atomic::Ordering::Relaxed);
+            format!("MCP ao vivo escutando em {}", ao_vivo::onde_escuta().display())
+        }
         Ok(false) => "MCP ao vivo: outro FeatherCAD já atende o canal".into(),
         Err(e) => format!("MCP ao vivo indisponível: {e}"),
     }
 }
 
+/// Este FeatherCAD abriu o canal? Um segundo (que abriu porque o primeiro demorou a responder) não é dono:
+/// ao fechar, ele apagaria o canal do primeiro, e a IA perderia o desenho da tela sem aviso.
+static DONO_DO_CANAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn encerrar() {
-    if RECEPTOR.get().is_some() {
+    if DONO_DO_CANAL.load(std::sync::atomic::Ordering::Relaxed) {
         ao_vivo::encerrar();
     }
 }
@@ -116,8 +123,9 @@ pub struct Resultado {
 }
 
 impl Vivo {
-    /// Atende o pedido sobre o desenho da tela e responde à thread do canal.
-    pub fn atender(&mut self, motor: &mut Motor, pedido: &PedidoMcp, tema_claro: bool) -> Resultado {
+    /// Atende o pedido sobre o desenho da tela e responde à thread do canal. `dxf_perderia` vai e volta com o
+    /// desenho: o `cad_salvar` da IA recusa regravar em R12 um DXF que perderia objetos, como o Ctrl+S.
+    pub fn atender(&mut self, motor: &mut Motor, pedido: &PedidoMcp, tema_claro: bool, dxf_perderia: &mut bool) -> Resultado {
         let msg = &pedido.0 .0;
         let mut r = Resultado { mudou_o_desenho: false, arquivo: None, abrir: Vec::new() };
         if pedido.vencido() {
@@ -134,8 +142,10 @@ impl Vivo {
                 let versao = ag.doc.versao();
                 ag.tema_claro = Some(tema_claro);
                 ag.arquivo = motor.ponte.caminho_do_arquivo().map(PathBuf::from);
+                ag.dxf_perderia = *dxf_perderia;
                 let antes = ag.arquivo.clone();
                 let resposta = rpc::atender(ag, &self.fonte, msg);
+                *dxf_perderia = ag.dxf_perderia;
                 r.mudou_o_desenho = ag.doc.versao() != versao;
                 std::mem::swap(&mut ag.doc, motor.ponte.documento_mut());
                 if r.mudou_o_desenho {
@@ -171,7 +181,7 @@ mod testes {
         let antes = motor.estado().unwrap().versao;
         let (p, _rx) = pedido(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "cad_criar", "arguments": { "formas": [{ "tipo": "linha", "a": [0, 0], "b": [10, 0] }] } } }));
         p.0 .1.lock().unwrap().take();
-        assert!(!Vivo::default().atender(&mut motor, &p, true).mudou_o_desenho);
+        assert!(!Vivo::default().atender(&mut motor, &p, true, &mut false).mudou_o_desenho);
         assert_eq!(motor.estado().unwrap().versao, antes);
     }
 
@@ -182,7 +192,7 @@ mod testes {
         let antes = motor.estado().unwrap().versao;
         let mut vivo = Vivo::default();
         let (p, rx) = pedido(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "cad_criar", "arguments": { "formas": [{ "tipo": "linha", "a": [0, 0], "b": [10, 0] }] } } }));
-        let r = vivo.atender(&mut motor, &p, true);
+        let r = vivo.atender(&mut motor, &p, true, &mut false);
         let resposta = rx.recv().unwrap();
         assert!(r.mudou_o_desenho, "resposta: {resposta}");
         assert_ne!(motor.estado().unwrap().versao, antes);

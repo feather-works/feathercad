@@ -53,6 +53,7 @@ impl Inicio {
     }
 
     pub fn recarregar(&mut self) {
+        self.erro = None;
         self.recentes = arquivos::recentes();
         self.projetos = arquivos::preferencias().projetos;
         self.da_pasta = match &self.onde {

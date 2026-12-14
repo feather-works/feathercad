@@ -48,7 +48,12 @@ fn chamar_ferramenta(ag: &mut Agente, fonte: &Fonte, params: &Value) -> Value {
 
 /// Atende uma mensagem. `None` para notificações (que não têm resposta).
 pub fn atender(ag: &mut Agente, fonte: &Fonte, msg: &Value) -> Option<Value> {
-    let metodo = msg.get("method").and_then(Value::as_str)?;
+    let Some(metodo) = msg.get("method").and_then(Value::as_str) else {
+        // Lote, número solto ou pedido sem método: o cliente espera resposta (-32600), senão fica preso naquele id.
+        let id = msg.get("id").cloned().unwrap_or(Value::Null);
+        let notificacao = msg.is_object() && msg.get("id").is_none();
+        return (!notificacao).then(|| erro(&id, -32600, "pedido inválido"));
+    };
     let id = msg.get("id")?; // sem id = notificação
     let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
     Some(match metodo {
@@ -68,6 +73,17 @@ pub fn atender(ag: &mut Agente, fonte: &Fonte, msg: &Value) -> Option<Value> {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn pedido_invalido_recebe_erro_e_notificacao_nao() {
+        let (mut ag, fonte) = (Agente::default(), crate::fonte::carregar());
+        let r = atender(&mut ag, &fonte, &json!({ "jsonrpc": "2.0", "id": 7 })).unwrap();
+        assert_eq!((r["id"].clone(), r["error"]["code"].clone()), (json!(7), json!(-32600)));
+        assert_eq!(atender(&mut ag, &fonte, &json!([1, 2])).unwrap()["error"]["code"], -32600);
+        assert_eq!(atender(&mut ag, &fonte, &json!(5)).unwrap()["id"], Value::Null);
+        assert!(atender(&mut ag, &fonte, &json!({ "jsonrpc": "2.0", "result": {} })).is_none());
+        assert!(atender(&mut ag, &fonte, &json!({ "jsonrpc": "2.0", "method": "tools/call", "params": {} })).is_none());
+    }
 
     #[test]
     fn panico_na_ferramenta_vira_erro_e_desfaz_o_que_ela_fez() {

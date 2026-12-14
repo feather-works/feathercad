@@ -1,7 +1,7 @@
 //! Aparar, concordância (fillet) e o contorno de uma hachura por ponto interno. Só geometria: devolve
 //! as `Mudanca`s que a sessão aplica como um passo de desfazer.
 
-use crate::documento::{Documento, Geometria, Id, Mudanca, NovaEntidade};
+use crate::documento::{Documento, Geometria, Id, Mudanca, NovaEntidade, Propriedades};
 use crate::edicao::{caixa_da_entidade, pontos_da_polilinha};
 use crate::geom::{normalizar_graus, varredura_graus, Ponto, Vertice};
 use crate::regiao::regiao_em;
@@ -69,7 +69,7 @@ fn seg_circulo(a: Ponto, b: Ponto, c: Ponto, r: f64) -> Vec<Ponto> {
     if raiz < 1e-12 {
         ts.pop();
     }
-    ts.into_iter().filter(|t| (-EPS..=1.0 + EPS).contains(t)).map(|t| Ponto::novo(a.x + t * dx, a.y + t * dy)).collect()
+    ts.into_iter().filter(|t| (-EPS..=1.0 + EPS).contains(t)).map(|t| Ponto::novo3d(a.x + t * dx, a.y + t * dy, a.z + t * (b.z - a.z))).collect()
 }
 
 /// Onde as duas curvas se cruzam.
@@ -83,7 +83,7 @@ pub(crate) fn cruzamentos(x: &Curva, y: &Curva) -> Vec<Ponto> {
             }
             let (t, u) = (((c.x - a.x) * sy - (c.y - a.y) * sx) / den, ((c.x - a.x) * ry - (c.y - a.y) * rx) / den);
             if (-EPS..=1.0 + EPS).contains(&t) && (-EPS..=1.0 + EPS).contains(&u) {
-                vec![Ponto::novo(a.x + t * rx, a.y + t * ry)]
+                vec![Ponto::novo3d(a.x + t * rx, a.y + t * ry, a.z + t * (b.z - a.z))]
             } else {
                 Vec::new()
             }
@@ -120,7 +120,7 @@ fn cruzamentos_com_o_resto(doc: &Documento, alvo: Id, curva: &Curva) -> Vec<Pont
 }
 
 fn ponto_no_segmento(a: Ponto, b: Ponto, t: f64) -> Ponto {
-    Ponto::novo(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+    Ponto::novo3d(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
 }
 
 fn parametro_no_segmento(a: Ponto, b: Ponto, p: Ponto) -> f64 {
@@ -138,7 +138,7 @@ fn vizinhos(cortes: &[f64], tc: f64) -> (Option<f64>, Option<f64>) {
 /// Apara a forma `alvo` no ponto `clique`: some o trecho entre os dois cortes vizinhos ao clique.
 pub fn aparar(doc: &Documento, alvo: Id, clique: Ponto) -> Result<Vec<Mudanca>, Recusa> {
     let e = doc.entidade(alvo).ok_or(Recusa::NaoSuportado)?;
-    let nova = |g: Geometria| NovaEntidade { camada: e.camada, cor: e.cor, geometria: g, props: Default::default(), espaco: e.espaco.clone() };
+    let nova = |g: Geometria| NovaEntidade { camada: e.camada, cor: e.cor, geometria: g, props: Propriedades { grupo: None, ..e.props.clone() }, espaco: e.espaco.clone() };
     match &e.geometria {
         Geometria::Linha { a, b } => {
             let curva = Curva::Seg(*a, *b);
@@ -156,7 +156,9 @@ pub fn aparar(doc: &Documento, alvo: Id, clique: Ponto) -> Result<Vec<Mudanca>, 
             let varr = varredura_graus(*inicio, *fim);
             let curva = Curva::Arco { c: *centro, r: *raio, ini: *inicio, varr };
             let cortes: Vec<f64> = cruzamentos_com_o_resto(doc, alvo, &curva).iter().map(|p| varredura_graus(*inicio, centro.angulo_ate(*p))).filter(|s| *s > 1e-7 && *s < varr - 1e-7).collect();
-            let (lo, hi) = vizinhos(&cortes, varredura_graus(*inicio, centro.angulo_ate(clique)).min(varr));
+            // Clique fora do arco vale a ponta mais perto dele (logo antes do início = início, não o fim).
+            let s = varredura_graus(*inicio, centro.angulo_ate(clique));
+            let (lo, hi) = vizinhos(&cortes, if s <= varr { s } else if 360.0 - s < s - varr { 0.0 } else { varr });
             let peca = |s0: f64, s1: f64| Geometria::Arco { centro: *centro, raio: *raio, inicio: normalizar_graus(inicio + s0), fim: normalizar_graus(inicio + s1) };
             match (lo, hi) {
                 (None, None) => Err(Recusa::SemCorte),
@@ -230,7 +232,14 @@ fn aparar_polilinha(doc: &Documento, alvo: Id, vertices: &[Vertice], fechada: bo
             (Some(l), Some(h)) => (l, h),
             // O trecho clicado passa pelo vértice 0: fica só o que vai do primeiro ao último corte.
             _ => {
+                // Um corte só não separa nada de um contorno fechado.
+                if cortes.len() < 2 {
+                    return Err(Recusa::SemCorte);
+                }
                 let (min, max) = cortes.iter().copied().fold((f64::MAX, f64::MIN), |(a, b), c| (a.min(c), b.max(c)));
+                if max - min < EPS {
+                    return Err(Recusa::SemCorte);
+                }
                 return Ok(vec![Mudanca::Trocar(alvo, como_polilinha(trecho(min, max)))]);
             }
         };
@@ -256,7 +265,7 @@ fn cruzamento_de_retas(a1: Ponto, b1: Ponto, a2: Ponto, b2: Ponto) -> Option<Pon
         return None;
     }
     let t = ((a2.x - a1.x) * sy - (a2.y - a1.y) * sx) / den;
-    Some(Ponto::novo(a1.x + t * rx, a1.y + t * ry))
+    Some(Ponto::novo3d(a1.x + t * rx, a1.y + t * ry, a1.z + t * (b1.z - a1.z)))
 }
 
 /// Concordância de duas linhas com `raio` (0 = só levar as duas ao encontro). Cada `(id, clique)`
@@ -289,11 +298,11 @@ pub fn concordar(doc: &Documento, (id1, clique1): (Id, Ponto), (id2, clique2): (
         if !d.is_finite() || d > fica1.distancia(x) + EPS || d > fica2.distancia(x) + EPS {
             return Err(Recusa::RaioGrande);
         }
-        let (t1, t2) = (Ponto::novo(x.x + u1.0 * d, x.y + u1.1 * d), Ponto::novo(x.x + u2.0 * d, x.y + u2.1 * d));
+        let (t1, t2) = (Ponto::novo3d(x.x + u1.0 * d, x.y + u1.1 * d, fica1.z), Ponto::novo3d(x.x + u2.0 * d, x.y + u2.1 * d, fica2.z));
         let (bx, by) = (u1.0 + u2.0, u1.1 + u2.1);
         let bn = bx.hypot(by).max(1e-30);
         let dc = raio / meio_angulo.sin();
-        let centro = Ponto::novo(x.x + bx / bn * dc, x.y + by / bn * dc);
+        let centro = Ponto::novo3d(x.x + bx / bn * dc, x.y + by / bn * dc, fica1.z);
         let (a_t1, a_t2) = (centro.angulo_ate(t1), centro.angulo_ate(t2));
         // O arco curto: anti-horário de um tangente ao outro, se der menos de meia volta.
         let (inicio, fim) = if varredura_graus(a_t1, a_t2) <= 180.0 { (a_t1, a_t2) } else { (a_t2, a_t1) };
@@ -301,7 +310,7 @@ pub fn concordar(doc: &Documento, (id1, clique1): (Id, Ponto), (id2, clique2): (
     };
     let mut ms = vec![Mudanca::Trocar(id1, Geometria::Linha { a: fica1, b: t1 }), Mudanca::Trocar(id2, Geometria::Linha { a: fica2, b: t2 })];
     if let Some(g) = arco {
-        ms.push(Mudanca::Novo(NovaEntidade { camada: e1.camada, cor: e1.cor, geometria: g, props: Default::default(), espaco: e1.espaco.clone() }));
+        ms.push(Mudanca::Novo(NovaEntidade { camada: e1.camada, cor: e1.cor, geometria: g, props: Propriedades { grupo: None, ..e1.props.clone() }, espaco: e1.espaco.clone() }));
     }
     Ok(ms)
 }

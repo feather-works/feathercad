@@ -26,6 +26,9 @@ pub fn malha(doc: &mut Documento, args: &Value) -> Res<Value> {
     let cruzetas = args.get("cruzetas").and_then(Value::as_bool).unwrap_or(true);
     let n = |de: f64, ate: f64| -> Vec<f64> { (((de / passo) - 1e-9).ceil() as i64..=((ate / passo) + 1e-9).floor() as i64).take(2000).map(|i| i as f64 * passo).collect() };
     let (xs, ys) = (n(min.x, max.x), n(min.y, max.y));
+    if xs.len() * ys.len() > 50_000 {
+        return Err(format!("{} cruzamentos passam do limite de 50 mil: aumente o `passo`", xs.len() * ys.len()));
+    }
     let mut p = Pincel::novo(texto_opcional(args, "camada").unwrap_or("MALHA"));
     p.cor = cor_de(args, "cor")?;
     p.retangulo(min, max);

@@ -34,6 +34,7 @@ fn main() -> Result<(), pelicano::Error> {
     let ajustes = pelicano::Settings {
         title: "FeatherCAD".into(),
         app_id: Some("feathercad".into()),
+        icon: icone_da_janela(),
         size: pelicano::Size::new(1360.0, 860.0),
         min_size: Some(pelicano::Size::new(900.0, 560.0)),
         decorations: false,
@@ -44,4 +45,11 @@ fn main() -> Result<(), pelicano::Error> {
     let r = pelicano::run(ajustes, move || app::App::novo(arquivos));
     mcp_vivo::encerrar();
     r
+}
+
+/// O ícone na barra de tarefas (Windows e X11; no Wayland vem do .desktop do `app_id`).
+fn icone_da_janela() -> Option<pelicano::Icon> {
+    let img = image::load_from_memory(include_bytes!("../icones/feathercad-64.png")).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    pelicano::Icon::from_rgba(img.into_raw(), w, h).ok()
 }

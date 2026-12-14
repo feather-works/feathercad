@@ -300,7 +300,7 @@ impl Sessao {
     fn colar(&mut self, doc: &mut Documento, ponto: Ponto) {
         let Some(p) = self.prancheta.clone() else { return };
         let t = Transf::mover(ponto.x - p.base.x, ponto.y - p.base.y);
-        let ms: Vec<Mudanca> = p.itens.iter().map(|n| Mudanca::Novo(NovaEntidade { geometria: transformar(&n.geometria, &t), ..n.clone() })).collect();
+        let ms: Vec<Mudanca> = p.itens.iter().map(|n| Mudanca::Novo(NovaEntidade { geometria: transformar(&n.geometria, &t), props: Propriedades { grupo: None, ..n.props.clone() }, ..n.clone() })).collect();
         let n = ms.len().to_string();
         doc.aplicar_mudancas(ms);
         self.dizer(Mensagem::nova("colar.feito").com("n", &n));

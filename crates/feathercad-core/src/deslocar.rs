@@ -36,7 +36,7 @@ fn cruzamento(p1: Ponto, p2: Ponto, p3: Ponto, p4: Ponto) -> Option<Ponto> {
         return None;
     }
     let t = ((p3.x - p1.x) * d2y - (p3.y - p1.y) * d2x) / den;
-    Some(Ponto::novo(p1.x + t * d1x, p1.y + t * d1y))
+    Some(Ponto::novo3d(p1.x + t * d1x, p1.y + t * d1y, p2.z))
 }
 
 /// A cópia de `geo` a `distancia` do original, do lado onde está `lado`.
@@ -48,7 +48,7 @@ pub fn deslocar(geo: &Geometria, distancia: f64, lado: Ponto) -> Result<Geometri
         Geometria::Linha { a, b } => {
             let s = lado_do_segmento(*a, *b, lado);
             let (dx, dy) = normal(*a, *b, s, distancia).ok_or(Recusa::NaoSuportado)?;
-            Ok(Geometria::Linha { a: Ponto::novo(a.x + dx, a.y + dy), b: Ponto::novo(b.x + dx, b.y + dy) })
+            Ok(Geometria::Linha { a: Ponto::novo3d(a.x + dx, a.y + dy, a.z), b: Ponto::novo3d(b.x + dx, b.y + dy, b.z) })
         }
         Geometria::Circulo { centro, raio } => {
             let r = raio_novo(*centro, *raio, distancia, lado)?;
@@ -106,7 +106,7 @@ fn polilinha(vertices: &[Vertice], fechada: bool, distancia: f64, lado: Ponto) -
     for i in 0..trechos {
         let (a, b) = a_de_b(&pts, i);
         let (dx, dy) = normal(a, b, s, distancia).ok_or(Recusa::NaoSuportado)?;
-        paralelas.push((Ponto::novo(a.x + dx, a.y + dy), Ponto::novo(b.x + dx, b.y + dy)));
+        paralelas.push((Ponto::novo3d(a.x + dx, a.y + dy, a.z), Ponto::novo3d(b.x + dx, b.y + dy, b.z)));
     }
     let junta = |(a1, b1): (Ponto, Ponto), (a2, b2): (Ponto, Ponto)| cruzamento(a1, b1, a2, b2).unwrap_or(b1);
     let mut novos = Vec::with_capacity(n);

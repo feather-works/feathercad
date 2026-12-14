@@ -187,15 +187,18 @@ pub fn abrir(motor: &mut Motor, caminho: &Path) -> Result<Estado, String> {
     }
     let bytes = std::fs::read(caminho).map_err(|e| format!("Não consegui ler \"{}\": {e}", caminho.display()))?;
     motor.abrir(&bytes)?;
-    let (destino, formato, conhecido) = match formato {
-        Some(f) if !nuvem => (caminho.to_path_buf(), f.extensao(), true),
-        _ => (caminho.with_file_name(format!("{}.dxf", caminho.file_stem().and_then(|s| s.to_str()).unwrap_or("topografia"))), "dxf", false),
-    };
-    motor.estado_de("documento_arquivo_definir", json!({ "caminho": destino.to_string_lossy(), "formato": formato, "salvo": false }))?;
-    if conhecido {
+    // A nuvem vira um desenho sem arquivo: dar a ela o nome `<nome>.dxf` fazia o app recarregar (ou o Ctrl+S
+    // sobrescrever) um `.dxf` de mesmo nome que já estivesse na pasta. O Ctrl+S pergunta onde salvar.
+    if let (Some(f), false) = (formato, nuvem) {
+        motor.estado_de("documento_arquivo_definir", json!({ "caminho": caminho.to_string_lossy(), "formato": f.extensao(), "salvo": false }))?;
         lembrar(caminho);
     }
     motor.estado()
+}
+
+/// Regravar este arquivo por cima (DXF R12) perderia algo: ele abriu com avisos ou é de versão mais nova.
+pub fn dxf_perderia(caminho: &Path, aberto: &Estado) -> bool {
+    formato_do_caminho(caminho) == Some(Formato::Dxf) && (!aberto.avisos_do_arquivo.is_empty() || dxf_mais_novo_que_r12(caminho))
 }
 
 /// O `$ACADVER` do cabeçalho não é o do R12 (`AC1009`), que é o único que o app grava. Sem cabeçalho = R12.
@@ -203,9 +206,7 @@ pub fn dxf_mais_novo_que_r12(caminho: &Path) -> bool {
     use std::io::Read;
     let mut inicio = vec![0; 16 * 1024];
     let n = std::fs::File::open(caminho).and_then(|mut f| f.read(&mut inicio)).unwrap_or(0);
-    let texto = String::from_utf8_lossy(&inicio[..n]);
-    let mut linhas = texto.lines().map(str::trim).skip_while(|l| *l != "$ACADVER");
-    linhas.nth(2).is_some_and(|v| v != "AC1009")
+    feathercad_io::dxf_mais_novo_que_r12(&inicio[..n])
 }
 
 /// Grava o desenho em `caminho` (num `.parcial` e renomeia: uma falha no meio não estraga o arquivo que já existia).

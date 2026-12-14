@@ -545,8 +545,12 @@ fn aresta_da_hachura(r: &mut Leitor<'_, '_>, tipo: i32, pts: &mut Vec<Vertice>) 
             } else {
                 (Ponto::novo(r.pegar(40)?, 0.0), 1.0)
             };
-            let (a1, a2) = (r.pegar(50)?, r.pegar(51)?);
+            let (mut a1, mut a2) = (r.pegar(50)?, r.pegar(51)?);
             let anti_horario = r.pegar(73) != Some(0.0);
+            // No sentido horário o DXF guarda os dois ângulos com o sinal trocado.
+            if !anti_horario {
+                (a1, a2) = (-a1, -a2);
+            }
             let mut varredura = if anti_horario { normalizar_graus(a2 - a1) } else { -normalizar_graus(a1 - a2) };
             if varredura == 0.0 {
                 varredura = if anti_horario { 360.0 } else { -360.0 };
@@ -823,6 +827,9 @@ fn insercoes(o: &Objeto<'_>, l: &mut Leitura, nome: &str, cota: bool) -> Option<
             // O deslocamento acompanha o giro do próprio INSERT.
             let (dx, dy) = (c as f64 * espaco_c, r as f64 * espaco_l);
             let ponto = Ponto::novo(base.x + dx * cosseno - dy * seno, base.y + dx * seno + dy * cosseno);
+            if !(ponto.x.is_finite() && ponto.y.is_finite()) {
+                break 'matriz;
+            }
             v.push(NovaEntidade { camada, cor, geometria: Geometria::Insercao { bloco, ponto, escala_x, escala_y, rotacao }, props: props_da(o), espaco: espaco_do(o) });
         }
     }
@@ -1028,6 +1035,9 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
                     if let Some(b) = blocos.last_mut() {
                         b.entidades.append(&mut dentro);
                     }
+                } else if em_bloco == Some(false) {
+                    // Espaço de papel que não é o ativo (`*Paper_Space0`…): o desenho dele fica de fora, com aviso.
+                    l.ignorados.papel += 1;
                 }
             }
             t if secao == "ENTITIES" && !FILHAS.contains(&t) => {

@@ -506,6 +506,21 @@ fn encadear_segmentos(segmentos: &[(Ponto, Ponto)]) -> Vec<(Vec<Ponto>, bool)> {
     polilinhas
 }
 
+/// Quantos níveis de curva, no máximo, um levantamento gera.
+pub const NIVEIS_MAX: f64 = 10_000.0;
+
+/// Recusa a equidistância que não é positiva ou que daria mais de `NIVEIS_MAX` níveis no desnível.
+pub fn conferir_equidistancia(desnivel: f64, equidistancia: f64) -> Result<(), String> {
+    if !(equidistancia > 0.0 && equidistancia.is_finite()) {
+        return Err("a equidistância precisa ser maior que zero".into());
+    }
+    let niveis = desnivel / equidistancia;
+    if niveis > NIVEIS_MAX {
+        return Err(format!("{niveis:.0} níveis de curva passam do limite de {NIVEIS_MAX}: aumente a equidistância"));
+    }
+    Ok(())
+}
+
 /// Gera as curvas de nível mestras e secundárias a partir da malha triangular.
 pub fn gerar_curvas_nivel(
     pontos: &[Ponto],
@@ -519,6 +534,9 @@ pub fn gerar_curvas_nivel(
 
     let z_min = pontos.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
     let z_max = pontos.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
+    if conferir_equidistancia(z_max - z_min, equidistancia).is_err() {
+        return Vec::new();
+    }
 
     let k_min = (z_min / equidistancia).ceil() as i64;
     let k_max = (z_max / equidistancia).floor() as i64;
@@ -689,6 +707,7 @@ pub fn criar_levantamento_topografico(
     let z_max = pontos.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
     let desnivel = z_max - z_min;
     let equidistancia = opcoes.equidistancia.unwrap_or_else(|| equidistancia_padrao(desnivel));
+    conferir_equidistancia(desnivel, equidistancia)?;
 
     let triangulos = triangular_delaunay(pontos, opcoes.max_comprimento_aresta);
     let curvas = gerar_curvas_nivel(pontos, &triangulos, equidistancia, opcoes.passo_mestra);
@@ -962,6 +981,7 @@ mod testes {
 
         let curvas = gerar_curvas_nivel(&pts, &tris, 1.0, 5);
         assert!(!curvas.is_empty());
+        assert!(conferir_equidistancia(10.0, 1e-9).is_err() && gerar_curvas_nivel(&pts, &tris, 1e-9, 5).is_empty(), "equidistância minúscula não gera milhões de níveis");
         for c in &curvas {
             assert!(c.cota >= 10.0 && c.cota <= 20.0);
         }

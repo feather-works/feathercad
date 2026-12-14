@@ -39,6 +39,30 @@ máquina daqui, glibc 2.43, dá binário que não abre em Debian 12/Ubuntu 22.04
 
 Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); não presumir que já existem no pelicano.
 
+## Auditoria de 14/12/2026 (corrigido)
+
+- **Perda de desenho na interface:** salvar a aba B fechava a aba A que esperava o "Salvar como" (o pendente agora
+  só vale para a aba gravada, `depois_de_salvar(id)`); dois "Salvar como" abertos trocavam de desenho
+  (`Msg::Destino(id, …)`, sem o campo `salvando`); caixa aberta (carimbo, escala, PDF…) sobrevivia à troca de aba
+  (`ativar` fecha a caixa); faixa/propriedades guardadas pela posição da aba agiam na camada errada (chave = `Doc::id`);
+  nuvem `.csv` virava aba `<nome>.dxf` e podia sobrescrever o DXF de mesmo nome (agora fica sem arquivo); segunda
+  janela apagava o socket da primeira (`DONO_DO_CANAL`); `dxf_perderia` recalculado ao recarregar do disco e passado
+  ao MCP ao vivo; `cad_salvar` da IA no mesmo arquivo não gera mais "mudou no disco".
+- **Motor:** aparar contorno fechado com um corte só apagava a forma; copiar/matriz/espelhar/aparar/concordância
+  perdiam espessura e tipo de linha; aparar/estender/deslocar/concordância zeravam o Z; trocar de comando por botão
+  jogava fora a polilinha em andamento; janela cruzando pegava linha colinear distante; colar herdava o grupo; arco de
+  3 pontos impreciso em UTM; `1e308m` virava ponto infinito.
+- **Arquivos:** preto gravava como ACI 18 (vermelho); arco horário de HATCH com ângulo errado; layouts de papel não
+  ativos sumiam sem aviso (agora avisam; ainda não são lidos); `.fcdz` com NaN não abria mais (recusa gravar);
+  emoji no DXF (par UTF-16) e CP1252 0x80–0x9F. `feathercad_io::dxf_mais_novo_que_r12` é a regra única (app e MCP).
+- **MCP:** expressão do `cad_lote` com teto de aninhamento (200) e de tamanho (5000 peças); `cad_salvar` recusa
+  regravar em R12 um DXF que perderia objetos sem `sobrescrever`; tetos em `cad_tabela_estacas`/`cad_greide`
+  (`linhas_no_passo`), `cad_via` (espaço dos dormentes), `cad_topografia`/`cad_tin` (10 mil níveis),
+  `cad_alinhamento_ajustar` (20 voltas), `cad_malha_coordenadas` (50 mil cruzamentos); o proxy ao vivo não repassa
+  `tools/call` sem `id`; pedido inválido recebe -32600; o lote de exemplo `eletrica` roda (teste cobre todos).
+- **Ficou de fora:** extrusão negativa (230 < 0) fora de círculo/arco; HATCH com spline + objetos associados;
+  miniatura da página inicial não atualiza após salvar.
+
 ## Auditoria de 19/11/2026 (corrigido)
 
 - **Arquivos:** HATCH com contagem `79` absurda travava a abertura; handles `330` com letras derrubavam hachura com ilha;

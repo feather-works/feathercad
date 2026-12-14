@@ -84,7 +84,7 @@ fn coordenadas_locais_de_tela_podem_ser_f32_mas_nao_devem_voltar_ao_documento() 
     let mut vista = Vista::inicial(1280.0, 720.0);
     vista.centro = Ponto::novo(7_394_300.0, 333_300.0);
     vista.escala = 2000.0;
-    let ponto_cad = Ponto::novo3d(7_394_300.05, 333_300.0125, 42.123456789);
+    let ponto_cad = Ponto::novo3d(7_394_300.05, 333_300.012_5, 42.123456789);
     let (x, y) = vista.para_tela(ponto_cad);
     let posicao_visual = (x as f32, y as f32);
 

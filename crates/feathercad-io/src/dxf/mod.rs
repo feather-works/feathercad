@@ -34,10 +34,16 @@ pub(crate) fn decodificar_u(texto: &str) -> String {
     while let Some(pos) = resto.find("\\U+") {
         saida.push_str(&resto[..pos]);
         let hex = resto.get(pos + 3..pos + 7).unwrap_or("");
-        match u32::from_str_radix(hex, 16).ok().and_then(char::from_u32) {
+        let (mut codigo, mut tamanho) = (u32::from_str_radix(hex, 16).ok(), 7);
+        // Par substituto do UTF-16 (`\U+D83D\U+DE00`): os dois juntos são um caractere só.
+        let seguinte = resto.get(pos + 7..pos + 14).and_then(|s| s.strip_prefix("\\U+")).and_then(|h| u32::from_str_radix(h, 16).ok());
+        if let (Some(alto @ 0xD800..=0xDBFF), Some(baixo @ 0xDC00..=0xDFFF)) = (codigo, seguinte) {
+            (codigo, tamanho) = (Some(0x10000 + ((alto - 0xD800) << 10) + (baixo - 0xDC00)), 14);
+        }
+        match codigo.and_then(char::from_u32) {
             Some(c) if hex.len() == 4 => {
                 saida.push(c);
-                resto = &resto[pos + 7..];
+                resto = &resto[pos + tamanho..];
             }
             _ => {
                 saida.push_str("\\U+");

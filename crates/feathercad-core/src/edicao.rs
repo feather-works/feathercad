@@ -211,6 +211,10 @@ pub fn caixa_da_entidade(doc: &Documento, geo: &Geometria) -> Option<(Ponto, Pon
 
 /// O segmento `a–b` cruza o retângulo `janela`?
 fn segmento_cruza(a: Ponto, b: Ponto, (min, max): (Ponto, Ponto)) -> bool {
+    // Longe da janela não cruza (o teste de baixo aceitaria um segmento colinear com uma borda).
+    if a.x.max(b.x) < min.x || a.x.min(b.x) > max.x || a.y.max(b.y) < min.y || a.y.min(b.y) > max.y {
+        return false;
+    }
     if dentro(a, (min, max)) || dentro(b, (min, max)) {
         return true;
     }

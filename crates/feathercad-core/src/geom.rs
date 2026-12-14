@@ -146,12 +146,15 @@ pub struct ArcoCalculado {
 /// O arco que passa pelos três pontos, do primeiro ao terceiro **passando pelo segundo**.
 /// `None` se os pontos estão alinhados (ou repetidos).
 pub fn arco_por_3_pontos(p1: Ponto, p2: Ponto, p3: Ponto) -> Option<ArcoCalculado> {
-    let d = 2.0 * (p1.x * (p2.y - p3.y) + p2.x * (p3.y - p1.y) + p3.x * (p1.y - p2.y));
-    if d.abs() < 1e-12 {
+    // Conta com `p1` na origem: em coordenada UTM os quadrados (~5·10¹³) comeriam a precisão.
+    let (bx, by, cx, cy) = (p2.x - p1.x, p2.y - p1.y, p3.x - p1.x, p3.y - p1.y);
+    let d = 2.0 * (bx * cy - by * cx);
+    let (qb, qc) = (bx * bx + by * by, cx * cx + cy * cy);
+    // Alinhados: a área do triângulo é desprezível perto do tamanho dos lados.
+    if d.abs() <= 1e-12 * qb.max(qc) || !d.is_finite() {
         return None;
     }
-    let (q1, q2, q3) = (p1.x * p1.x + p1.y * p1.y, p2.x * p2.x + p2.y * p2.y, p3.x * p3.x + p3.y * p3.y);
-    let centro = Ponto::novo((q1 * (p2.y - p3.y) + q2 * (p3.y - p1.y) + q3 * (p1.y - p2.y)) / d, (q1 * (p3.x - p2.x) + q2 * (p1.x - p3.x) + q3 * (p2.x - p1.x)) / d);
+    let centro = Ponto::novo(p1.x + (cy * qb - by * qc) / d, p1.y + (bx * qc - cx * qb) / d);
     let raio = centro.distancia(p1);
     // Sentido do trajeto 1→2→3: anti-horário se o produto vetorial é positivo.
     let anti_horario = (p2.x - p1.x) * (p3.y - p1.y) - (p2.y - p1.y) * (p3.x - p1.x) > 0.0;
