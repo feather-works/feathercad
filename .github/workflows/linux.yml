@@ -26,4 +26,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
-        run: gh release upload "$TAG" pacotes/feathercad-linux-amd64.deb pacotes/feathercad-linux-x86_64.tar.gz --clobber
+        # O SHA256SUMS é refeito com todos os arquivos da release: o Launcher recusa o que não confere.
+        run: |
+          gh release upload "$TAG" pacotes/feathercad-linux-amd64.deb pacotes/feathercad-linux-x86_64.tar.gz --clobber
+          mkdir soma && cd soma
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY"
+          rm -f SHA256SUMS && sha256sum * > SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS -R "$GITHUB_REPOSITORY" --clobber
