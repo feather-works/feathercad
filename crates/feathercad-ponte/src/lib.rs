@@ -33,7 +33,7 @@ const ALCANCE_OSNAP_PX: f64 = 12.0;
 const ALCANCE_DA_ESCOLHA_PX: f64 = 6.0;
 
 /// Os nomes de comando que a ponte atende.
-pub const COMANDOS_DA_PONTE: [&str; 53] = [
+pub const COMANDOS_DA_PONTE: [&str; 54] = [
     "estado",
     "comandos",
     "comandos_da_ponte",
@@ -72,6 +72,7 @@ pub const COMANDOS_DA_PONTE: [&str; 53] = [
     "documento_gravar",
     "documento_exportar_pdf",
     "documento_folhas",
+    "pdf_perdas",
     "folha_listar",
     "folha_inserir",
     "folha_escala",
@@ -570,6 +571,7 @@ impl Ponte {
             "documento_gravar" => self.documento_gravar(corpo),
             "documento_exportar_pdf" => self.documento_exportar_pdf(corpo),
             "documento_folhas" => json(&feathercad_io::pdf::descrever_folhas(&self.doc)),
+            "pdf_perdas" => json(&feathercad_io::pdf::perdas(&self.doc)),
             "folha_listar" => json(&self.folhas_da_ponte()),
             "folha_inserir" => self.folha_inserir(corpo),
             "folha_escala" => self.folha_escala(corpo),

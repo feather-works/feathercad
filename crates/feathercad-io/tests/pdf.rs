@@ -267,3 +267,16 @@ fn a_folha_automatica_cobre_blocos_e_textos_inteiros() {
     let (_, max) = folha(camadas, Vec::new(), vec![nova(0, Geometria::Circulo { centro: Ponto::novo(0.0, 0.0), raio: 1.0 }), nova(1, longe)]);
     assert!(max.x < 2.0, "{max:?}");
 }
+
+#[test]
+fn conta_as_imagens_e_os_textos_que_o_pdf_nao_mostra() {
+    use feathercad_core::documento::{AlinhaH, AlinhaV, Bloco, Camada, NovaEntidade};
+    let nova = |geometria| NovaEntidade { camada: 0, cor: None, geometria, props: Default::default(), espaco: Default::default() };
+    let texto = |s: &str| nova(Geometria::Texto { ponto: Ponto::novo(0.0, 0.0), altura: 1.0, rotacao: 0.0, conteudo: s.into(), h: AlinhaH::Esquerda, v: AlinhaV::Base });
+    let imagem = nova(Geometria::Imagem { origem: Ponto::novo(0.0, 0.0), u: Ponto::novo(1.0, 0.0), v: Ponto::novo(0.0, 1.0), arquivo: "a.png".into() });
+    let ins = || nova(Geometria::Insercao { bloco: 0, ponto: Ponto::novo(5.0, 0.0), escala_x: 1.0, escala_y: 1.0, rotacao: 0.0 });
+    let doc = |blocos, pecas| Documento::de_partes_com_blocos(vec![Camada::nova("0", 0xFF_FF_FF)], 0, blocos, pecas);
+    assert_eq!(feathercad_io::pdf::perdas(&doc(Vec::new(), vec![texto("Ação ≥ Ω? “x” ø"), texto("€")])), (0, 0));
+    let bloco = Bloco { nome: "B".into(), base: Ponto::novo(0.0, 0.0), entidades: vec![imagem.clone(), texto("łódź")] };
+    assert_eq!(feathercad_io::pdf::perdas(&doc(vec![bloco], vec![ins(), ins(), imagem, texto("図面")])), (3, 3));
+}

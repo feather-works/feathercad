@@ -105,7 +105,9 @@ pub fn pdf(ag: &Agente, args: &Value) -> Res<Value> {
     let opcoes = feathercad_io::pdf::Opcoes { papel, orientacao, modo_papel: !args.get("cores").and_then(Value::as_bool).unwrap_or(false) };
     let bytes = feathercad_io::pdf::exportar_folhas_escolhidas(&ag.doc, indices.as_deref(), &opcoes)?;
     crate::agente::gravar_seguro(std::path::Path::new(caminho), &bytes)?;
-    Ok(json!({ "caminho": caminho, "bytes": bytes.len(), "paginas": indices.as_ref().map_or_else(|| feathercad_io::pdf::descrever_folhas(&ag.doc).len(), Vec::len), "papel": papel_nome }))
+    let (imagens, letras) = feathercad_io::pdf::perdas(&ag.doc);
+    let avisos: Vec<String> = [(imagens, "imagem(ns) não saem no PDF"), (letras, "texto(s) têm letra que a fonte do PDF não tem (sai como `?`)")].iter().filter(|(n, _)| *n > 0).map(|(n, s)| format!("{n} {s}")).collect();
+    Ok(json!({ "avisos": avisos, "caminho": caminho, "bytes": bytes.len(), "paginas": indices.as_ref().map_or_else(|| feathercad_io::pdf::descrever_folhas(&ag.doc).len(), Vec::len), "papel": papel_nome }))
 }
 
 /// `cad_contar`: quantos objetos são iguais a `id` (mesmo tipo e medida) ou têm a medida pedida.

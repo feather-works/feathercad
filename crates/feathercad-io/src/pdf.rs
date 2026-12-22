@@ -186,6 +186,17 @@ fn cantos_do_texto(g: &Geometria, t: &Transf) -> Option<[Ponto; 4]> {
     Some([(x, baixo), (x + largura, baixo), (x + largura, cima), (x, cima)].map(|(x, y)| Ponto::novo(p.x + x * cosseno - y * seno, p.y + x * seno + y * cosseno)))
 }
 
+/// O que o PDF não mostra como a tela: (imagens, textos com letra que sai como `?`), também dentro dos blocos.
+pub fn perdas(doc: &Documento) -> (usize, usize) {
+    let (mut imagens, mut textos) = (0, 0);
+    para_cada_visivel(doc, &mut |g, _| match g {
+        Geometria::Imagem { .. } => imagens += 1,
+        Geometria::Texto { conteudo, .. } if conteudo.chars().any(|c| c != '?' && simbolo(c).is_none() && winansi(c) == b'?') => textos += 1,
+        _ => {}
+    });
+    (imagens, textos)
+}
+
 /// A caixa do que se vê no desenho (blocos e textos inteiros), com 2 % de folga (`None` se está vazio).
 fn caixa_do_desenho(doc: &Documento) -> Option<Caixa> {
     let mut pts: Vec<Ponto> = Vec::new();

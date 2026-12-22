@@ -262,6 +262,7 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
   ficam. `o_dxf_do_proprio_app_reabre_e_regrava_sem_aviso` impede alarme falso. **Não avisa:** estilos de cota (DIMSTYLE) e
   layouts/viewports do arquivo lido.
 - **Folha automática do PDF** (sem folha no desenho): caixa do que se vê, com blocos e textos inteiros (`pdf::caixa_do_desenho`).
+- **Exportar PDF avisa antes** quantas imagens e textos com letra fora da fonte (sairia `?`) não aparecem (`pdf::perdas`).
 
 ## Fila de trabalho
 

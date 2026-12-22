@@ -69,7 +69,8 @@ pub enum Caixa {
     FolhaNova { folhas: Folhas, papel: String, escala: Option<f64>, rotulos: Vec<String>, campos: Value, cobrir: bool, com_selecao: bool },
     FolhaEscala { folhas: Folhas, rotulos: Vec<String>, indice: usize, escala: Option<f64>, rotulos_escala: Vec<String> },
     Carimbo { folhas: Folhas, rotulos: Vec<String>, indice: usize, campos: Value },
-    Exportar { paginas: usize, papel: String, papeis: Vec<String>, orientacao: String, orientacoes: Vec<String>, cores: bool, escolhidas: Vec<bool> },
+    /// `perdas`: o que o PDF não mostra (imagens, textos com letra que a fonte do PDF não tem).
+    Exportar { perdas: (usize, usize), paginas: usize, papel: String, papeis: Vec<String>, orientacao: String, orientacoes: Vec<String>, cores: bool, escolhidas: Vec<bool> },
 }
 
 #[derive(Debug, Clone)]
@@ -161,6 +162,7 @@ impl Caixa {
     pub fn exportar(doc: &mut Doc) -> Result<Caixa, String> {
         let paginas = doc.motor.json::<Vec<(f64, f64)>>("documento_folhas", Value::Null)?.len();
         Ok(Caixa::Exportar {
+            perdas: doc.motor.json("pdf_perdas", Value::Null)?,
             paginas,
             papel: "A3".into(),
             papeis: PAPEIS_PDF.iter().map(|s| s.to_string()).collect(),
@@ -421,7 +423,7 @@ impl Caixa {
                     .secundario(t("folha.carimbo.cancelar"), Some(fechar.clone()))
                     .primario(t("folha.carimbo.salvar"), (!folhas.folhas.is_empty()).then(|| f(MsgCaixa::Aplicar)))
             }
-            Caixa::Exportar { paginas, papel, papeis, orientacao, orientacoes, cores, escolhidas } => {
+            Caixa::Exportar { perdas, paginas, papel, papeis, orientacao, orientacoes, cores, escolhidas } => {
                 let ori = ORIENTACOES.iter().position(|o| o == orientacao).map(|i| orientacoes[i].clone());
                 let mut corpo = column![
                     text(t("exportar.corpo")).size(12),
@@ -432,6 +434,11 @@ impl Caixa {
                     .spacing(10),
                 ]
                 .spacing(10);
+                for (chave, n) in [("exportar.semImagem", perdas.0), ("exportar.semLetra", perdas.1)] {
+                    if n > 0 {
+                        corpo = corpo.push(dialogo::aviso("alert-triangle", tv(chave, &[("n", &n.to_string())])));
+                    }
+                }
                 if *paginas == 0 {
                     corpo = corpo.push(text(t("exportar.semFolhas")).size(12).color(COR_TEXTO_MUTED()));
                 } else {
