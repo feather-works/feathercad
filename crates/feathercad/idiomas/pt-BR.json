@@ -534,7 +534,8 @@
   },
   "linha": {
     "primeiroPonto": "LINHA Especifique o primeiro ponto:",
-    "proximoPonto": "LINHA Especifique o próximo ponto ou [Enter para terminar]:"
+    "proximoPonto": "LINHA Especifique o próximo ponto ou [Desfazer/Enter para terminar]:",
+    "proximoOuFechar": "LINHA Especifique o próximo ponto ou [Fechar/Desfazer/Enter para terminar]:"
   },
   "elevacao": {
     "digite": "Elevação Z atual: {z}. Digite o novo valor de elevação Z:",
@@ -552,6 +553,7 @@
   },
   "desfazer": {
     "feito": "Desfeito.",
+    "ponto": "Último ponto desfeito.",
     "nada": "Nada a desfazer."
   },
   "refazer": {
@@ -758,7 +760,7 @@
   },
   "polilinha": {
     "primeiroPonto": "PLINHA Especifique o ponto inicial:",
-    "proximoPonto": "PLINHA Especifique o próximo ponto ou [Fechar/Enter para terminar]:",
+    "proximoPonto": "PLINHA Especifique o próximo ponto ou [Fechar/Desfazer/Enter para terminar]:",
     "poucosPontos": "Para fechar a polilinha são precisos ao menos 3 pontos."
   },
   "circulo": {
@@ -794,7 +796,7 @@
     "dicaIso": "Vista isométrica (de cima, frente e direita)"
   },
   "edicao": {
-    "selecionar": "Selecione os objetos (clique, ou dois cliques para uma janela) e pressione Enter:",
+    "selecionar": "Selecione os objetos (clique, ou dois cliques para uma janela) e pressione Enter (Shift tira da seleção):",
     "janelaSegundo": "Especifique o canto oposto da janela (da direita para a esquerda pega o que toca):",
     "esticarJanela": "Selecione o que esticar com uma janela de 2 cliques e pressione Enter:",
     "base": "Especifique o ponto base:",
@@ -1185,12 +1187,20 @@
       "privacidade": "Tudo roda nesta máquina. O servidor só abre e grava arquivos .dxf, .fcdz e .fct, e não sobrescreve arquivo existente sem a IA pedir explicitamente."
     }
   },
+  "recuperacao": {
+    "pulada": "Um desenho recuperado fechou o FeatherCAD ao abrir e foi pulado. A cópia está em {pasta}",
+    "marca": "(recuperado)",
+    "voltaram": "O FeatherCAD fechou sem salvar da última vez. Desenhos que voltaram: {n}. Confira e salve.",
+    "naoAbriu": "A cópia de recuperação de \"{nome}\" não abriu ({motivo}). Ela está em {caminho}",
+    "falhou": "A cópia de recuperação não foi gravada ({motivo}). Salve o desenho com Ctrl+S."
+  },
   "exportar": {
     "titulo": "Exportar PDF",
     "corpo": "Escolha o papel, a orientação e quais folhas entram no PDF. Cada folha vira uma página.",
     "semImagem": "{n} imagem(ns) do desenho não saem no PDF.",
     "semLetra": "{n} texto(s) têm letra que a fonte do PDF não tem: ela sai como “?”.",
     "papel": "Papel",
+    "papelDaFolha": "Papel da folha",
     "orientacao": "Orientação",
     "orientacoes": {
       "automatica": "Automática",

@@ -149,7 +149,7 @@ hachura, bloco, grupo, igualar propriedades/camada, medir, contar iguais (MCP), 
 | **Blocos** | editor de bloco, atributos (ATTDEF/ATTEDIT), blocos dinâmicos, XREF, WBLOCK |
 | **Camadas** | isolar/desisolar, apagar/mesclar, estados de camada, filtros por propriedade, "andar" pelas camadas |
 | **Seleção** | QSELECT, selecionar semelhantes, filtro, isolar objetos, ciclar sobreposição |
-| **Arquivo** | PURGE, AUDIT/RECOVER, autosave e recuperação, plot preview, publicar vários layouts em um PDF, importar PDF |
+| **Arquivo** | PURGE, AUDIT/RECOVER, ~~autosave e recuperação~~ (feito em 21/12/2026, `recuperacao.rs`), plot preview, publicar vários layouts em um PDF, importar PDF |
 | **Consulta** | lista de propriedades (LIST), área/perímetro de vários objetos, MASSPROP, localizar e substituir texto, corretor ortográfico |
 
 ## 10. Ferramentas novas — o que nem o AutoCAD nem o CADCraft têm (ideias)

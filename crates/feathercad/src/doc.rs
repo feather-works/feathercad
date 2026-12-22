@@ -267,7 +267,7 @@ impl Doc {
                     self.pan = Some(p);
                     let v = self.motor.vista("vista_deslocar", json!({ "vista": self.vista, "dx": p.x - antes.x, "dy": p.y - antes.y }));
                     self.vista = v.unwrap_or(self.vista);
-                    if self.ultimo_quadro_do_pan.map_or(true, |t| t.elapsed() >= QUADRO_DO_ARRASTO) {
+                    if self.ultimo_quadro_do_pan.is_none_or(|t| t.elapsed() >= QUADRO_DO_ARRASTO) {
                         self.ultimo_quadro_do_pan = Some(Instant::now());
                         self.pan_pendente = false;
                         self.redesenhar();

@@ -14,7 +14,7 @@ use crate::idioma::{t, texto_com, tv};
 use crate::motor::Mensagem;
 
 pub const UNIDADES: [&str; 3] = ["mm", "cm", "m"];
-const PAPEIS_PDF: [&str; 10] = ["A4", "A3", "A2", "A1", "A0", "2A0", "4A0", "8A0", "16A0", "FOLHA"];
+const PAPEIS_PDF: [&str; 10] = ["A4", "A3", "A2", "A1", "A0", "2A0", "4A0", "8A0", "16A0", "AUTO"];
 const ORIENTACOES: [&str; 3] = ["automatica", "horizontal", "vertical"];
 /// Os campos do carimbo: (nome no motor, chave do rótulo).
 const CAMPOS: [(&str, &str); 10] = [
@@ -70,7 +70,7 @@ pub enum Caixa {
     FolhaEscala { folhas: Folhas, rotulos: Vec<String>, indice: usize, escala: Option<f64>, rotulos_escala: Vec<String> },
     Carimbo { folhas: Folhas, rotulos: Vec<String>, indice: usize, campos: Value },
     /// `perdas`: o que o PDF não mostra (imagens, textos com letra que a fonte do PDF não tem).
-    Exportar { perdas: (usize, usize), paginas: usize, papel: String, papeis: Vec<String>, orientacao: String, orientacoes: Vec<String>, cores: bool, escolhidas: Vec<bool> },
+    Exportar { perdas: (usize, usize), paginas: usize, papel: usize, papeis: Vec<String>, orientacao: String, orientacoes: Vec<String>, cores: bool, escolhidas: Vec<bool> },
 }
 
 #[derive(Debug, Clone)]
@@ -161,11 +161,13 @@ impl Caixa {
 
     pub fn exportar(doc: &mut Doc) -> Result<Caixa, String> {
         let paginas = doc.motor.json::<Vec<(f64, f64)>>("documento_folhas", Value::Null)?.len();
+        // Com folha inserida, o papel é o dela: noutro papel o PDF encolhe e a escala do carimbo deixa de valer.
+        let padrao = if Self::folhas(doc)?.folhas.is_empty() { "A3" } else { "AUTO" };
         Ok(Caixa::Exportar {
             perdas: doc.motor.json("pdf_perdas", Value::Null)?,
             paginas,
-            papel: "A3".into(),
-            papeis: PAPEIS_PDF.iter().map(|s| s.to_string()).collect(),
+            papel: PAPEIS_PDF.iter().position(|p| *p == padrao).unwrap_or(0),
+            papeis: PAPEIS_PDF.iter().map(|p| if *p == "AUTO" { t("exportar.papelDaFolha") } else { p.to_string() }).collect(),
             orientacao: "automatica".into(),
             orientacoes: ORIENTACOES.iter().map(|o| t(&format!("exportar.orientacoes.{o}"))).collect(),
             cores: false,
@@ -281,9 +283,9 @@ impl Caixa {
     }
 
     fn update_exportar(&mut self, msg: MsgCaixa, d: &mut Doc) -> Saida {
-        let Caixa::Exportar { papel, orientacao, orientacoes, cores, escolhidas, .. } = self else { return Saida::Nada };
+        let Caixa::Exportar { papel, papeis, orientacao, orientacoes, cores, escolhidas, .. } = self else { return Saida::Nada };
         match msg {
-            MsgCaixa::Papel(p) => *papel = p,
+            MsgCaixa::Papel(p) => *papel = papeis.iter().position(|x| *x == p).unwrap_or(*papel),
             MsgCaixa::Orientacao(o) => *orientacao = orientacoes.iter().position(|x| *x == o).map_or("automatica", |i| ORIENTACOES[i]).to_string(),
             MsgCaixa::Cores(v) => *cores = v,
             MsgCaixa::Pagina(i, v) => {
@@ -293,7 +295,7 @@ impl Caixa {
             }
             MsgCaixa::Todas(v) => escolhidas.iter_mut().for_each(|e| *e = v),
             MsgCaixa::Aplicar => {
-                let mut p = json!({ "papel": papel, "orientacao": orientacao, "cores": cores });
+                let mut p = json!({ "papel": PAPEIS_PDF[*papel], "orientacao": orientacao, "cores": cores });
                 if !escolhidas.is_empty() {
                     p["folhas"] = json!(escolhidas.iter().enumerate().filter(|(_, e)| **e).map(|(i, _)| i).collect::<Vec<_>>());
                 }
@@ -428,8 +430,9 @@ impl Caixa {
                 let mut corpo = column![
                     text(t("exportar.corpo")).size(12),
                     row![
-                        campo(t("exportar.papel"), pick_list(papeis, Some(papel.clone()), move |s| f(MsgCaixa::Papel(s))).width(Length::FILL).into()),
-                        campo(t("exportar.orientacao"), pick_list(orientacoes, ori, move |s| f(MsgCaixa::Orientacao(s))).width(Length::FILL).into()),
+                        campo(t("exportar.papel"), pick_list(papeis, papeis.get(*papel).cloned(), move |s| f(MsgCaixa::Papel(s))).width(Length::FILL).into()),
+                        // No papel da própria folha não há o que girar.
+                        if PAPEIS_PDF[*papel] == "AUTO" { pelicano::horizontal_space().into() } else { campo(t("exportar.orientacao"), pick_list(orientacoes, ori, move |s| f(MsgCaixa::Orientacao(s))).width(Length::FILL).into()) },
                     ]
                     .spacing(10),
                 ]
@@ -473,4 +476,28 @@ fn campos_do_carimbo<'a, M: Clone + 'static>(campos: &'a Value, f: impl Fn(MsgCa
     let pares = CAMPOS.chunks(2).map(|par| row(par.iter().map(|(n, c)| caixa(n, c))).spacing(10).into());
     let divisoria = checkbox(t("folha.inserir.divisoria"), campos["divisoria"].as_bool().unwrap_or(false)).on_toggle(move |v| f(MsgCaixa::Divisoria(v)));
     column(pares).push(divisoria).spacing(8).into()
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn exportar_com_folha_inserida_ja_vem_no_papel_dela() {
+        let mut d = Doc::novo(crate::idioma::para_o_motor(&Default::default()), &crate::config::Config::default(), "x".into(), true);
+        d.pedir("documento_novo", json!({ "unidade": "m" }));
+        d.pedir("linha_criar", json!({ "a": { "x": 0, "y": 0 }, "b": { "x": 10, "y": 8 } }));
+        let papel = |c: &Caixa| match c {
+            Caixa::Exportar { papel, .. } => PAPEIS_PDF[*papel],
+            _ => "",
+        };
+        assert_eq!(papel(&Caixa::exportar(&mut d).unwrap()), "A3", "sem folha, o de sempre");
+        d.motor.json::<Value>("folha_inserir", json!({ "papel": "A1", "escala": 50.0 })).unwrap();
+        let mut c = Caixa::exportar(&mut d).unwrap();
+        assert_eq!(papel(&c), "AUTO");
+        let Saida::ExportarPdf(pdf) = c.update(MsgCaixa::Aplicar, Some(&mut d)) else { panic!("não exportou") };
+        assert!(String::from_utf8_lossy(&pdf).contains("MediaBox [0 0 2383.937 1683.78]"), "a página é a A1");
+        c.update(MsgCaixa::Papel("A4".into()), Some(&mut d));
+        assert_eq!(papel(&c), "A4");
+    }
 }

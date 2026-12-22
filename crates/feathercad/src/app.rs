@@ -25,13 +25,15 @@ use crate::inicio::{Inicio, MsgInicio};
 use crate::mcp_vivo::{self, PedidoMcp, Vivo};
 use crate::motor::{ItemDeMenu, Mensagem};
 use crate::propriedades::{MsgProps, Propriedades};
-use crate::arquivos;
+use crate::{arquivos, recuperacao};
 
 pub const ID_COMANDO: &str = "linha-de-comando";
 /// A IA conta como "trabalhando" por este tempo depois da última ferramenta.
 pub const IA_ATIVA_POR: Duration = Duration::from_secs(4);
 /// Quanto tempo um aviso fica na tela.
 const AVISO_POR: Duration = Duration::from_secs(6);
+/// De quanto em quanto tempo os desenhos por salvar ganham cópia de recuperação.
+const COPIAR_A_CADA: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Janela {
@@ -61,6 +63,10 @@ pub enum Msg {
     MenuItem(String),
     FecharMenu,
     Tecla(Key, Modifiers),
+    /// Esc com o foco na linha de comando (o campo o consome só para largar o foco).
+    EscNoComando,
+    /// O foco pode ter saído da linha de comando.
+    SaiuDoComando,
     Mods(Modifiers),
     PedirNovo,
     Abrir(Option<PathBuf>),
@@ -91,6 +97,8 @@ pub enum Msg {
     Fita(MsgProps),
     CamadaAtual(String),
     CamadaChave(&'static str),
+    /// A cópia de recuperação terminou de gravar.
+    Copiado(recuperacao::Gravadas),
     Opiniao(opiniao::Msg),
     /// O abridor do sistema terminou: o endereço, se nada abriu.
     EnderecoAberto(Option<String>),
@@ -120,6 +128,8 @@ pub struct App {
     pub menu: Option<(Point, Vec<ItemDeMenu>)>,
     pub snap_modos_aberto: bool,
     pub comando: String,
+    /// O foco está na linha de comando (o pelicano não diz: sabe-se pelo que se digita e se clica).
+    no_comando: bool,
     pub aba_faixa: usize,
     pub maximizada: bool,
     pub tamanho_janela: Size,
@@ -142,6 +152,13 @@ pub struct App {
     pub camadas_fita: Vec<crate::camadas::Linha>,
     pub nomes_camadas: Vec<String>,
     versao_fita: Option<(u64, u64)>,
+    /// Os desenhos com cópia de recuperação no disco: `Doc::id` → a versão copiada.
+    copias: HashMap<u64, u64>,
+    /// Os que voltaram de uma queda e ainda não têm cópia nova: até lá as da queda ficam.
+    recuperados: Vec<u64>,
+    copiando: bool,
+    ultima_copia: Option<Instant>,
+    avisou_copia: bool,
 }
 
 impl App {
@@ -174,6 +191,7 @@ impl App {
             menu: None,
             snap_modos_aberto: false,
             comando: String::new(),
+            no_comando: false,
             aba_faixa: 0,
             maximizada: false,
             tamanho_janela: Size::new(1360.0, 860.0),
@@ -195,9 +213,19 @@ impl App {
             camadas_fita: Vec::new(),
             nomes_camadas: Vec::new(),
             versao_fita: None,
+            copias: HashMap::new(),
+            recuperados: Vec::new(),
+            copiando: false,
+            ultima_copia: None,
+            avisou_copia: false,
         };
         let abrir = arquivos.into_iter().map(|a| Task::done(Msg::Abrir(Some(a.into()))));
         let mut app = app;
+        let recolhido = recuperacao::recolher();
+        app.receber_recuperados(recolhido.desenhos);
+        for p in recolhido.puladas {
+            app.avisar(tv("recuperacao.pulada", &[("pasta", &p.to_string_lossy())]), true);
+        }
         let miniaturas = app.pedir_miniaturas();
         (app, Task::batch(abrir.chain([miniaturas])))
     }
@@ -275,6 +303,7 @@ impl App {
             }
             None => {
                 let _ = self.config.gravar();
+                recuperacao::apagar_tudo();
                 mcp_vivo::encerrar();
                 Task::window(WindowCmd::Close)
             }
@@ -610,6 +639,10 @@ impl App {
         if mexeu {
             self.ia_em = Some(Instant::now());
             d.invalidar();
+            // O desenho pode ser outro com o mesmo número de versão: a cópia de recuperação é refeita.
+            if let Some(v) = self.copias.get_mut(&d.id) {
+                *v = u64::MAX;
+            }
             // A IA mexeu sem aba aberta: o desenho dela ganha uma aba (sem recarregar: o Ctrl+Z dela fica).
             if sem_aba {
                 let novo = self.doc_novo();
@@ -708,10 +741,14 @@ impl App {
         }
         let Some(d) = self.doc_mut() else { return Task::none() };
         if let Some(atalho) = Self::tecla_do_evento(&key, m) {
+            let cancelar = matches!(key, Key::Named(NamedKey::Escape));
             let r: Result<crate::motor::RespostaAtalho, String> = d.motor.json("atalho", json!({ "tecla": atalho }));
             return match r {
                 Ok(r) if r.tratado => {
                     d.aplicar(r.estado);
+                    if cancelar {
+                        self.comando.clear();
+                    }
                     match r.janela.as_deref() {
                         Some("novo") => Task::done(Msg::PedirNovo),
                         Some("abrir") => Task::done(Msg::Abrir(None)),
@@ -736,6 +773,7 @@ impl App {
             // Tecla solta cai na linha de comando, como no AutoCAD.
             Key::Character(c) => {
                 self.comando.push_str(&c);
+                self.no_comando = true;
                 Task::focus(ID_COMANDO)
             }
             _ => Task::none(),
@@ -995,11 +1033,103 @@ impl App {
         Task::none()
     }
 
-    fn tique(&mut self) {
+    fn tique(&mut self) -> Task<Msg> {
         self.avisos.retain(|(_, _, quando)| quando.elapsed() < AVISO_POR);
         self.vigiar_disco();
         if self.janelas.aberta(Janela::Monitor) {
             self.monitor.amostrar();
+        }
+        if !self.recuperados.is_empty() {
+            recuperacao::abriu_bem();
+        }
+        self.copiar_para_recuperacao()
+    }
+
+    // ---------------------------------------------------------------- recuperação
+
+    /// Copia os desenhos por salvar que mudaram desde a última cópia; a gravação corre em segundo plano.
+    fn copiar_para_recuperacao(&mut self) -> Task<Msg> {
+        if self.copiando || self.ultima_copia.is_some_and(|t| t.elapsed() < COPIAR_A_CADA) {
+            return Task::none();
+        }
+        let copias = self.a_copiar();
+        if copias.is_empty() {
+            return Task::none();
+        }
+        self.copiando = true;
+        self.ultima_copia = Some(Instant::now());
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || recuperacao::gravar(copias)).await.unwrap_or_else(|e| recuperacao::Gravadas { certas: Vec::new(), erro: Some(e.to_string()) })
+            },
+            Msg::Copiado,
+        )
+    }
+
+    pub(crate) fn a_copiar(&mut self) -> Vec<recuperacao::Copia> {
+        let copias = &self.copias;
+        self.docs
+            .iter_mut()
+            .filter(|d| d.estado.sujo && copias.get(&d.id) != Some(&d.estado.versao))
+            .map(|d| recuperacao::Copia { id: d.id, versao: d.estado.versao, nome: d.nome(), doc: d.motor.ponte.documento_mut().copia_sem_historico() })
+            .collect()
+    }
+
+    fn copiado(&mut self, r: recuperacao::Gravadas) {
+        self.copiando = false;
+        self.copias.extend(r.certas);
+        match r.erro {
+            // Uma vez por falha: de minuto em minuto o mesmo aviso só atrapalharia.
+            Some(e) if !self.avisou_copia => {
+                self.avisou_copia = true;
+                self.avisar(tv("recuperacao.falhou", &[("motivo", &e)]), true);
+            }
+            Some(_) => {}
+            None => self.avisou_copia = false,
+        }
+    }
+
+    /// Apaga a cópia de quem foi salvo ou fechado (e a que terminou de gravar depois disso).
+    fn limpar_copias(&mut self) {
+        let docs = &self.docs;
+        let por_salvar = |id: u64| docs.iter().any(|d| d.id == id && d.estado.sujo);
+        self.copias.retain(|id, _| {
+            let fica = por_salvar(*id);
+            if !fica {
+                recuperacao::apagar(*id);
+            }
+            fica
+        });
+        if !self.recuperados.is_empty() {
+            let copias = &self.copias;
+            self.recuperados.retain(|id| por_salvar(*id) && !copias.contains_key(id));
+            if self.recuperados.is_empty() {
+                recuperacao::apagar_recolhidas();
+            }
+        }
+    }
+
+    /// Os desenhos de uma execução que caiu voltam em abas, sem arquivo e por salvar.
+    pub(crate) fn receber_recuperados(&mut self, desenhos: Vec<(String, PathBuf)>) {
+        for (nome, copia) in desenhos {
+            let mut d = self.doc_novo();
+            if let Err(e) = std::fs::read(&copia).map_err(|e| e.to_string()).and_then(|b| d.motor.abrir(&b)) {
+                let onde = recuperacao::guardar_estragada(&copia).unwrap_or(copia);
+                self.avisar(tv("recuperacao.naoAbriu", &[("nome", &nome), ("motivo", &e), ("caminho", &onde.to_string_lossy())]), true);
+                continue;
+            }
+            d.motor.ponte.documento_mut().marcar_por_salvar();
+            let sem_extensao = nome.strip_suffix(".dxf").or_else(|| nome.strip_suffix(".fcdz")).unwrap_or(&nome);
+            let marca = t("recuperacao.marca");
+            d.sem_titulo = format!("{} {marca}", sem_extensao.trim_end_matches(marca.as_str()).trim_end());
+            d.invalidar();
+            d.ajustar();
+            self.recuperados.push(d.id);
+            self.acrescentar(d);
+        }
+        let voltaram = self.recuperados.len();
+        if voltaram > 0 {
+            self.avisar(tv("recuperacao.voltaram", &[("n", &voltaram.to_string())]), false);
         }
     }
 }
@@ -1070,6 +1200,7 @@ impl pelicano::App for App {
         if let (Some(p), Some(i)) = (self.props.as_mut(), self.ativa) {
             p.recarregar(&mut self.docs[i]);
         }
+        self.limpar_copias();
         self.recarregar_fita();
         let imagens = self.carregar_imagens();
         Task::batch([tarefa, miniaturas, imagens])
@@ -1089,6 +1220,8 @@ impl pelicano::App for App {
             Event::Maximized(m) => Some(Msg::Maximizada(*m)),
             Event::Resized(s) => Some(Msg::Tamanho(*s)),
             Event::ModifiersChanged(m) => Some(Msg::Mods(*m)),
+            Event::Key { key: Key::Named(NamedKey::Escape), pressed: true, .. } if self.no_comando => Some(Msg::EscNoComando),
+            Event::Key { key: Key::Named(NamedKey::Tab), pressed: true, .. } | Event::MousePressed(_) if self.no_comando => Some(Msg::SaiuDoComando),
             _ => None,
         }
     }
@@ -1142,7 +1275,6 @@ impl App {
                 }
             }
             Msg::Faixa(p) => return self.faixa(p),
-            Msg::Digitando(s) => self.comando = s,
             Msg::Enviar => {
                 let texto = std::mem::take(&mut self.comando);
                 if let Some(d) = self.doc_mut() {
@@ -1183,7 +1315,7 @@ impl App {
                 self.menu = None;
                 self.snap_modos_aberto = false;
             }
-            Msg::Tecla(k, m) => return self.tecla(k, m),
+            Msg::Digitando(_) | Msg::Tecla(..) | Msg::EscNoComando | Msg::SaiuDoComando => return self.teclado(msg),
             Msg::PedirNovo => self.caixa = Some(Caixa::Unidade { trocar: false }),
             Msg::Abrir(Some(c)) => return self.abrir(c),
             Msg::Abrir(None) => {
@@ -1218,6 +1350,37 @@ impl App {
 
 impl App {
     /// A segunda metade do `despachar` (abas, janelas, vista, faixa).
+    /// O que se digita, e onde está o foco.
+    // shortcut: clicar na linha de comando e dar Esc sem digitar nada ainda só tira o foco (o pelicano não avisa que o
+    // campo ganhou foco); resolver quando o `text_input` tiver esse aviso.
+    fn teclado(&mut self, msg: Msg) -> Task<Msg> {
+        match msg {
+            Msg::Digitando(s) => {
+                self.no_comando = true;
+                // Espaço no fim do que se digitou vale como Enter (AutoCAD); depois do separador, a coordenada continua.
+                let completo = s.strip_suffix(' ').is_some_and(|antes| antes == self.comando && !antes.ends_with([';', ',']));
+                if completo && self.doc().is_some_and(|d| d.estado.espaco_confirma) {
+                    return self.despachar(Msg::Enviar);
+                }
+                self.comando = s;
+            }
+            Msg::Tecla(k, m) => {
+                if matches!(k, Key::Named(NamedKey::Escape)) {
+                    self.no_comando = false;
+                }
+                return self.tecla(k, m);
+            }
+            // Se o campo não estava mesmo com o foco, o `Msg::Tecla` do mesmo Esc chegou antes e já fez o trabalho.
+            Msg::EscNoComando if self.no_comando => {
+                self.no_comando = false;
+                return self.tecla(Key::Named(NamedKey::Escape), Modifiers::empty());
+            }
+            Msg::SaiuDoComando => self.no_comando = false,
+            _ => {}
+        }
+        Task::none()
+    }
+
     fn despachar_resto(&mut self, msg: Msg) -> Task<Msg> {
         match msg {
             Msg::Aba(i) => self.ativar(Some(i)),
@@ -1245,7 +1408,8 @@ impl App {
             Msg::Pagina(m) => return self.inicio_msg(m),
             Msg::Mcp(p) => return self.mcp(p),
             Msg::Monitor(e) => return self.monitor.atualizar(e),
-            Msg::Tique => self.tique(),
+            Msg::Tique => return self.tique(),
+            Msg::Copiado(r) => self.copiado(r),
             Msg::QuadroDoArrasto => {
                 if let Some(d) = self.doc_mut() {
                     d.em_dia();
@@ -1324,6 +1488,10 @@ fn quantos(m: &Mensagem) -> usize {
 }
 
 #[cfg(test)]
+#[path = "testes_uso.rs"]
+mod testes_uso;
+
+#[cfg(test)]
 mod testes {
     use super::*;
 
@@ -1371,6 +1539,7 @@ mod testes {
         assert!(perdas(&app).is_some_and(|l| l.len() == 1) && !dxf.exists(), "pergunta antes de tocar o disco");
         manda(&mut app, Msg::Caixa(MsgCaixa::Fechar));
         assert!(app.docs.len() == 1 && app.docs[0].estado.sujo && app.pendente.is_none(), "cancelar mantém a aba e o não salvo");
+        assert!(app.a_copiar().iter().any(|c| c.id == id), "e a cópia de recuperação continua sendo feita");
         // Trocar de aba (ou abrir outro arquivo) com a pergunta aberta também larga o "salvar e fechar".
         app.pendente = Some(Depois::FecharAba(id));
         manda(&mut app, Msg::Destino(id, Some((dxf.clone(), Formato::Dxf))));

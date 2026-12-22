@@ -13,8 +13,10 @@ Dois tipos de atalho, dois lugares — e os dois são do **Rust**:
 | **Tecla** (`Ctrl+G`, `F8`, `Esc`) | alterna grade | `feathercad-core/src/atalhos.rs`; a tecla é o mesmo em toda língua | traduz o evento do teclado em texto normalizado (`Ctrl+G`, `F8`, `Ctrl+Shift+H`) e manda ao Rust (`atalho`); mostra o estado que volta. **Não decide** o que a tecla faz |
 | **Apelido digitado** (`L`, `TR`, `CO`) | `L` = `LINHA` | `src/idiomas/comandos.<língua>.json` → `idioma_definir` → `Comandos` no Rust | manda o texto da linha de comando; mostra o prompt que volta |
 
-- Os **apelidos mudam por língua** (a tabela abaixo é a do pt-BR: `L` = `LINHA`;
-  no en-US será `L` = `LINE`). A tecla não muda.
+- **Os apelidos do AutoCAD em inglês valem em toda língua** (`TR`, `CO`, `REC`, `DLI`, `LINE`…): o en-US é a fonte e o
+  pt-BR soma os seus (`PA`, `CP`, `RET`, `COT`). Um teste confere que nenhum falta em português e que a dica de cada
+  botão anuncia um apelido que existe. O apelido que o usuário der a um comando (Configurações) sai dos outros.
+  A tecla não muda.
 - Comando ainda sem motor **não entra** no JSON de língua nem no menu (regra
   "nada morto"): a linha desta tabela espera aqui até o comando existir; aí o
   apelido migra para o `comandos.<língua>.json`.
@@ -83,7 +85,14 @@ selecionar tudo valem só com o foco na área de desenho.
 ## Apelidos digitados (pt-BR)
 
 Formato: `apelido` → `COMANDO` — o que faz. Onde o comando tem dois apelidos,
-os dois aparecem. **Já no motor:** `L` → `LINHA` (e `DESFAZER`, `REFAZER`).
+os dois aparecem. **Já no motor:** o que está em `crates/feathercad/idiomas/comandos.<língua>.json`; esta tabela é a do
+AutoCAD, e o que não está lá ainda não tem comando (`DI`, `T`, `MT`, `LA`, `Z`, `P`, `X`, `J`…). Diferença conhecida:
+`CH` aqui é Chamada (no AutoCAD, Propriedades).
+
+**Dentro do comando** (como no AutoCAD): Enter ou espaço sem nada digitado repete o último comando; o espaço confirma,
+menos no texto livre, em nomes e onde se digitam vários valores (matriz, tabela); `U` ou Ctrl+Z tira só o último ponto;
+`C` fecha a linha com 2 trechos ou mais; um Esc cancela e limpa o que foi digitado; em "Selecione os objetos" o clique
+soma e Shift tira.
 
 ### A – C
 `A` ARC (arco) · `AA` AREA (área e perímetro) · `ADC` ADCENTER (blocos, refexs,

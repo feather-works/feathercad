@@ -610,6 +610,29 @@ impl Documento {
         self.versao != self.limpo_na_versao
     }
 
+    /// O desenho não está em arquivo nenhum (voltou de uma queda): fica por salvar mesmo sem mudança nova.
+    pub fn marcar_por_salvar(&mut self) {
+        self.mudou();
+    }
+
+    /// Uma cópia só do que se grava, sem o histórico do Ctrl+Z: dá para gravar em segundo plano enquanto se desenha.
+    pub fn copia_sem_historico(&self) -> Self {
+        Self {
+            unidade: self.unidade,
+            camadas: self.camadas.clone(),
+            camada_atual: self.camada_atual,
+            blocos: self.blocos.clone(),
+            caixas_dos_blocos: self.caixas_dos_blocos.clone(),
+            entidades: self.entidades.clone(),
+            proximo_id: self.proximo_id,
+            layouts: self.layouts.clone(),
+            espaco_ativo: self.espaco_ativo.clone(),
+            versao: self.versao,
+            limpo_na_versao: self.limpo_na_versao,
+            ..Self::default()
+        }
+    }
+
     /// Marca o estado atual como salvo.
     pub fn marcar_salvo(&mut self) {
         self.limpo_na_versao = self.versao;

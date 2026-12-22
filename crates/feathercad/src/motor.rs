@@ -56,6 +56,7 @@ pub struct Estado {
     pub osnap: bool,
     pub osnap_modos: std::collections::BTreeMap<String, bool>,
     pub prompt: Mensagem,
+    pub espaco_confirma: bool,
     pub blocos: Vec<String>,
     pub historico: Vec<Entrada>,
 }

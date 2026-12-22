@@ -18,6 +18,7 @@ mod mcp_vivo;
 mod motor;
 mod propriedades;
 mod quadro;
+mod recuperacao;
 mod telas;
 
 fn main() -> Result<(), pelicano::Error> {

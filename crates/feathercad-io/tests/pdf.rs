@@ -244,6 +244,25 @@ fn papel_auto_usa_o_papel_de_cada_folha_inserida() {
 }
 
 #[test]
+fn papel_folha_vale_a_unidade_do_desenho() {
+    // A1 1:50 num desenho em metros: a página é a A1, não 42 x 30 mm.
+    let mut doc = Documento::default().com_unidade(Some(Unidade::Metro));
+    doc.adicionar_linha(Ponto::novo(0.0, 0.0), Ponto::novo(10.0, 8.0));
+    doc.folha_inserir("A1", Some(50.0), &feathercad_core::folha::Campos::default()).unwrap();
+    let opcoes = Opcoes { papel: Papel::de_nome("FOLHA").unwrap(), ..Opcoes::default() };
+    assert!(contem(&exportar_folhas(&doc, &opcoes).unwrap(), b"MediaBox [0 0 2383.937 1683.78]"));
+    // Moldura solta de 0,42 x 0,297 m = A3; em milímetros, 420 x 297 também.
+    for (u, w, h) in [(Unidade::Metro, 0.42, 0.297), (Unidade::Milimetro, 420.0, 297.0)] {
+        let mut doc = Documento::default().com_unidade(Some(u));
+        let folha = doc.nova_camada("FOLHA", None).unwrap();
+        doc.definir_camada_atual(folha).unwrap();
+        doc.adicionar_geometria(retangulo(0.0, 0.0, w, h));
+        let pdf = exportar_folhas(&doc, &opcoes).unwrap();
+        assert!(contem(&pdf, b"MediaBox [0 0 1190.551 841.89]"), "{u:?}");
+    }
+}
+
+#[test]
 fn camadas_viram_camadas_do_pdf_e_a_sem_plotar_comeca_desligada() {
     let mut doc = com_folhas(1);
     let fios = doc.nova_camada("Fiação", None).unwrap();

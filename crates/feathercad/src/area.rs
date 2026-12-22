@@ -140,7 +140,9 @@ impl Cena {
         }
     }
 
-    fn pintar(&self, r: &mut Renderer) {
+    /// `area` = o pedaço à vista, nas coordenadas da cena. O texto fora dele não é pintado (o arrasto traz a seleção
+    /// inteira, e cada texto é um caminho à parte).
+    fn pintar(&self, r: &mut Renderer, area: Rect) {
         for (c, p) in &self.preenchimentos {
             r.fill_path(p, *c, FillRule::EvenOdd);
         }
@@ -149,10 +151,14 @@ impl Cena {
         }
         let mut prontos = self.textos_prontos.borrow_mut();
         let textos = prontos.get_or_insert_with(|| self.textos.iter().filter_map(|t| contorno_do_texto(r, t)).collect());
-        for (c, p) in textos.iter() {
+        for (c, p) in textos.iter().filter(|(_, p)| toca(area, p.bounds())) {
             r.fill_path(p, *c, FillRule::NonZero);
         }
     }
+}
+
+fn toca(a: Rect, b: Rect) -> bool {
+    b.x <= a.x + a.width && b.x + b.width >= a.x && b.y <= a.y + a.height && b.y + b.height >= a.y
 }
 
 /// A grade no plano Z = 0 com a vista girada (o ramo 3D do antigo `pintura.ts`): linhas a cada potência de 10 que caiba,
@@ -320,10 +326,10 @@ where
             r.draw_image(img, Rect { x: 0.0, y: 0.0, width: t.width, height: t.height }, [0.0; 4]);
             r.pop_transform();
         }
-        self.cena.pintar(r);
+        self.cena.pintar(r, Rect { x: 0.0, y: 0.0, ..b });
         if let Some((cena, desvio)) = self.arrastados {
             r.push_transform(Transform::translate(desvio.x, desvio.y));
-            cena.pintar(r);
+            cena.pintar(r, Rect { x: -desvio.x, y: -desvio.y, ..b });
             r.pop_transform();
         }
         if let Some(c) = self.cursor {
@@ -461,4 +467,18 @@ fn marca_de_snap(tipo: Option<&str>, x: f32, y: f32) -> Option<Path> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn texto_arrastado_para_dentro_da_area_e_pintado() {
+        let area = |dx: f32| Rect { x: -dx, y: 0.0, width: 800.0, height: 600.0 };
+        let texto = Rect { x: 900.0, y: 100.0, width: 50.0, height: 20.0 };
+        assert!(!toca(area(0.0), texto));
+        assert!(toca(area(-120.0), texto), "andou 120 px para a esquerda");
+        assert!(!toca(area(-1000.0), texto), "saiu pelo outro lado");
+    }
 }

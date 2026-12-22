@@ -79,7 +79,7 @@ impl Inicio {
         let faltam: Vec<(String, u64)> = self
             .itens()
             .iter()
-            .filter(|(i, _)| self.miniaturas.get(&i.caminho).map_or(true, |(quando, _)| *quando != i.modificado_ms))
+            .filter(|(i, _)| self.miniaturas.get(&i.caminho).is_none_or(|(quando, _)| *quando != i.modificado_ms))
             .map(|(i, _)| (i.caminho.clone(), i.modificado_ms))
             .collect();
         for (c, quando) in &faltam {
