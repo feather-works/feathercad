@@ -160,7 +160,7 @@ impl Caixa {
     }
 
     pub fn exportar(doc: &mut Doc) -> Result<Caixa, String> {
-        let paginas = doc.motor.json::<Vec<(f64, f64)>>("documento_folhas", Value::Null)?.len();
+        let paginas = doc.motor.json::<usize>("documento_folhas", Value::Null)?;
         // Com folha inserida, o papel é o dela: noutro papel o PDF encolhe e a escala do carimbo deixa de valer.
         let padrao = if Self::folhas(doc)?.folhas.is_empty() { "A3" } else { "AUTO" };
         Ok(Caixa::Exportar {
@@ -309,7 +309,7 @@ impl Caixa {
         Saida::Nada
     }
 
-    pub fn view<'a, M: Clone + 'static>(&'a self, f: impl Fn(MsgCaixa) -> M + Copy + 'a, base: Element<'a, M>, altura: f32) -> Element<'a, M> {
+    pub fn view<'a, M: Clone + 'static>(&'a self, f: impl Fn(MsgCaixa) -> M + Copy + 'a, base: Element<'a, M>, janela: pelicano::Size) -> Element<'a, M> {
         let fechar = f(MsgCaixa::Fechar);
         let d = match self {
             Caixa::Unidade { trocar } => {
@@ -362,7 +362,7 @@ impl Caixa {
             }
             outra => outra.dialogo_folha(f),
         };
-        d.ao_fechar(fechar).altura_janela(altura).sobre(base)
+        crate::telas::na_janela(d.ao_fechar(fechar), janela).sobre(base)
     }
 }
 
@@ -491,7 +491,9 @@ mod testes {
             Caixa::Exportar { papel, .. } => PAPEIS_PDF[*papel],
             _ => "",
         };
-        assert_eq!(papel(&Caixa::exportar(&mut d).unwrap()), "A3", "sem folha, o de sempre");
+        let sem_folha = Caixa::exportar(&mut d).unwrap();
+        assert_eq!(papel(&sem_folha), "A3", "sem folha, o de sempre");
+        assert!(matches!(sem_folha, Caixa::Exportar { paginas: 0, .. }), "não inventa uma Folha 1");
         d.motor.json::<Value>("folha_inserir", json!({ "papel": "A1", "escala": 50.0 })).unwrap();
         let mut c = Caixa::exportar(&mut d).unwrap();
         assert_eq!(papel(&c), "AUTO");

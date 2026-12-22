@@ -11,6 +11,7 @@ use feather_ui::dialogo::{self, Dialogo};
 use feather_ui::tema::*;
 use pelicano::{button, checkbox, column, container, pick_list, row, scrollable, text, text_input, Align, Element, Font, Length, Style};
 
+use crate::telas::{altura_do_corpo, na_janela};
 use crate::config::Config;
 use crate::idioma::{t, tv};
 
@@ -182,7 +183,7 @@ impl Configuracoes {
         Pedido::Mudou
     }
 
-    pub fn view<'a, M: Clone + 'static>(&'a self, c: &'a Config, estado: &'a crate::motor::Estado, em_desenho: bool, f: impl Fn(MsgConfig) -> M + Copy + 'a, base: Element<'a, M>, altura: f32) -> Element<'a, M> {
+    pub fn view<'a, M: Clone + 'static>(&'a self, c: &'a Config, estado: &'a crate::motor::Estado, em_desenho: bool, f: impl Fn(MsgConfig) -> M + Copy + 'a, base: Element<'a, M>, janela: pelicano::Size) -> Element<'a, M> {
         let menu = column(SECOES.iter().map(|s| button(text(t(&format!("config.secoes.{s}"))).size(13)).width(Length::FILL).padding([7u16, 12]).style(estilo_botao_pequeno(self.secao == *s)).on_press(f(MsgConfig::Secao(s))).into())).spacing(2).width(180);
         let corpo: Element<'a, M> = match self.secao {
             "aparencia" => self.aparencia(c, f),
@@ -193,8 +194,8 @@ impl Configuracoes {
             "mcp" => self.mcp(f),
             _ => sobre(c, f),
         };
-        let tudo = row![menu, container(scrollable(container(corpo).padding([0u16, 12]))).width(Length::FILL).height(460)].spacing(14);
-        Dialogo::new(t("config.titulo"), tudo).largura(820.0).altura_janela(altura).sem_rolagem().ao_fechar(f(MsgConfig::Fechar)).secundario(t("config.fechar"), Some(f(MsgConfig::Fechar))).sobre(base)
+        let tudo = row![menu, container(scrollable(container(corpo).padding([0u16, 12]))).width(Length::FILL).height(altura_do_corpo(janela, 460.0))].spacing(14);
+        na_janela(Dialogo::new(t("config.titulo"), tudo).largura(820.0), janela).sem_rolagem().ao_fechar(f(MsgConfig::Fechar)).secundario(t("config.fechar"), Some(f(MsgConfig::Fechar))).sobre(base)
     }
 
     fn aparencia<'a, M: Clone + 'static>(&'a self, c: &'a Config, f: impl Fn(MsgConfig) -> M + Copy + 'a) -> Element<'a, M> {

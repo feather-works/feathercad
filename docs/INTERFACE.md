@@ -13,7 +13,8 @@ implementado ainda.
    - Título: produto + nome do arquivo (`*` = alteração não salva).
    - Busca de comando/ajuda. **Sem** conta, login, loja ou nuvem (regra 5 da
      suíte: privacidade por padrão).
-2. **Ribbon** — abas principais (§2), cada uma com painéis (§3).
+2. **Ribbon** — abas principais (§2), cada uma com painéis (§3). Nunca rola: o painel que não cabe na largura vira um
+   botão com o nome e ▾, que o abre por baixo (do último para o primeiro).
 3. **Abas de arquivo** — aba `Início` (recentes, modelos), uma aba por
    desenho aberto (com `*` se sujo), botão `+` (desenho novo).
 4. **Área de desenho (espaço Modelo)**

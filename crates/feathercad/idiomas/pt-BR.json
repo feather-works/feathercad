@@ -503,6 +503,8 @@
     "fundoNada": "Sem fundo",
     "fundoPontos": "Pontos",
     "fundoGrade": "Grade (F7)",
+    "segureShift": "Segure Shift para inverter o Orto só enquanto aperta",
+    "segureCtrl": "Segure Ctrl para ligar ou desligar o snap só enquanto aperta",
     "anguloOrto": "Ângulo do Orto",
     "osnapModos": "Tipos de snap ao objeto",
     "snapTipos": {
@@ -528,7 +530,6 @@
     "digite": "Digite um comando",
     "desconhecido": "Comando desconhecido: {nome}",
     "pontoInvalido": "Ponto inválido: {texto}",
-    "placeholder": "Digite um comando",
     "semDirecao": "Digite a distância depois de mover o cursor para indicar a direção: {texto}",
     "anguloTravado": "Direção travada em {graus}°: digite a distância (ou clique)."
   },

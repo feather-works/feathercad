@@ -88,7 +88,7 @@ impl Inicio {
         faltam.into_iter().map(|(c, _)| c).collect()
     }
 
-    pub fn view<'a, M: Clone + 'static>(&'a self, visao: &'a str, f: impl Fn(MsgInicio) -> M + Copy + 'a, novo: M, abrir: M, aviso: Option<&'a str>) -> Element<'a, M> {
+    pub fn view<'a, M: Clone + 'static>(&'a self, visao: &'a str, f: impl Fn(MsgInicio) -> M + Copy + 'a, novo: M, abrir: M, aviso: Option<&'a str>, largura: f32) -> Element<'a, M> {
         let lateral = column![
             container(text(t("app.nome")).size(14).font(Font::SEMIBOLD)).padding(Padding { top: 0.0, right: 18.0, bottom: 10.0, left: 18.0 }),
             container(acao(t("inicio.abrir"), abrir)).padding([0u16, 18]),
@@ -122,9 +122,11 @@ impl Inicio {
             };
             container(text(vazio).size(13).color(COR_TEXTO_MUTED())).padding([30u16, 4]).into()
         } else if visao == "grade" {
-            self.grade(&itens, f)
+            // O que sobra ao lado das colunas da esquerda e das margens.
+            let livre = largura - if self.secao_projetos { 560.0 } else { 300.0 };
+            self.grade(&itens, colunas_da_grade(livre), f)
         } else {
-            self.lista(&itens, f)
+            self.lista(&itens, largura >= 1000.0, f)
         };
         let mut conteudo = column![row![text(titulo).size(18), horizontal_space(), visoes].align(Align::Center), scrollable(corpo).height(Length::FILL)].spacing(14);
         if let Some(a) = aviso.or(self.erro.as_deref()) {
@@ -160,12 +162,13 @@ impl Inicio {
         container(coluna).width(260).height(Length::FILL).style(|_| Style::default().background(COR_PAINEL_FAIXA())).into()
     }
 
-    fn lista<'a, M: Clone + 'static>(&'a self, itens: &[(&'a ItemDeArquivo, Option<u64>)], f: impl Fn(MsgInicio) -> M + Copy + 'a) -> Element<'a, M> {
+    fn lista<'a, M: Clone + 'static>(&'a self, itens: &[(&'a ItemDeArquivo, Option<u64>)], larga: bool, f: impl Fn(MsgInicio) -> M + Copy + 'a) -> Element<'a, M> {
         let recentes = !self.secao_projetos;
         let quando = if recentes { t("inicio.colunas.aberto") } else { t("inicio.colunas.criadoEm") };
         // As colunas da tabela do TS (largura proporcional), com o fio entre os títulos.
-        let mut titulos = vec![(t("inicio.colunas.nome"), 3), (quando, 2), (t("inicio.colunas.tipo"), 2)];
-        if recentes {
+        let mut titulos = vec![(t("inicio.colunas.nome"), 3), (quando, 3), (t("inicio.colunas.tipo"), if larga { 2 } else { 3 })];
+        // Na janela estreita o local sai (está na dica da linha) para a data caber inteira.
+        if recentes && larga {
             titulos.push((t("inicio.colunas.local"), 4));
         }
         let mut cab = row![].height(32).align(Align::Center);
@@ -182,18 +185,20 @@ impl Inicio {
             let nome = row![text("╱").size(13).color(COR_AZUL_ACENTO()).width(22), text(i.nome.clone()).size(13).ellipsis()];
             let mut r = row![
                 container(nome).padding([8u16, 10]).width(Length::Fill(3)),
-                celula(em.or(i.criado_ms).map_or_else(|| "—".into(), arquivos::data), 2),
-                celula(t(&format!("inicio.tipos.{}", i.tipo)), 2),
+                celula(em.or(i.criado_ms).map_or_else(|| "—".into(), arquivos::data), 3),
+                celula(t(&format!("inicio.tipos.{}", i.tipo)), if larga { 2 } else { 3 }),
             ]
             .align(Align::Center);
             if recentes {
-                r = r.push(celula(i.pasta.clone(), 4));
+                if larga {
+                    r = r.push(celula(i.pasta.clone(), 4));
+                }
                 let tirar: Element<'a, M> = if sob {
                     tooltip(button(text("✕").size(11).color(COR_TEXTO_MUTED())).padding([0u16, 6]).style(estilo_mini).on_press(f(MsgInicio::TirarRecente(i.caminho.clone()))), t("inicio.tirarDaLista"), TooltipPosition::Left).into()
                 } else {
                     Space::new(0, 0).into()
                 };
-                r = r.push(container(tirar).width(48).center());
+                r = r.push(container(tirar).center().width(48).height(Length::Shrink));
             }
             let fundo = sob.then(COR_PAINEL_FAIXA);
             let linha = column![
@@ -211,7 +216,7 @@ impl Inicio {
         column(std::iter::once(cab.into()).chain(linhas)).into()
     }
 
-    fn grade<'a, M: Clone + 'static>(&'a self, itens: &[(&'a ItemDeArquivo, Option<u64>)], f: impl Fn(MsgInicio) -> M + Copy + 'a) -> Element<'a, M> {
+    fn grade<'a, M: Clone + 'static>(&'a self, itens: &[(&'a ItemDeArquivo, Option<u64>)], colunas: usize, f: impl Fn(MsgInicio) -> M + Copy + 'a) -> Element<'a, M> {
         let cartoes: Vec<Element<'a, M>> = itens
             .iter()
             .map(|(i, em)| {
@@ -221,28 +226,36 @@ impl Inicio {
                 };
                 let sob = self.sobre.as_deref() == Some(i.caminho.as_str());
                 let cartao = column![
-                    container(imagem).width(Length::FILL).height(100).center().style(|_| Style::default().background(COR_FUNDO_JANELA())),
+                    container(imagem).center().height(100).style(|_| Style::default().background(COR_FUNDO_JANELA())),
                     text(i.nome.clone()).size(13).ellipsis(),
                     text(em.or(i.criado_ms).map_or_else(|| "—".into(), arquivos::data)).size(11).color(COR_TEXTO_MUTED()),
                 ]
                 .spacing(4);
                 let borda = if sob { COR_AZUL_ACENTO() } else { COR_BORDA() };
                 let cartao = container(cartao).padding(10).width(Length::FILL).style(move |_| Style::default().background(COR_PAINEL_FAIXA()).border(Border::rounded(3.0).color(borda, 1.0)));
-                mouse_area(cartao).on_double_click(f(MsgInicio::Abrir(PathBuf::from(&i.caminho)))).on_enter(f(MsgInicio::Sobre(Some(i.caminho.clone())))).on_exit(f(MsgInicio::Sobre(None))).into()
+                let area = mouse_area(cartao).on_double_click(f(MsgInicio::Abrir(PathBuf::from(&i.caminho)))).on_enter(f(MsgInicio::Sobre(Some(i.caminho.clone())))).on_exit(f(MsgInicio::Sobre(None)));
+                // O nome cortado (e a pasta) aparecem na dica, como na lista.
+                tooltip(area, i.caminho.clone(), TooltipPosition::Bottom).into()
             })
             .collect();
         let mut linhas = column![].spacing(14);
         let mut it = cartoes.into_iter().peekable();
         while it.peek().is_some() {
-            let mut linha: Vec<Element<'a, M>> = it.by_ref().take(5).collect();
+            let mut linha: Vec<Element<'a, M>> = it.by_ref().take(colunas).collect();
             // A última linha fica com cartões do mesmo tamanho das outras.
-            while linha.len() < 5 {
+            while linha.len() < colunas {
                 linha.push(Space::new(Length::FILL, 0).into());
             }
             linhas = linhas.push(row(linha).spacing(14));
         }
-        linhas.into()
+        // A folga da direita é da barra de rolagem.
+        container(linhas).padding(Padding { right: 12.0, ..Padding::ZERO }).into()
     }
+}
+
+/// Quantos cartões cabem lado a lado sem espremer a miniatura e a data.
+fn colunas_da_grade(livre: f32) -> usize {
+    ((livre + 14.0) / (150.0 + 14.0)).clamp(1.0, 5.0) as usize
 }
 
 /// O botão Abrir/Novo da lateral: só a borda fina, que acende no destaque com o mouse.
@@ -297,4 +310,12 @@ fn linha_vertical<'a, M: 'a>() -> Element<'a, M> {
 
 fn linha_horizontal<'a, M: 'a>() -> Element<'a, M> {
     container(Space::new(Length::FILL, 1)).width(Length::FILL).style(|_| Style::default().background(COR_BORDA())).into()
+}
+
+#[cfg(test)]
+mod testes {
+    #[test]
+    fn a_grade_se_ajusta_a_largura() {
+        assert_eq!([100.0, 240.0, 500.0, 980.0, 3000.0].map(super::colunas_da_grade), [1, 1, 3, 5, 5]);
+    }
 }

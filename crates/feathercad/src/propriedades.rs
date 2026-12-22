@@ -230,6 +230,7 @@ impl Propriedades {
         })
         .placeholder(r.tipo_linha.texto())
         .size(12)
+        .padding([3u16, 10]) // três empilhadas cabem na faixa
         .width(Length::FILL)
         .into()
     }
@@ -247,6 +248,7 @@ impl Propriedades {
         })
         .placeholder(r.espessura.texto())
         .size(12)
+        .padding([3u16, 10]) // três empilhadas cabem na faixa
         .width(Length::FILL)
         .into()
     }
@@ -270,6 +272,7 @@ impl Propriedades {
         })
         .placeholder(r.cor.texto())
         .size(12)
+        .padding([3u16, 10]) // três empilhadas cabem na faixa
         .width(Length::FILL);
         let efetiva = match &r.cor_efetiva {
             Campo::Igual(c) => Color::hex(c).unwrap_or(Color::TRANSPARENT),

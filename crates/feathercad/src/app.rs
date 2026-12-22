@@ -30,8 +30,9 @@ use crate::{arquivos, recuperacao};
 pub const ID_COMANDO: &str = "linha-de-comando";
 /// A IA conta como "trabalhando" por este tempo depois da última ferramenta.
 pub const IA_ATIVA_POR: Duration = Duration::from_secs(4);
-/// Quanto tempo um aviso fica na tela.
+/// Quanto tempo um aviso fica na tela; o de erro fica mais, que ele diz o que fazer ou onde está a cópia.
 const AVISO_POR: Duration = Duration::from_secs(6);
+const ERRO_POR: Duration = Duration::from_secs(15);
 /// De quanto em quanto tempo os desenhos por salvar ganham cópia de recuperação.
 const COPIAR_A_CADA: Duration = Duration::from_secs(60);
 
@@ -131,6 +132,9 @@ pub struct App {
     /// O foco está na linha de comando (o pelicano não diz: sabe-se pelo que se digita e se clica).
     no_comando: bool,
     pub aba_faixa: usize,
+    /// O painel recolhido da faixa que está aberto, e onde cada painel ficou.
+    pub painel_faixa: Option<usize>,
+    pub lugares_faixa: crate::faixa::Lugares,
     pub maximizada: bool,
     pub tamanho_janela: Size,
     mods: Modifiers,
@@ -167,9 +171,11 @@ impl App {
         crate::idioma::escolher(config.idioma.as_deref());
         crate::idioma::ligar_feather_ui();
         // Quem abriu um arquivo veio trabalhar: a pergunta espera uma abertura na página inicial. Sem conseguir gravar a
-        // conta, não pergunta: perguntaria de novo a cada abertura.
-        let perguntar = arquivos.is_empty() && opiniao::ao_abrir(&mut config.aberturas);
-        let gravou = arquivos.is_empty() && config.gravar().is_ok();
+        // conta, não pergunta: perguntaria de novo a cada abertura. Depois de uma queda, também espera a próxima.
+        let recolhido = recuperacao::recolher();
+        let sem_desenho = arquivos.is_empty() && recolhido.desenhos.is_empty() && recolhido.puladas.is_empty();
+        let perguntar = sem_desenho && opiniao::ao_abrir(&mut config.aberturas);
+        let gravou = sem_desenho && config.gravar().is_ok();
         let claro = config.claro();
         definir_tema(!claro, config.acento);
         let vazio = Doc::novo(crate::idioma::para_o_motor(&config.apelidos), &config, t("app.semTitulo"), claro);
@@ -193,6 +199,8 @@ impl App {
             comando: String::new(),
             no_comando: false,
             aba_faixa: 0,
+            painel_faixa: None,
+            lugares_faixa: Default::default(),
             maximizada: false,
             tamanho_janela: Size::new(1360.0, 860.0),
             mods: Modifiers::empty(),
@@ -221,7 +229,6 @@ impl App {
         };
         let abrir = arquivos.into_iter().map(|a| Task::done(Msg::Abrir(Some(a.into()))));
         let mut app = app;
-        let recolhido = recuperacao::recolher();
         app.receber_recuperados(recolhido.desenhos);
         for p in recolhido.puladas {
             app.avisar(tv("recuperacao.pulada", &[("pasta", &p.to_string_lossy())]), true);
@@ -682,12 +689,13 @@ impl App {
         let c = |s: &str| matches!(key, Key::Character(x) if x.eq_ignore_ascii_case(s));
         let ctrl = m.control_key() || m.super_key();
         Some(match key {
-            Key::Named(NamedKey::Escape) if self.caixa.is_some() || self.configuracoes.is_some() || self.camadas.is_some() || self.menu.is_some() || self.snap_modos_aberto => {
+            Key::Named(NamedKey::Escape) if self.caixa.is_some() || self.configuracoes.is_some() || self.camadas.is_some() || self.menu.is_some() || self.snap_modos_aberto || self.painel_faixa.is_some() => {
                 self.caixa = None;
                 self.configuracoes = None;
                 self.camadas = None;
                 self.menu = None;
                 self.snap_modos_aberto = false;
+                self.painel_faixa = None;
                 self.pendente = None;
                 Task::none()
             }
@@ -801,7 +809,9 @@ impl App {
     }
 
     fn faixa(&mut self, p: Pedido) -> Task<Msg> {
+        self.painel_faixa = None;
         match p {
+            Pedido::Painel(i) => self.painel_faixa = i,
             Pedido::Aba(i) => self.aba_faixa = i,
             Pedido::Comando(c) => {
                 if let Some(d) = self.doc_mut() {
@@ -1034,7 +1044,7 @@ impl App {
     }
 
     fn tique(&mut self) -> Task<Msg> {
-        self.avisos.retain(|(_, _, quando)| quando.elapsed() < AVISO_POR);
+        self.avisos.retain(|(_, erro, quando)| quando.elapsed() < if *erro { ERRO_POR } else { AVISO_POR });
         self.vigiar_disco();
         if self.janelas.aberta(Janela::Monitor) {
             self.monitor.amostrar();
@@ -1261,8 +1271,20 @@ impl App {
             Msg::JanelaAux(id, cmd) => return Task::window_of(id, cmd),
             Msg::Puxar(d) => return Task::window(WindowCmd::DragResize(d)),
             Msg::Maximizada(m) => self.maximizada = m,
-            Msg::Tamanho(s) => self.tamanho_janela = s,
-            Msg::Mods(m) => self.mods = m,
+            Msg::Tamanho(s) => {
+                self.tamanho_janela = s;
+                self.painel_faixa = None;
+            }
+            Msg::Mods(m) => {
+                self.mods = m;
+                // Em todos: com Ctrl+Tab a tecla desce numa aba e sobe em outra.
+                for d in &mut self.docs {
+                    d.motor.ponte.segurar(m.shift_key(), m.control_key());
+                }
+                if let Some(d) = self.doc_mut() {
+                    d.mover_cursor();
+                }
+            }
             Msg::Fechar => return self.continuar_saida(),
             Msg::FecharAuxiliar(id) => {
                 self.janelas.retirar(id);

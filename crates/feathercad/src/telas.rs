@@ -2,10 +2,11 @@
 //! propriedades, linha de comando, rodapé, avisos e as janelas por cima. Nada aqui muda estado: só mensagens.
 
 use feather_ui::cromo::{self, AcoesJanela};
+use feather_ui::dialogo::{self, Dialogo};
 use feather_ui::tema::*;
 use pelicano::{
     button, column, container, context_menu, horizontal_space, menu_item, menu_separator, pick_list, program, row, stack, text, text_input,
-    tooltip, Align, Border, Element, Font, Length, MenuItem, Point, Space, Style, TooltipPosition, WindowCmd, WindowId,
+    tooltip, Align, Border, Element, Font, Length, MenuItem, Point, Size, Space, Style, TooltipPosition, WindowCmd, WindowId,
 };
 
 use crate::app::{interruptor_ligado, App, Msg, IA_ATIVA_POR, ID_COMANDO};
@@ -23,31 +24,44 @@ fn botao_barra<'a>(id: &str, rotulo: &str, dica: String, msg: Option<Msg>) -> El
 
 impl App {
     pub fn view_principal(&self) -> Element<'_, Msg> {
+        let tela = self.view_janela();
+        // Por cima de tudo, inclusive do diálogo: atrás dele o aviso não era lido.
+        if self.avisos.is_empty() { tela } else { stack![tela, self.view_avisos()].into() }
+    }
+
+    /// Há um diálogo aberto por cima do desenho.
+    pub fn tem_dialogo(&self) -> bool {
+        self.caixa.is_some() || self.configuracoes.is_some() || self.opiniao.is_some() || self.camadas.is_some()
+    }
+
+    fn view_janela(&self) -> Element<'_, Msg> {
         let corpo: Element<'_, Msg> = match self.doc() {
             Some(d) => self.view_desenho(d),
-            None => self.inicio.view(&self.config.visao_inicio, Msg::Pagina, Msg::PedirNovo, Msg::Abrir(None), None),
+            None => self.inicio.view(&self.config.visao_inicio, Msg::Pagina, Msg::PedirNovo, Msg::Abrir(None), None, self.tamanho_janela.width),
         };
         let tudo = column![self.view_barra(), self.view_abas(), corpo].height(Length::FILL);
-        let mut janela = cromo::moldura_redimensionavel_com(tudo.into(), self.maximizada, Msg::Puxar);
-        if !self.avisos.is_empty() {
-            janela = stack![janela, self.view_avisos()].into();
-        }
-        let altura = self.tamanho_janela.height;
+        let janela = cromo::moldura_redimensionavel_com(tudo.into(), self.maximizada, Msg::Puxar);
+        let tamanho = self.tamanho_janela;
         if let Some(c) = &self.configuracoes {
             let estado = self.doc().map_or(&self.vazio.estado, |d| &d.estado);
-            return c.view(&self.config, estado, self.doc().is_some(), Msg::Config, janela, altura);
+            return c.view(&self.config, estado, self.doc().is_some(), Msg::Config, janela, tamanho);
         }
         if let Some(c) = &self.caixa {
-            return c.view(Msg::Caixa, janela, altura);
+            return c.view(Msg::Caixa, janela, tamanho);
         }
         if let Some(o) = &self.opiniao {
-            return o.dialogo(Msg::Opiniao).altura_janela(altura).sobre(janela);
+            return na_janela(o.dialogo(Msg::Opiniao), tamanho).sobre(janela);
         }
         if let Some(c) = &self.camadas {
-            return c.view(Msg::Camadas, janela, altura);
+            return c.view(Msg::Camadas, janela, tamanho);
         }
         if let Some((canto, itens)) = &self.menu {
             return stack![janela, context_menu(itens_do_menu(itens), *canto, Msg::FecharMenu)].into();
+        }
+        if let (Some(i), Some(d)) = (self.painel_faixa, self.doc()) {
+            if let Some(p) = crate::faixa::painel_aberto(self.aba_faixa, i, &d.estado.ferramenta, &self.lugares_faixa, tamanho, Msg::Faixa, |id| self.widget(id)) {
+                return stack![janela, p].into();
+            }
         }
         if self.snap_modos_aberto {
             if let Some(d) = self.doc() {
@@ -74,7 +88,8 @@ impl App {
         let em_desenho = d.is_some();
         let mut barra = row![
             cromo::emblema(),
-            text(nome).size(13).font(Font::SEMIBOLD),
+            // O nome comprido termina em "…" em vez de empurrar os botões para fora da janela.
+            container(text(nome).size(13).font(Font::SEMIBOLD).ellipsis()).max_width((self.tamanho_janela.width - 570.0).max(120.0)),
             Space::new(12, 0),
             botao_barra("novo", "＋", t("titulo.novo"), Some(Msg::PedirNovo)),
             botao_barra("abrir", "📂", t("titulo.abrir"), Some(Msg::Abrir(None))),
@@ -119,7 +134,7 @@ impl App {
     }
 
     fn view_desenho<'a>(&'a self, d: &'a Doc) -> Element<'a, Msg> {
-        let faixa = crate::faixa::faixa(self.aba_faixa, &d.estado.ferramenta, Msg::Faixa, |id| self.widget(id));
+        let faixa = crate::faixa::faixa(self.aba_faixa, &d.estado.ferramenta, &self.lugares_faixa, Msg::Faixa, |id| self.widget(id));
         let area = program(Area {
             cena: &d.cena,
             imagens: &self.imagens,
@@ -199,18 +214,19 @@ impl App {
         }));
         let blocos = row(d.estado.blocos.iter().map(|b| button(text(b.clone()).size(12)).padding([1u16, 12]).style(estilo_botao_secundario).on_press(Msg::Digitando(b.clone())).into())).spacing(6);
         let prompt = texto_com(&d.estado.prompt.chave, &d.estado.prompt.vars);
-        let mut campo = text_input(t("comando.placeholder"), &self.comando).id(ID_COMANDO).size(12).font(Font::MONO);
-        // O foco pode ter ficado aqui: com a opinião aberta, o que se digita não vira comando.
-        if self.opiniao.is_none() {
+        let parado = d.estado.prompt.chave == "comando.digite";
+        let mut campo = text_input(if parado { prompt.clone() } else { String::new() }, &self.comando).id(ID_COMANDO).size(12).font(Font::MONO);
+        // O foco pode ter ficado aqui: com um diálogo aberto, o que se digita é dele (1/2/3 na unidade), não vira comando.
+        if !self.tem_dialogo() {
             campo = campo.on_input(Msg::Digitando).on_submit(Msg::Enviar);
         }
-        let entrada = row![
-            text("❯").size(13).color(COR_AZUL_ACENTO()),
-            text(prompt).size(12).font(Font::MONO).color(COR_TEXTO_MUTED()),
-            campo,
-        ]
-        .spacing(8)
-        .align(Align::Center);
+        let campo = Element::from(campo).access_label(prompt.clone());
+        let mut entrada = row![text("❯").size(13).color(COR_AZUL_ACENTO())].spacing(8).align(Align::Center);
+        // Parado, o convite já está dentro do campo.
+        if !parado {
+            entrada = entrada.push(text(prompt).size(12).font(Font::MONO).color(COR_TEXTO_MUTED()));
+        }
+        let entrada = entrada.push(campo);
         let mut c = column![historico].spacing(4).padding([6u16, 10]);
         if !d.estado.blocos.is_empty() {
             c = c.push(pelicano::scrollable(blocos).direction(pelicano::Direction::Horizontal).height(30));
@@ -235,28 +251,35 @@ impl App {
         .spacing(2);
         let orto = tooltip(pick_list(&self.angulos, Some(format!("{}°", e.orto_angulo)), Msg::OrtoAngulo).size(11).width(70), t("rodape.anguloOrto"), TooltipPosition::Top);
         let modos = tooltip(button(text("▾").size(11)).padding([2u16, 4]).style(estilo_botao_pequeno(self.snap_modos_aberto)).on_press(Msg::AlternarSnapModos), t("rodape.osnapModos"), TooltipPosition::Top);
+        // Na janela estreita o fundo (está nas Configurações e no F7) e a unidade saem para caber o Orto e o OSNAP.
+        let estreita = self.tamanho_janela.width < 1100.0;
         let mut r = row![
             espacos,
-            text(coords).size(11).font(Font::MONO).width(250),
+            text(coords).size(11).font(Font::MONO).width(if estreita { 215 } else { 250 }),
             text(d.zoom.clone()).size(11).width(56),
-            fundo,
+            if estreita { Space::new(0, 0).into() } else { Element::from(fundo) },
             liga("snap", "rodape.snap"),
-            liga("orto", "rodape.orto"),
+            tooltip(liga("orto", "rodape.orto"), t("rodape.segureShift"), TooltipPosition::Top),
             orto,
-            row![liga("osnap", "rodape.osnap"), modos].spacing(0),
+            row![tooltip(liga("osnap", "rodape.osnap"), t("rodape.segureCtrl"), TooltipPosition::Top), modos].spacing(0),
             horizontal_space(),
         ]
         .spacing(10)
         .align(Align::Center);
-        if let Some(u) = &e.unidade {
-            r = r.push(text(tv("unidade.dicaRodape", &[("nome", &t(&format!("unidade.nomes.{u}")))])).size(11).color(COR_TEXTO_MUTED()));
+        if let Some(u) = e.unidade.as_ref().filter(|_| !estreita) {
+            let nome = t(&format!("unidade.nomes.{u}"));
+            let dica = tv("unidade.dicaRodape", &[("nome", &nome)]);
+            r = r.push(tooltip(text(nome).size(11).no_wrap().color(COR_TEXTO_MUTED()), dica, TooltipPosition::Top).padding([4, 6]).style(estilo_dica));
         }
         container(r).padding([3u16, 10]).width(Length::FILL).style(estilo_container_topo).into()
     }
 
-    /// Os avisos flutuantes (o antigo `toast.ts`), no canto de baixo à direita.
+    /// Os avisos flutuantes (o antigo `toast.ts`), no canto de baixo à direita; com um diálogo aberto, só o último, no
+    /// alto, para não cobrir os botões dele.
     fn view_avisos(&self) -> Element<'_, Msg> {
-        let lista = column(self.avisos.iter().map(|(s, erro, _)| {
+        let no_alto = self.tem_dialogo();
+        let quantos = if no_alto { 1 } else { self.avisos.len() };
+        let lista = column(self.avisos[self.avisos.len() - quantos..].iter().map(|(s, erro, _)| {
             let cor = if *erro { COR_ERRO() } else { COR_AZUL_ACENTO() };
             container(text(s.clone()).size(12).color(COR_TEXTO()))
                 .padding([8u16, 12])
@@ -265,6 +288,9 @@ impl App {
                 .into()
         }))
         .spacing(6);
+        if no_alto {
+            return container(lista).width(Length::FILL).height(Length::FILL).align_x(Align::Center).padding([8, 0]).into();
+        }
         container(lista).width(Length::FILL).height(Length::FILL).align_x(Align::End).align_y(Align::End).padding(pelicano::Padding { top: 0.0, right: 24.0, bottom: 72.0, left: 0.0 }).into()
     }
 
@@ -286,6 +312,21 @@ impl App {
             AcoesJanela { arrastar: Msg::JanelaAux(id, WindowCmd::Drag), minimizar: Msg::JanelaAux(id, WindowCmd::Minimize), maximizar: Msg::JanelaAux(id, WindowCmd::ToggleMaximize), fechar: Msg::FecharAuxiliar(id) },
         )
     }
+}
+
+/// O diálogo no tamanho da janela: na baixa ele sobe um pouco, e na estreita encolhe, para os botões ficarem à vista.
+pub fn na_janela<M: Clone + 'static>(d: Dialogo<'_, M>, janela: Size) -> Dialogo<'_, M> {
+    d.topo(topo_do_dialogo(janela)).altura_janela(janela.height).largura_janela(janela.width)
+}
+
+fn topo_do_dialogo(janela: Size) -> f32 {
+    if janela.height < 640.0 { 60.0 } else { dialogo::TOPO_PADRAO }
+}
+
+/// A altura que sobra para o corpo de um diálogo sem rolagem própria, até `preferida`.
+pub fn altura_do_corpo(janela: Size, preferida: f32) -> f32 {
+    // 140: o cabeçalho, o rodapé e as margens do `Dialogo`.
+    (janela.height - topo_do_dialogo(janela) - 140.0).clamp(80.0, preferida)
 }
 
 fn itens_do_menu(itens: &[ItemDeMenu]) -> Vec<MenuItem<Msg>> {

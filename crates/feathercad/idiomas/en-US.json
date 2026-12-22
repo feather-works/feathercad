@@ -503,6 +503,8 @@
     "fundoNada": "No background",
     "fundoPontos": "Dots",
     "fundoGrade": "Grid (F7)",
+    "segureShift": "Hold Shift to flip Ortho while pressed",
+    "segureCtrl": "Hold Ctrl to turn object snap on or off while pressed",
     "anguloOrto": "Ortho angle",
     "osnapModos": "Object snap types",
     "snapTipos": {
@@ -528,7 +530,6 @@
     "digite": "Type a command",
     "desconhecido": "Unknown command: {nome}",
     "pontoInvalido": "Invalid point: {texto}",
-    "placeholder": "Type a command",
     "semDirecao": "Move the cursor to show the direction before typing a distance: {texto}",
     "anguloTravado": "Direction locked at {graus}°: type the distance (or click)."
   },

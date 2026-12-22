@@ -45,6 +45,8 @@ Dois tipos de atalho, dois lugares — e os dois são do **Rust**:
 | F6 | alterna UCS dinâmico |
 | F7 | alterna modo de grade |
 | F8 | alterna modo ortogonal |
+| Shift (segurar) | inverte o Orto enquanto apertado, como no AutoCAD |
+| Ctrl (segurar) | inverte o snap ao objeto (OSNAP) enquanto apertado — **pedido do usuário em 22/12/2026** |
 | F9 | alterna modo de snap |
 | F10 | alterna modo polar |
 | F11 | alterna rastreamento de snap ao objeto |

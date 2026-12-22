@@ -237,7 +237,7 @@ impl Camadas {
         self.ancora = Some(i);
     }
 
-    pub fn view<'a, M: Clone + 'static>(&'a self, f: impl Fn(MsgCamadas) -> M + Copy + 'a, base: Element<'a, M>, altura: f32) -> Element<'a, M> {
+    pub fn view<'a, M: Clone + 'static>(&'a self, f: impl Fn(MsgCamadas) -> M + Copy + 'a, base: Element<'a, M>, janela: pelicano::Size) -> Element<'a, M> {
         let filtros = column![
             text(t("camadas.filtros")).size(12).font(pelicano::Font::SEMIBOLD),
             botao_filtro(t("camadas.filtroTodas"), self.filtro == "todas", f(MsgCamadas::Filtro("todas"))),
@@ -273,11 +273,11 @@ impl Camadas {
         let corpo = column![
             text(tv("camadas.atual", &[("nome", &self.tabela.atual)])).size(12),
             barra,
-            row![filtros, container(scrollable(tabela).direction(pelicano::Direction::Horizontal)).width(Length::FILL).height(420)].spacing(10),
+            row![filtros, container(scrollable(tabela).direction(pelicano::Direction::Horizontal)).width(Length::FILL).height(crate::telas::altura_do_corpo(janela, 510.0) - 90.0)].spacing(10),
             rodape,
         ]
         .spacing(10);
-        let mut d = Dialogo::new(t("camadas.titulo"), corpo).ao_fechar(f(MsgCamadas::Fechar)).largura(1080.0).altura_janela(altura).sem_rolagem().secundario(t("camadas.fechar"), Some(f(MsgCamadas::Fechar)));
+        let mut d = crate::telas::na_janela(Dialogo::new(t("camadas.titulo"), corpo).largura(1080.0), janela).ao_fechar(f(MsgCamadas::Fechar)).sem_rolagem().secundario(t("camadas.fechar"), Some(f(MsgCamadas::Fechar)));
         if let Some((_, hsva, hex)) = &self.cor {
             let atual = hex.clone();
             let seletor = seletor_cor::painel_embutido("Cor", &atual, *hsva, hex).map(move |e| f(MsgCamadas::Cor(e)));

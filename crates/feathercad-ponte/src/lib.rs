@@ -572,7 +572,7 @@ impl Ponte {
             "documento_abrir" => self.documento_abrir(corpo),
             "documento_gravar" => self.documento_gravar(corpo),
             "documento_exportar_pdf" => self.documento_exportar_pdf(corpo),
-            "documento_folhas" => json(&feathercad_io::pdf::descrever_folhas(&self.doc)),
+            "documento_folhas" => json(&feathercad_io::pdf::folhas_marcadas(&self.doc).len()),
             "pdf_perdas" => json(&feathercad_io::pdf::perdas(&self.doc)),
             "folha_listar" => json(&self.folhas_da_ponte()),
             "folha_inserir" => self.folha_inserir(corpo),
@@ -642,6 +642,12 @@ impl Ponte {
         self.sessao.comandos.definir(&i.comandos, &i.opcoes)?;
         self.sessao.regional = i.regional;
         self.estado()
+    }
+
+    /// Shift e Ctrl segurados: invertem o Orto e o snap ao objeto até soltar.
+    pub fn segurar(&mut self, shift: bool, ctrl: bool) {
+        self.sessao.inverte_orto = shift;
+        self.sessao.inverte_osnap = ctrl;
     }
 
     fn interruptor(&mut self, corpo: &[u8]) -> Result<Vec<u8>, String> {

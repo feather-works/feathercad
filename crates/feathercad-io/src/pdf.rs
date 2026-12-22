@@ -108,6 +108,12 @@ type Caixa = (Ponto, Ponto);
 /// criação, que é o número de fábrica); depois os retângulos, da esquerda para a direita. A posição no desenho só desempata.
 /// Sem nenhuma, uma folha só, com o desenho inteiro.
 pub fn folhas(doc: &Documento) -> Vec<Caixa> {
+    let marcadas = folhas_marcadas(doc);
+    if marcadas.is_empty() { caixa_do_desenho(doc).into_iter().collect() } else { marcadas }
+}
+
+/// Só as folhas de verdade (inseridas ou retângulos na camada FOLHA): vazia quando o PDF sai com o desenho inteiro.
+pub fn folhas_marcadas(doc: &Documento) -> Vec<Caixa> {
     let retangulos: Vec<Caixa> = doc
         .entidades()
         .iter()
@@ -123,11 +129,7 @@ pub fn folhas(doc: &Documento) -> Vec<Caixa> {
     let copia: Vec<Caixa> = lista.iter().map(|(_, c)| *c).collect();
     lista.retain(|(_, (a, b))| !copia.iter().any(|(c, d)| (c, d) != (a, b) && c.x <= a.x && c.y <= a.y && d.x >= b.x && d.y >= b.y && (d.x - c.x) * (d.y - c.y) > (b.x - a.x) * (b.y - a.y)));
     lista.sort_by(|(ka, (a, _)), (kb, (b, _))| ka.cmp(kb).then(a.x.total_cmp(&b.x)).then(b.y.total_cmp(&a.y)));
-    let mut retangulos: Vec<Caixa> = lista.into_iter().map(|(_, c)| c).collect();
-    if retangulos.is_empty() {
-        retangulos.extend(caixa_do_desenho(doc));
-    }
-    retangulos
+    lista.into_iter().map(|(_, c)| c).collect()
 }
 
 /// O número da folha escrito no carimbo (`05/12` → 5, `FL-3` → 3); `None` se o campo está vazio ou não tem número.

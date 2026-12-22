@@ -284,6 +284,12 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
 - **Folha automática do PDF** (sem folha no desenho): caixa do que se vê, com blocos e textos inteiros (`pdf::caixa_do_desenho`).
 - **Exportar PDF avisa antes** quantas imagens e textos com letra fora da fonte (sairia `?`) não aparecem (`pdf::perdas`).
 - As páginas do PDF saem comprimidas (`flate2`, que o `zip` já trazia), e o mouse procura o snap uma vez só.
+- **A faixa nunca rola** (`faixa::Encaixe`, 22/12/2026): mede os painéis no layout e recolhe os que não cabem, do último para o
+  primeiro, num botão com o nome e ▾ que abre o painel por baixo (`App::painel_faixa`).
+- **Tecla segurada:** Shift inverte o Orto e Ctrl inverte o OSNAP até soltar (`Ponte::segurar`), sem mudar os interruptores.
+- **Desenho novo salva em `.fcdz`**; quem já tinha `dxf` gravado na configuração continua com ele. A faixa só mostra o que
+  funciona: a aba Paramétrico e os botões 3D sem motor saíram.
+- **Janela pequena** (`telas::na_janela`): diálogos, página inicial e rodapé se ajustam a 800×480; o aviso fica por cima do diálogo.
 - **Texto denso** (`area::juntar_por_celula`): textos vizinhos da mesma cor viram uma forma só por célula de 256 px, porque o
   pelicano rasteriza cada forma e guarda umas mil. Medido com 6.555 textos: quadro novo 430 → 231 ms, repintar 303 → 92 ms;
   com 1.482: 130 → 60 e 98 → 24. O que sobra é o contorno das letras (`text_path`) e a chave por ponto, no pelicano.

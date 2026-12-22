@@ -168,6 +168,9 @@ impl Ferramenta {
 pub struct Sessao {
     pub ferramenta: Ferramenta,
     pub interruptores: Interruptores,
+    /// Tecla segurada (Shift, Ctrl): inverte o Orto e o snap ao objeto até soltar, sem mexer nos interruptores.
+    pub inverte_orto: bool,
+    pub inverte_osnap: bool,
     /// O fundo mostrado (F7 alterna entre `Nada` e o último estilo).
     pub fundo: Fundo,
     ultimo_estilo: Fundo,
@@ -229,6 +232,8 @@ impl Default for Sessao {
         Self {
             ferramenta: Ferramenta::Nenhuma,
             interruptores: Interruptores { snap: false, orto: false, osnap: true },
+            inverte_orto: false,
+            inverte_osnap: false,
             fundo: Fundo::Grade,
             ultimo_estilo: Fundo::Grade,
             comandos: Comandos::default(),
@@ -262,9 +267,9 @@ impl Sessao {
     /// Os interruptores como o cursor os entende (`unidade`: a do desenho, para o passo do snap).
     pub fn ajudas(&self, unidade: Option<Unidade>) -> Ajudas {
         Ajudas {
-            orto: self.interruptores.orto,
+            orto: self.interruptores.orto != self.inverte_orto,
             grade: self.interruptores.snap.then_some(passo_da_grade(unidade)),
-            osnap: self.interruptores.osnap,
+            osnap: self.interruptores.osnap != self.inverte_osnap,
             modos: self.modos_snap,
             angulo: self.angulo_orto,
             direcao: self.angulo_travado,

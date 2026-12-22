@@ -44,7 +44,7 @@ impl Default for Config {
             snap_modos: BTreeMap::new(),
             cota: None,
             unidade: "mm".into(),
-            formato: "dxf".into(),
+            formato: "fcdz".into(),
             idioma: None,
             apelidos: BTreeMap::new(),
             visao_inicio: "lista".into(),
@@ -100,6 +100,9 @@ mod testes {
         let c: super::Config = serde_json::from_str(r#"{"fundo":"grade"}"#).unwrap();
         assert_eq!(c.fundo, "grade");
         assert_eq!((c.orto_angulo, c.aberturas), (90.0, 0));
+        assert_eq!(c.formato, "fcdz", "quem nunca gravou um formato fica no que guarda tudo");
+        // O app sempre gravou o formato ao abrir: o "dxf" de antes pode ser escolha, e fica.
+        assert_eq!(serde_json::from_str::<super::Config>(r#"{"formato":"dxf"}"#).unwrap().formato, "dxf");
     }
 
     #[test]
