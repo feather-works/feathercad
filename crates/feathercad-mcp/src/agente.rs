@@ -29,6 +29,8 @@ pub struct Agente {
     pub greides: std::collections::BTreeMap<String, feathercad_core::viario::greide::Greide>,
     /// O DXF aberto não é R12 ou perdeu algo ao abrir: regravar por cima (R12) apagaria o que não foi lido.
     pub dxf_perderia: bool,
+    /// O último `salvar`/`abrir`: o arquivo no disco ficou com menos do que o desenho (o app ao vivo mostra e zera).
+    pub incompleto: Option<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -155,6 +157,7 @@ impl Agente {
         let (doc, avisos) = carregar(caminho)?;
         self.doc = doc;
         self.arquivo = Some(PathBuf::from(caminho));
+        self.incompleto = Some(false);
         self.dxf_perderia = formato_do_caminho(Path::new(caminho)) == Ok(DXF)
             && (!avisos.is_empty() || std::fs::read(caminho).is_ok_and(|b| feathercad_io::dxf_mais_novo_que_r12(&b)));
         Ok(json!({ "ok": true, "arquivo": caminho, "entidades": self.doc.entidades().len(), "unidade": self.doc.unidade().map(Unidade::nome), "avisos": avisos }))
@@ -202,6 +205,7 @@ impl Agente {
         self.doc.marcar_salvo();
         self.arquivo = Some(destino.clone());
         self.dxf_perderia = false;
+        self.incompleto = Some(!avisos.is_empty());
         Ok(json!({ "ok": true, "arquivo": destino.display().to_string(), "bytes": bytes.len(), "avisos": avisos }))
     }
 }

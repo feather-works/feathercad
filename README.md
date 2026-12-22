@@ -14,7 +14,7 @@
 
 ## Formats
 
-- **`.dxf`**: the universal exchange format. Opens R12 and R2000+ files (R13/R14 are read as R2000); saves R12 (`AC1009`) for now.
+- **`.dxf`**: the universal exchange format. Opens R12 and R2000+ files (R13/R14 are read as R2000); saves R12 (`AC1009`) for now, and tells you what the DXF would lose before writing it.
 - **`.fcdz`**: FeatherCAD's own format.
 - **PDF**: vector export, one page per sheet, drawn as the app shows it.
 

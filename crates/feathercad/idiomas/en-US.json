@@ -699,6 +699,15 @@
     "descartar": "Don't save",
     "cancelar": "Cancel"
   },
+  "perdas": {
+    "titulo": "DXF does not keep everything",
+    "corpo": "Writing \"{nome}\" as DXF loses this:",
+    "corpoOriginal": "FeatherCAD will not write over \"{nome}\", because the file would lose this (the DXF gets another name):",
+    "dica": "The .fcdz keeps everything on screen.",
+    "salvarFcdz": "Save as .fcdz",
+    "gravarDxf": "Write DXF anyway",
+    "marca": "(incomplete DXF)"
+  },
   "erro": {
     "exportar": "Could not export the PDF: {motivo}",
     "mudouNoDisco": "\"{nome}\" changed on disk, but there are unsaved changes here. Save to overwrite it, or reopen it to see the disk version.",
@@ -707,15 +716,17 @@
     "folha": "Could not change the sheet: {motivo}"
   },
   "aviso": {
+    "versaoNova": "The file is a DXF newer than R12, the only version FeatherCAD writes.",
+    "resumo": "The drawing opened with {n} notes about what did not come in the same. The list is in the command line.",
     "pdfGravado": "PDF saved: {caminho}",
     "entidadesIgnoradas": "{n} object(s) were left out of the drawing (not supported yet): {tipos}.",
     "dentroDeBlocos": "{n} object(s) inside blocks were left out (not supported yet): {tipos}.",
-    "imagemNaoGravada": "{n} image(s) were not saved to the DXF (DXF R12 has no images). Save as .fcdz to keep them.",
-    "hachuraNaoGravada": "{n} hatch(es) were not saved to the DXF (area with an island, or too much detail). Save as .fcdz to keep them.",
+    "imagemNaoGravada": "{n} image(s) are left out of the DXF.",
+    "hachuraNaoGravada": "{n} hatch(es) are left out of the DXF (area with an island, or too much detail).",
     "espacoPapelIgnorado": "{n} paper space object(s) were ignored.",
-    "corAproximada": "{n} color(s) were approximated to the DXF color table (ACI).",
-    "espessuraNaoGravada": "{n} lineweight(s) (layer or object) were not saved: the DXF written today (R12) has no lineweight. Save as .fcdz to keep them.",
-    "hachuraDecomposta": "{n} hatch(es) were saved as lines and triangles: the DXF written today (R12) has no hatch. Save as .fcdz to keep true hatches.",
+    "corAproximada": "{n} color(s) change to the closest one in the DXF table.",
+    "espessuraNaoGravada": "{n} lineweight(s) (layer or object) are left out of the DXF.",
+    "hachuraDecomposta": "{n} hatch(es) become loose lines and filled pieces in the DXF.",
     "nuvemCarregada": "Point cloud loaded: {pontos} points processed, {curvas} contour lines generated."
   },
   "navegacao": {

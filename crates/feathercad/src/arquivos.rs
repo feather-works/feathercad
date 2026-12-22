@@ -222,9 +222,15 @@ pub fn dxf_mais_novo_que_r12(caminho: &Path) -> bool {
     feathercad_io::dxf_mais_novo_que_r12(&inicio[..n])
 }
 
-/// Grava o desenho em `caminho` (num `.parcial` e renomeia: uma falha no meio não estraga o arquivo que já existia).
+/// Grava o desenho em `caminho`, sem perguntar o que o DXF perde.
+#[cfg(test)]
 pub fn gravar(motor: &mut Motor, caminho: &Path, formato: Formato) -> Result<Estado, String> {
     let bytes = motor.gravar(formato.extensao())?;
+    escrever(motor, caminho, formato, &bytes)
+}
+
+/// Põe em `caminho` os bytes que o motor gerou (num `.parcial` e renomeia: uma falha no meio não estraga o arquivo que já existia).
+pub fn escrever(motor: &mut Motor, caminho: &Path, formato: Formato, bytes: &[u8]) -> Result<Estado, String> {
     // Um atalho (symlink) é seguido: o renomear trocava o atalho por um arquivo e o original ficava velho.
     let real = std::fs::canonicalize(caminho).ok();
     let destino = real.as_deref().unwrap_or(caminho);
@@ -235,7 +241,7 @@ pub fn gravar(motor: &mut Motor, caminho: &Path, formato: Formato) -> Result<Est
         if let Some(p) = permissoes {
             f.set_permissions(p)?;
         }
-        std::io::Write::write_all(&mut f, &bytes)?;
+        std::io::Write::write_all(&mut f, bytes)?;
         f.sync_all()
     });
     if let Err(e) = r.and_then(|()| std::fs::rename(&parcial, destino)) {
@@ -281,7 +287,8 @@ mod testes {
             let e = abrir(&mut outro, &caminho).unwrap();
             assert_eq!(e.arquivo.unwrap().formato, f.extensao());
         }
-        assert_eq!(recentes().len(), 2, "os dois entram nos recentes");
+        let nos_recentes = |nome: &str| recentes().iter().any(|(r, _)| r.nome == nome);
+        assert!(nos_recentes("a.dxf") && nos_recentes("a.fcdz"), "os dois entram nos recentes");
         assert!(miniatura(&pasta.join("a.fcdz")).is_some_and(|s| s.contains("<svg")));
         assert_eq!(partes_utc(0), (1970, 1, 1, 0, 0));
         assert_eq!(partes_utc(1_794_960_000_000), (2026, 11, 18, 0, 0));

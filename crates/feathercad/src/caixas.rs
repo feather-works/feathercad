@@ -1,6 +1,8 @@
 //! As caixas de diálogo (os antigos `caixa-*.ts`): unidade, alterações não salvas, padrão de hachura, folha (inserir,
 //! escala, carimbo) e exportar PDF. Cada uma só junta a escolha num pedido; quem valida e faz é o motor.
 
+use std::path::PathBuf;
+
 use feather_ui::dialogo::{self, Dialogo};
 use feather_ui::tema::*;
 use pelicano::{button, checkbox, column, pick_list, row, svg, text, text_input, Align, Element, Font, Length, Svg};
@@ -8,7 +10,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::doc::Doc;
-use crate::idioma::{t, tv};
+use crate::idioma::{t, texto_com, tv};
+use crate::motor::Mensagem;
 
 pub const UNIDADES: [&str; 3] = ["mm", "cm", "m"];
 const PAPEIS_PDF: [&str; 10] = ["A4", "A3", "A2", "A1", "A0", "2A0", "4A0", "8A0", "16A0", "FOLHA"];
@@ -60,6 +63,8 @@ pub enum Caixa {
     /// Desenho novo (`None`) ou trocar a unidade do aberto (`Some(atual)`).
     Unidade { trocar: bool },
     Confirmar { nome: String, depois: Depois },
+    /// Gravar em DXF perde `lista`. Sem `destino`, é o Ctrl+S sobre o DXF original: gravar assim mesmo pede outro nome.
+    Perdas { id: u64, nome: String, lista: Vec<Mensagem>, destino: Option<PathBuf> },
     Hachura { padroes: Vec<String>, nomes: Vec<String>, padrao: String, escalas: Vec<(f64, String)>, rotulos: Vec<String>, escala: f64, previa: Option<Svg> },
     FolhaNova { folhas: Folhas, papel: String, escala: Option<f64>, rotulos: Vec<String>, campos: Value, cobrir: bool, com_selecao: bool },
     FolhaEscala { folhas: Folhas, rotulos: Vec<String>, indice: usize, escala: Option<f64>, rotulos_escala: Vec<String> },
@@ -94,6 +99,8 @@ pub enum Saida {
     Fechar,
     NovoDesenho(&'static str),
     Confirmado(Depois, bool),
+    /// A resposta às perdas do DXF: salvar em `.fcdz` (`true`) ou gravar o DXF assim mesmo.
+    Perdas(bool),
     ExportarPdf(Vec<u8>),
     Erro(String),
 }
@@ -178,6 +185,8 @@ impl Caixa {
             }
             (Caixa::Confirmar { depois, .. }, MsgCaixa::Salvar) => Saida::Confirmado(*depois, true),
             (Caixa::Confirmar { depois, .. }, MsgCaixa::Descartar) => Saida::Confirmado(*depois, false),
+            (Caixa::Perdas { .. }, MsgCaixa::Salvar) => Saida::Perdas(true),
+            (Caixa::Perdas { .. }, MsgCaixa::Descartar) => Saida::Perdas(false),
             (c @ Caixa::Hachura { .. }, m) => c.update_hachura(m, doc),
             (c @ (Caixa::FolhaNova { .. } | Caixa::FolhaEscala { .. } | Caixa::Carimbo { .. }), m) => match doc {
                 Some(d) => c.update_folha(m, d),
@@ -325,6 +334,16 @@ impl Caixa {
                 .secundario(t("confirmar.cancelar"), Some(fechar.clone()))
                 .botao(dialogo::botao_secundario(t("confirmar.descartar"), Some(f(MsgCaixa::Descartar))))
                 .primario(t("confirmar.salvar"), Some(f(MsgCaixa::Salvar))),
+            Caixa::Perdas { nome, lista, destino, .. } => {
+                let itens = column(lista.iter().map(|m| text(format!("• {}", texto_com(&m.chave, &m.vars))).size(12).into())).spacing(4);
+                let motivo = t(if destino.is_some() { "perdas.corpo" } else { "perdas.corpoOriginal" }).replace("{nome}", nome);
+                let corpo = column![text(motivo).size(13), itens, text(t("perdas.dica")).size(12).color(COR_TEXTO_MUTED())].spacing(10);
+                Dialogo::new(t("perdas.titulo"), corpo)
+                    .largura(560.0)
+                    .secundario(t("confirmar.cancelar"), Some(fechar.clone()))
+                    .botao(dialogo::botao_secundario(t("perdas.gravarDxf"), Some(f(MsgCaixa::Descartar))))
+                    .primario(t("perdas.salvarFcdz"), Some(f(MsgCaixa::Salvar)))
+            }
             Caixa::Hachura { nomes, padroes, padrao, rotulos, escalas, escala, previa, .. } => {
                 let atual = padroes.iter().position(|p| p == padrao).map(|i| nomes[i].clone());
                 let esc = escalas.iter().position(|(v, _)| (v - escala).abs() < 1e-9).map(|i| rotulos[i].clone());

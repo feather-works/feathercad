@@ -699,6 +699,15 @@
     "descartar": "Não salvar",
     "cancelar": "Cancelar"
   },
+  "perdas": {
+    "titulo": "O DXF não guarda tudo",
+    "corpo": "Gravar \"{nome}\" em DXF perde isto:",
+    "corpoOriginal": "O FeatherCAD não regrava \"{nome}\" por cima, porque o arquivo perderia isto (o DXF vai para outro nome):",
+    "dica": "O .fcdz guarda tudo o que está na tela.",
+    "salvarFcdz": "Salvar em .fcdz",
+    "gravarDxf": "Gravar DXF assim mesmo",
+    "marca": "(DXF incompleto)"
+  },
   "erro": {
     "exportar": "Não consegui exportar o PDF: {motivo}",
     "mudouNoDisco": "O arquivo \"{nome}\" mudou no disco, mas há alterações não salvas aqui. Salve para sobrescrever ou reabra para ver a versão do disco.",
@@ -707,15 +716,17 @@
     "folha": "Não consegui mexer na folha: {motivo}"
   },
   "aviso": {
+    "versaoNova": "O arquivo é de um DXF mais novo que o R12, a única versão que o FeatherCAD grava.",
+    "resumo": "O desenho abriu com {n} avisos sobre o que não entrou igual. A lista está na linha de comando.",
     "pdfGravado": "PDF gravado: {caminho}",
     "entidadesIgnoradas": "{n} objeto(s) ficaram de fora do desenho (ainda não suportados): {tipos}.",
     "dentroDeBlocos": "{n} objeto(s) dentro de blocos ficaram de fora (ainda não suportados): {tipos}.",
-    "imagemNaoGravada": "{n} imagem(ns) não foram gravadas no DXF (o DXF R12 não tem imagem). Salve como .fcdz para não perdê-las.",
-    "hachuraNaoGravada": "{n} hachura(s) não foram gravadas no DXF (área com ilha, ou detalhe demais). Salve como .fcdz para não perdê-las.",
+    "imagemNaoGravada": "{n} imagem(ns) ficam de fora do DXF.",
+    "hachuraNaoGravada": "{n} hachura(s) ficam de fora do DXF (área com ilha, ou detalhe demais).",
     "espacoPapelIgnorado": "{n} objeto(s) do espaço do papel foram ignorados.",
-    "corAproximada": "{n} cor(es) foram aproximadas para a tabela de cores do DXF (ACI).",
-    "espessuraNaoGravada": "{n} espessura(s) de linha (de camada ou de objeto) não foram gravadas: o DXF gravado hoje (R12) não tem espessura. Salve como .fcdz para mantê-las.",
-    "hachuraDecomposta": "{n} hachura(s) foram gravadas como linhas e triângulos: o DXF gravado hoje (R12) não tem hachura. Salve como .fcdz para manter a hachura de verdade.",
+    "corAproximada": "{n} cor(es) trocam pela mais próxima da tabela do DXF.",
+    "espessuraNaoGravada": "{n} espessura(s) de linha (de camada ou de objeto) ficam de fora do DXF.",
+    "hachuraDecomposta": "{n} hachura(s) viram linhas e pedaços cheios soltos no DXF.",
     "nuvemCarregada": "Nuvem de pontos carregada: {pontos} pontos processados, {curvas} curvas de nível geradas."
   },
   "navegacao": {

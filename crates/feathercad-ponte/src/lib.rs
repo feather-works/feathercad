@@ -500,6 +500,11 @@ impl Ponte {
         self.arquivo.as_ref().map(|a| a.caminho.as_str())
     }
 
+    /// O que o último `documento_gravar` deixou de fora; esvaziar quando os bytes não foram para o disco.
+    pub fn avisos_da_gravacao(&mut self) -> &mut Vec<Mensagem> {
+        &mut self.avisos_da_gravacao
+    }
+
     /// O desenho passou a não ter arquivo (ex.: a IA abriu uma nuvem de pontos, que ainda não é um desenho gravado).
     pub fn esquecer_arquivo(&mut self) {
         self.arquivo = None;

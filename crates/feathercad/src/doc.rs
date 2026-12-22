@@ -1,6 +1,7 @@
 //! Um desenho aberto (uma aba): o motor dele (com o próprio Ctrl+Z), o último estado, a vista e a cena pintada, e os
 //! gestos do mouse sobre a área (o antigo `area-desenho.ts`). Toda conta é do motor.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use feathercad_core::vista::Vista;
@@ -52,6 +53,10 @@ pub struct Doc {
     /// Aberto de um DXF que não é R12 ou que perdeu algo na leitura: o Ctrl+S pergunta onde gravar em vez de
     /// regravar por cima em R12 (o que o app não lê sumiria do arquivo original).
     pub dxf_perderia: bool,
+    /// O que a pessoa já aceitou perder ao gravar em DXF (chave do aviso → quantos): só pergunta de novo se aumentar.
+    pub perdas_aceitas: BTreeMap<String, usize>,
+    /// O DXF no disco tem menos do que o desenho aberto (a pessoa aceitou): o título diz, e o disco não o substitui.
+    pub incompleto: bool,
     /// Arrastando a vista, o quadro sai no máximo a cada `QUADRO_DO_ARRASTO`; o que ficou para trás sai em `em_dia`.
     pub pan_pendente: bool,
     ultimo_quadro_do_pan: Option<Instant>,
@@ -116,6 +121,8 @@ impl Doc {
             visto: None,
             avisou_conflito: false,
             dxf_perderia: false,
+            perdas_aceitas: BTreeMap::new(),
+            incompleto: false,
             pan_pendente: false,
             ultimo_quadro_do_pan: None,
             id: {
@@ -127,6 +134,12 @@ impl Doc {
 
     pub fn nome(&self) -> String {
         self.estado.arquivo.as_ref().map_or_else(|| self.sem_titulo.clone(), |a| a.nome.clone())
+    }
+
+    /// O nome para a aba e a janela, com o que o disco ainda não tem: `•` por salvar e "(DXF incompleto)".
+    pub fn titulo(&self) -> String {
+        let marca = if self.incompleto { format!(" {}", crate::idioma::t("perdas.marca")) } else { String::new() };
+        format!("{}{marca}{}", self.nome(), if self.estado.sujo { " •" } else { "" })
     }
 
     // ---------------------------------------------------------------- estado e quadro

@@ -118,6 +118,8 @@ pub struct Resultado {
     pub mudou_o_desenho: bool,
     /// O arquivo do desenho mudou (a IA abriu, criou ou salvou como): o novo caminho.
     pub arquivo: Option<Option<PathBuf>>,
+    /// A IA gravou (ou abriu): o DXF no disco ficou com menos do que o desenho? `None` se não fez nem um nem outro.
+    pub incompleto: Option<bool>,
     /// Pedido de outro FeatherCAD aberto: os arquivos para abrir aqui.
     pub abrir: Vec<String>,
 }
@@ -127,7 +129,7 @@ impl Vivo {
     /// desenho: o `cad_salvar` da IA recusa regravar em R12 um DXF que perderia objetos, como o Ctrl+S.
     pub fn atender(&mut self, motor: &mut Motor, pedido: &PedidoMcp, tema_claro: bool, dxf_perderia: &mut bool) -> Resultado {
         let msg = &pedido.0 .0;
-        let mut r = Resultado { mudou_o_desenho: false, arquivo: None, abrir: Vec::new() };
+        let mut r = Resultado { mudou_o_desenho: false, arquivo: None, incompleto: None, abrir: Vec::new() };
         if pedido.vencido() {
             return r;
         }
@@ -146,6 +148,7 @@ impl Vivo {
                 let antes = ag.arquivo.clone();
                 let resposta = rpc::atender(ag, &self.fonte, msg);
                 *dxf_perderia = ag.dxf_perderia;
+                r.incompleto = ag.incompleto.take();
                 r.mudou_o_desenho = ag.doc.versao() != versao;
                 std::mem::swap(&mut ag.doc, motor.ponte.documento_mut());
                 if r.mudou_o_desenho {

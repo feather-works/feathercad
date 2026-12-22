@@ -67,7 +67,7 @@ impl App {
 
     fn view_barra(&self) -> Element<'_, Msg> {
         let nome = match self.doc() {
-            Some(d) => format!("{}{} — {}", d.nome(), if d.estado.sujo { " •" } else { "" }, t("app.nome")),
+            Some(d) => format!("{} — {}", d.titulo(), t("app.nome")),
             None => t("app.nome"),
         };
         let d = self.doc();
@@ -104,7 +104,7 @@ impl App {
     fn view_abas(&self) -> Element<'_, Msg> {
         let inicio = button(text(format!("⌂ {}", t("abas.inicio"))).size(12)).padding([5u16, 12]).style(estilo_aba_faixa(self.ativa.is_none())).on_press(Msg::Inicio);
         let abas = self.docs.iter().enumerate().map(|(i, d)| {
-            let rotulo = format!("{}{}", d.nome(), if d.estado.sujo { " •" } else { "" });
+            let rotulo = d.titulo();
             let fechar = button(text("✕").size(10)).padding([1u16, 4]).style(estilo_botao_pequeno(false)).on_press(Msg::FecharAba(i));
             let corpo = row![text(rotulo).size(12), tooltip(fechar, t("abas.fechar"), TooltipPosition::Bottom)].spacing(6).align(Align::Center);
             let aba = button(corpo).padding([3u16, 10]).style(estilo_aba_faixa(self.ativa == Some(i))).on_press(Msg::Aba(i));

@@ -96,7 +96,7 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   que venceu os 300 s não roda mais depois.
 - **Interface pelicano:** Salvar pela pergunta "Alterações não salvas" grava a aba perguntada (`Doc::id`, não o
   índice); Descartar ao sair fecha a aba; o aviso "mudou no disco" volta a valer após salvar/recarregar; Ctrl+S sobre
-  DXF não-R12 (ou que perdeu algo ao abrir) vira "Salvar como" (`Doc::dxf_perderia`); arrastar a vista desenha no
+  DXF não-R12 (ou que perdeu algo ao abrir) mostra o que se perderia e só então vira "Salvar como" (`Doc::dxf_perderia`); arrastar a vista desenha no
   máximo um quadro a cada 16 ms. O app Tauri não recebeu estes consertos da casca (vai ser apagado).
 
 ## Onde está cada coisa
@@ -249,6 +249,13 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
   validar nome e aplicar são do Rust** (`camadas` e `camada_acao` na ponte). Regras: `0` não se renomeia/exclui; a atual não se congela/exclui;
   só se excluem camadas sem objetos (índices se remapeiam; um Ctrl+Z restaura); nome único sem diferenciar maiúscula; sem `< > / \ " : ; ? * | = , \``.
 - Histórico: mudança de camada = captura da tabela (`Passo::Camadas`); excluir = captura de tudo (`Passo::Tudo`). Um Ctrl+Z por ação.
+
+## Arquivos sem perda calada e texto denso (22/12/2026)
+
+- **Pergunta antes de gravar DXF que perde algo** (`Caixa::Perdas`, `App::gravar_em`): lista do que some, "Salvar em
+  .fcdz" (principal), "Gravar DXF assim mesmo" e "Cancelar" (mantém a aba e o não salvo). Só repete se aparecer perda nova
+  (`Doc::perdas_aceitas`); depois de aceito, a aba e o título dizem "(DXF incompleto)" (`Doc::incompleto`) e o disco não
+  recarrega por cima da memória. Todo aviso novo do escritor entra na pergunta sozinho.
 
 ## Fila de trabalho
 
