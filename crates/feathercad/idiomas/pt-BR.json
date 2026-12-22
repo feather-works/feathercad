@@ -534,7 +534,8 @@
   },
   "linha": {
     "primeiroPonto": "LINHA Especifique o primeiro ponto:",
-    "proximoPonto": "LINHA Especifique o próximo ponto ou [Enter para terminar]:"
+    "proximoPonto": "LINHA Especifique o próximo ponto ou [Desfazer/Enter para terminar]:",
+    "proximoOuFechar": "LINHA Especifique o próximo ponto ou [Fechar/Desfazer/Enter para terminar]:"
   },
   "elevacao": {
     "digite": "Elevação Z atual: {z}. Digite o novo valor de elevação Z:",
@@ -552,6 +553,7 @@
   },
   "desfazer": {
     "feito": "Desfeito.",
+    "ponto": "Último ponto desfeito.",
     "nada": "Nada a desfazer."
   },
   "refazer": {
@@ -734,7 +736,7 @@
   },
   "polilinha": {
     "primeiroPonto": "PLINHA Especifique o ponto inicial:",
-    "proximoPonto": "PLINHA Especifique o próximo ponto ou [Fechar/Enter para terminar]:",
+    "proximoPonto": "PLINHA Especifique o próximo ponto ou [Fechar/Desfazer/Enter para terminar]:",
     "poucosPontos": "Para fechar a polilinha são precisos ao menos 3 pontos."
   },
   "circulo": {
@@ -770,7 +772,7 @@
     "dicaIso": "Vista isométrica (de cima, frente e direita)"
   },
   "edicao": {
-    "selecionar": "Selecione os objetos (clique, ou dois cliques para uma janela) e pressione Enter:",
+    "selecionar": "Selecione os objetos (clique, ou dois cliques para uma janela) e pressione Enter (Shift tira da seleção):",
     "janelaSegundo": "Especifique o canto oposto da janela (da direita para a esquerda pega o que toca):",
     "esticarJanela": "Selecione o que esticar com uma janela de 2 cliques e pressione Enter:",
     "base": "Especifique o ponto base:",

@@ -89,6 +89,11 @@ os dois aparecem. **Já no motor:** o que está em `crates/feathercad/idiomas/co
 AutoCAD, e o que não está lá ainda não tem comando (`DI`, `T`, `MT`, `LA`, `Z`, `P`, `X`, `J`…). Diferença conhecida:
 `CH` aqui é Chamada (no AutoCAD, Propriedades).
 
+**Dentro do comando** (como no AutoCAD): Enter ou espaço sem nada digitado repete o último comando; o espaço confirma,
+menos no texto livre, em nomes e onde se digitam vários valores (matriz, tabela); `U` ou Ctrl+Z tira só o último ponto;
+`C` fecha a linha com 2 trechos ou mais; um Esc cancela e limpa o que foi digitado; em "Selecione os objetos" o clique
+soma e Shift tira.
+
 ### A – C
 `A` ARC (arco) · `AA` AREA (área e perímetro) · `ADC` ADCENTER (blocos, refexs,
 hachuras) · `AL` ALINHAR · `AP` CARRAPLIC (carregar aplicativo) · `AR` MATRIZ ·

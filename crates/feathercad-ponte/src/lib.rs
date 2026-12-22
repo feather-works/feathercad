@@ -19,7 +19,7 @@ use feathercad_core::formato::Regional;
 use feathercad_core::geom::Ponto;
 use feathercad_core::propriedades;
 use feathercad_core::quadro;
-use feathercad_core::sessao::{Entrada, Fundo, Mensagem, Sessao, PASSO_DA_GRADE};
+use feathercad_core::sessao::{passo_da_grade, Entrada, Fundo, Mensagem, Sessao};
 use feathercad_core::vista::Vista;
 use feathercad_io::Formato;
 use serde::de::DeserializeOwned;
@@ -369,6 +369,8 @@ struct Estado {
     /// Que tipos de snap ao objeto estão ligados (`extremidade`, `meio`, `centro`…).
     osnap_modos: std::collections::BTreeMap<&'static str, bool>,
     prompt: Mensagem,
+    /// O espaço na linha de comando vale como Enter agora (não em texto livre nem em vários valores).
+    espaco_confirma: bool,
     /// Só enquanto o Inserir espera o nome: os blocos para escolher (a interface digita o nome escolhido).
     blocos: Vec<String>,
     historico: Vec<Entrada>,
@@ -620,6 +622,7 @@ impl Ponte {
             osnap: s.interruptores.osnap,
             osnap_modos: feathercad_core::snap::TipoSnap::TODOS.into_iter().map(|t| (t.nome(), s.modos_snap.ligado(t))).collect(),
             prompt: s.prompt(),
+            espaco_confirma: s.espaco_confirma(),
             blocos: if matches!(s.ferramenta, feathercad_core::sessao::Ferramenta::Insercao { bloco: None }) { self.doc.nomes_de_blocos_inseriveis() } else { Vec::new() },
             historico: h[h.len().saturating_sub(HISTORICO_NO_ESTADO)..].to_vec(),
             layouts: self.doc.layouts().to_vec(),
@@ -747,19 +750,28 @@ impl Ponte {
         self.estado()
     }
 
-    /// O ponto do mouse já resolvido (snap, ortogonal, grade).
+    /// O ponto do mouse: cru quando se escolhe um objeto, resolvido (snap, ortogonal, grade) quando se marca um ponto.
     fn resolver_mouse(&self, vista: &Vista, x: f64, y: f64) -> feathercad_core::cursor::Resolvido {
+        if self.sessao.escolhendo_objeto() {
+            let ponto = vista.para_mundo_em_z_com_ref(x, y, self.sessao.elevacao, None);
+            return feathercad_core::cursor::Resolvido { ponto, guias: Vec::new(), marca: false, tipo: None };
+        }
+        self.resolver_com_snap(vista, x, y)
+    }
+
+    fn resolver_com_snap(&self, vista: &Vista, x: f64, y: f64) -> feathercad_core::cursor::Resolvido {
         let z_plano = self.sessao.base().map(|b| b.z).unwrap_or(self.sessao.elevacao);
         let bruto = vista.para_mundo_em_z_com_ref(x, y, z_plano, self.sessao.base());
         let tolerancia = vista.pixels_em_unidades(ALCANCE_OSNAP_PX);
+        let ajudas = self.sessao.ajudas(self.doc.unidade());
 
-        if self.sessao.ajudas().osnap {
-            if let Some(a) = feathercad_core::snap::achar(&self.doc, self.sessao.base(), bruto, tolerancia, &self.sessao.ajudas().modos) {
+        if ajudas.osnap {
+            if let Some(a) = feathercad_core::snap::achar(&self.doc, self.sessao.base(), bruto, tolerancia, &ajudas.modos) {
                 return feathercad_core::cursor::Resolvido { ponto: a.ponto, guias: Vec::new(), marca: true, tipo: Some(a.tipo) };
             }
         }
 
-        let r_xy = resolver(&self.doc, self.sessao.base(), bruto, tolerancia, &self.sessao.ajudas());
+        let r_xy = resolver(&self.doc, self.sessao.base(), bruto, tolerancia, &ajudas);
 
         if let (Some(b), true) = (self.sessao.base(), vista.rotacao_x.abs() > 1e-4 || vista.rotacao_z.abs() > 1e-4) {
             let (s0_x, s0_y) = vista.para_tela(b);
@@ -818,7 +830,7 @@ impl Ponte {
                 (b, f64::INFINITY)
             };
 
-            let limit_px = if self.sessao.ajudas().orto { 120.0 } else { 35.0 };
+            let limit_px = if ajudas.orto { 120.0 } else { 35.0 };
             if dist_z_perp < limit_px && dist_z_perp <= dist_x_perp && dist_z_perp <= dist_y_perp {
                 return feathercad_core::cursor::Resolvido {
                     ponto: p_z,
@@ -826,7 +838,7 @@ impl Ponte {
                     marca: false,
                     tipo: None,
                 };
-            } else if self.sessao.ajudas().orto {
+            } else if ajudas.orto {
                 if dist_x_perp < dist_y_perp && dist_x_perp < limit_px {
                     return feathercad_core::cursor::Resolvido {
                         ponto: p_x,
@@ -873,7 +885,8 @@ impl Ponte {
         let m: PedidoMouse = ler("arrasto_iniciar", corpo)?;
         let r = self.resolver_mouse(&m.vista, m.x, m.y);
         let tolerancia = m.vista.pixels_em_unidades(ALCANCE_DA_ESCOLHA_PX);
-        self.sessao.arrasto_iniciar(&self.doc, r.ponto, tolerancia);
+        let base = self.resolver_com_snap(&m.vista, m.x, m.y).ponto;
+        self.sessao.arrasto_iniciar(&self.doc, r.ponto, base, tolerancia);
         self.estado()
     }
 
@@ -1134,7 +1147,7 @@ impl Ponte {
 
     fn quadro(&self, corpo: &[u8]) -> Result<Vec<u8>, String> {
         let q: PedidoQuadro = ler("quadro", corpo)?;
-        let fundo = (self.sessao.fundo != Fundo::Nada).then_some(PASSO_DA_GRADE);
+        let fundo = (self.sessao.fundo != Fundo::Nada).then_some(passo_da_grade(self.doc.unidade()));
         self.tema.store(if q.fundo_claro { 1 } else { 2 }, std::sync::atomic::Ordering::Relaxed);
         Ok(quadro::montar_arrastando(&self.doc, &q.vista, q.versao_conhecida, fundo, q.fundo_claro, self.sessao.selecao(), self.sessao.revisao_da_selecao(), self.sessao.arrastando()))
     }

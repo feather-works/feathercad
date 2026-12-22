@@ -86,7 +86,37 @@ pub enum Etapa {
 /// No máximo tantos objetos aparecem na prévia (mover 5 mil objetos não pode travar o cursor).
 const PREVIA_MAXIMA: usize = 300;
 
+/// O que um clique (ou janela) faz com a seleção que já existe.
+#[derive(Clone, Copy, PartialEq)]
+enum Modo {
+    /// Fica só o que se escolheu agora.
+    Trocar,
+    /// Clique no que já estava tira; no que não estava soma; janela soma.
+    Alternar,
+    Somar,
+    Tirar,
+}
+
 impl Sessao {
+    /// Está esperando a escolha de um objeto (ou de um lugar dentro dele), e não de um ponto do desenho? Aí vale onde o
+    /// mouse está de verdade: grudado no snap ou na grade, o clique pegaria o objeto vizinho.
+    pub fn escolhendo_objeto(&self) -> bool {
+        match &self.ferramenta {
+            Ferramenta::Nenhuma => self.arrasto.is_none(),
+            Ferramenta::Editar { etapa, .. } => matches!(etapa, Etapa::Objetos | Etapa::Alvo),
+            Ferramenta::Aparar
+            | Ferramenta::Estender
+            | Ferramenta::Concordancia { .. }
+            | Ferramenta::Deslocar { alvo: None }
+            | Ferramenta::Hachura
+            | Ferramenta::Contar
+            | Ferramenta::CotaRaio { alvo: None, .. }
+            | Ferramenta::TornarAtual
+            | Ferramenta::IgualarPropriedades { .. } => true,
+            _ => false,
+        }
+    }
+
     /// Quantos objetos estão selecionados.
     pub fn selecionados(&self) -> usize {
         self.selecao.len()
@@ -128,34 +158,33 @@ impl Sessao {
         self.dizer(Mensagem::nova("edicao.selecionados").com("n", &n));
     }
 
-    /// Clique escolhendo objetos: no objeto (troca a seleção; com Shift alterna), no vazio (abre uma janela;
+    /// Clique escolhendo objetos: no objeto (o `modo` diz o que acontece com a seleção), no vazio (abre uma janela;
     /// o clique seguinte a fecha — da esquerda para a direita só pega o que cabe inteiro, da direita para a
     /// esquerda pega o que toca). `so_janela` ignora o objeto sob o cursor (esticar).
-    fn selecionar_por_clique(&mut self, doc: &Documento, ponto: Ponto, tolerancia: f64, aditivo: bool, so_janela: bool) {
+    fn selecionar_por_clique(&mut self, doc: &Documento, ponto: Ponto, tolerancia: f64, modo: Modo, so_janela: bool) {
         if let Some(canto) = self.janela.take() {
             let cruzando = so_janela || ponto.x < canto.x;
             let ids = escolher_na_janela(doc, canto, ponto, cruzando);
             self.ultima_janela = Some((Ponto::novo(canto.x.min(ponto.x), canto.y.min(ponto.y)), Ponto::novo(canto.x.max(ponto.x), canto.y.max(ponto.y))));
-            if !aditivo {
-                self.selecao.clear();
+            if modo == Modo::Tirar {
+                ids.into_iter().for_each(|id| self.tirar_da_selecao(doc, id));
+            } else {
+                if modo == Modo::Trocar {
+                    self.selecao.clear();
+                }
+                self.selecao.extend(ids);
+                self.expandir_grupos(doc);
             }
-            self.selecao.extend(ids);
-            self.expandir_grupos(doc);
             self.rev_selecao += 1;
             self.dizer_selecionados();
             return;
         }
         if !so_janela {
             if let Some(id) = escolher(doc, ponto, tolerancia) {
-                let grupo = doc.entidade(id).and_then(|e| e.props.grupo);
-                if aditivo && self.selecao.contains(&id) {
-                    // Tirar um membro de um grupo tira o grupo todo.
-                    self.selecao.remove(&id);
-                    if let Some(g) = grupo {
-                        self.selecao.retain(|o| doc.entidade(*o).map_or(true, |e| e.props.grupo != Some(g)));
-                    }
+                if modo == Modo::Tirar || (modo == Modo::Alternar && self.selecao.contains(&id)) {
+                    self.tirar_da_selecao(doc, id);
                 } else {
-                    if !aditivo {
+                    if modo == Modo::Trocar {
                         self.selecao.clear();
                     }
                     self.selecao.insert(id);
@@ -166,6 +195,14 @@ impl Sessao {
             }
         }
         self.janela = Some(ponto);
+    }
+
+    /// Tirar um membro de um grupo tira o grupo todo.
+    fn tirar_da_selecao(&mut self, doc: &Documento, id: Id) {
+        self.selecao.remove(&id);
+        if let Some(g) = doc.entidade(id).and_then(|e| e.props.grupo) {
+            self.selecao.retain(|o| doc.entidade(*o).map_or(true, |e| e.props.grupo != Some(g)));
+        }
     }
 
     pub(crate) fn base_da_edicao(&self, f: &Ferramenta) -> Option<Ponto> {
@@ -339,7 +376,8 @@ impl Sessao {
     /// O botão do mouse desceu sobre um objeto sem comando ativo: começa o **arrasto** (o "grab").
     /// Se o objeto não estava selecionado, passa a ser a seleção; se estava, leva junto tudo o que
     /// está selecionado. `false` se não há objeto ali (aí vale o clique de sempre: janela de seleção).
-    pub fn arrasto_iniciar(&mut self, doc: &Documento, ponto: Ponto, tolerancia: f64) -> bool {
+    /// `ponto` escolhe o objeto; `base` (com snap) é de onde o movimento conta, para levar uma ponta exata a outra.
+    pub fn arrasto_iniciar(&mut self, doc: &Documento, ponto: Ponto, base: Ponto, tolerancia: f64) -> bool {
         if self.ferramenta != Ferramenta::Nenhuma {
             return false;
         }
@@ -350,7 +388,7 @@ impl Sessao {
             self.selecao.insert(id);
             self.rev_selecao += 1;
         }
-        self.arrasto = Some(ponto);
+        self.arrasto = Some(base);
         true
     }
 
@@ -457,7 +495,7 @@ impl Sessao {
     /// Clique quando a ferramenta é de edição (ou nenhuma: escolher objetos). `false` se a ferramenta é outra.
     pub(crate) fn clique_de_edicao(&mut self, doc: &mut Documento, ponto: Ponto, tolerancia: f64, aditivo: bool) -> bool {
         match self.ferramenta.clone() {
-            Ferramenta::Nenhuma => self.selecionar_por_clique(doc, ponto, tolerancia, aditivo, false),
+            Ferramenta::Nenhuma => self.selecionar_por_clique(doc, ponto, tolerancia, if aditivo { Modo::Alternar } else { Modo::Trocar }, false),
             Ferramenta::Editar { cmd, etapa } => self.clique_em_etapa(doc, cmd, etapa, ponto, tolerancia, aditivo),
             Ferramenta::Aparar => self.clique_aparar(doc, ponto, tolerancia),
             Ferramenta::Estender => self.clique_estender(doc, ponto, tolerancia),
@@ -516,7 +554,10 @@ impl Sessao {
 
     fn clique_em_etapa(&mut self, doc: &mut Documento, cmd: CmdEdicao, etapa: Etapa, ponto: Ponto, tolerancia: f64, aditivo: bool) {
         match etapa {
-            Etapa::Objetos => self.selecionar_por_clique(doc, ponto, tolerancia, aditivo, cmd == CmdEdicao::Esticar),
+            // Esticar usa só a última janela: somar a de antes marcaria objetos que não vão esticar.
+            Etapa::Objetos if cmd == CmdEdicao::Esticar => self.selecionar_por_clique(doc, ponto, tolerancia, if aditivo { Modo::Alternar } else { Modo::Trocar }, true),
+            // Dentro do comando cada clique soma e o Shift tira, como no AutoCAD.
+            Etapa::Objetos => self.selecionar_por_clique(doc, ponto, tolerancia, if aditivo { Modo::Tirar } else { Modo::Somar }, false),
             Etapa::Base if cmd == CmdEdicao::CriarBloco => self.ferramenta = Ferramenta::Editar { cmd, etapa: Etapa::Nome(ponto) },
             Etapa::Base => self.ferramenta = Ferramenta::Editar { cmd, etapa: Etapa::Destino(ponto) },
             Etapa::Destino(base) => self.destino(doc, cmd, base, ponto),

@@ -60,6 +60,10 @@ pub enum Msg {
     MenuItem(String),
     FecharMenu,
     Tecla(Key, Modifiers),
+    /// Esc com o foco na linha de comando (o campo o consome só para largar o foco).
+    EscNoComando,
+    /// O foco pode ter saído da linha de comando.
+    SaiuDoComando,
     Mods(Modifiers),
     PedirNovo,
     Abrir(Option<PathBuf>),
@@ -114,6 +118,8 @@ pub struct App {
     pub menu: Option<(Point, Vec<ItemDeMenu>)>,
     pub snap_modos_aberto: bool,
     pub comando: String,
+    /// O foco está na linha de comando (o pelicano não diz: sabe-se pelo que se digita e se clica).
+    no_comando: bool,
     pub aba_faixa: usize,
     pub maximizada: bool,
     pub tamanho_janela: Size,
@@ -162,6 +168,7 @@ impl App {
             menu: None,
             snap_modos_aberto: false,
             comando: String::new(),
+            no_comando: false,
             aba_faixa: 0,
             maximizada: false,
             tamanho_janela: Size::new(1360.0, 860.0),
@@ -612,10 +619,14 @@ impl App {
         }
         let Some(d) = self.doc_mut() else { return Task::none() };
         if let Some(atalho) = Self::tecla_do_evento(&key, m) {
+            let cancelar = matches!(key, Key::Named(NamedKey::Escape));
             let r: Result<crate::motor::RespostaAtalho, String> = d.motor.json("atalho", json!({ "tecla": atalho }));
             return match r {
                 Ok(r) if r.tratado => {
                     d.aplicar(r.estado);
+                    if cancelar {
+                        self.comando.clear();
+                    }
                     match r.janela.as_deref() {
                         Some("novo") => Task::done(Msg::PedirNovo),
                         Some("abrir") => Task::done(Msg::Abrir(None)),
@@ -640,6 +651,7 @@ impl App {
             // Tecla solta cai na linha de comando, como no AutoCAD.
             Key::Character(c) => {
                 self.comando.push_str(&c);
+                self.no_comando = true;
                 Task::focus(ID_COMANDO)
             }
             _ => Task::none(),
@@ -953,6 +965,8 @@ impl pelicano::App for App {
             Event::Maximized(m) => Some(Msg::Maximizada(*m)),
             Event::Resized(s) => Some(Msg::Tamanho(*s)),
             Event::ModifiersChanged(m) => Some(Msg::Mods(*m)),
+            Event::Key { key: Key::Named(NamedKey::Escape), pressed: true, .. } if self.no_comando => Some(Msg::EscNoComando),
+            Event::Key { key: Key::Named(NamedKey::Tab), pressed: true, .. } | Event::MousePressed(_) if self.no_comando => Some(Msg::SaiuDoComando),
             _ => None,
         }
     }
@@ -1006,7 +1020,6 @@ impl App {
                 }
             }
             Msg::Faixa(p) => return self.faixa(p),
-            Msg::Digitando(s) => self.comando = s,
             Msg::Enviar => {
                 let texto = std::mem::take(&mut self.comando);
                 if let Some(d) = self.doc_mut() {
@@ -1047,7 +1060,7 @@ impl App {
                 self.menu = None;
                 self.snap_modos_aberto = false;
             }
-            Msg::Tecla(k, m) => return self.tecla(k, m),
+            Msg::Digitando(_) | Msg::Tecla(..) | Msg::EscNoComando | Msg::SaiuDoComando => return self.teclado(msg),
             Msg::PedirNovo => self.caixa = Some(Caixa::Unidade { trocar: false }),
             Msg::Abrir(Some(c)) => return self.abrir(c),
             Msg::Abrir(None) => {
@@ -1082,6 +1095,37 @@ impl App {
 
 impl App {
     /// A segunda metade do `despachar` (abas, janelas, vista, faixa).
+    /// O que se digita, e onde está o foco.
+    // shortcut: clicar na linha de comando e dar Esc sem digitar nada ainda só tira o foco (o pelicano não avisa que o
+    // campo ganhou foco); resolver quando o `text_input` tiver esse aviso.
+    fn teclado(&mut self, msg: Msg) -> Task<Msg> {
+        match msg {
+            Msg::Digitando(s) => {
+                self.no_comando = true;
+                // Espaço no fim do que se digitou vale como Enter (AutoCAD); depois do separador, a coordenada continua.
+                let completo = s.strip_suffix(' ').is_some_and(|antes| antes == self.comando && !antes.ends_with([';', ',']));
+                if completo && self.doc().is_some_and(|d| d.estado.espaco_confirma) {
+                    return self.despachar(Msg::Enviar);
+                }
+                self.comando = s;
+            }
+            Msg::Tecla(k, m) => {
+                if matches!(k, Key::Named(NamedKey::Escape)) {
+                    self.no_comando = false;
+                }
+                return self.tecla(k, m);
+            }
+            // Se o campo não estava mesmo com o foco, o `Msg::Tecla` do mesmo Esc chegou antes e já fez o trabalho.
+            Msg::EscNoComando if self.no_comando => {
+                self.no_comando = false;
+                return self.tecla(Key::Named(NamedKey::Escape), Modifiers::empty());
+            }
+            Msg::SaiuDoComando => self.no_comando = false,
+            _ => {}
+        }
+        Task::none()
+    }
+
     fn despachar_resto(&mut self, msg: Msg) -> Task<Msg> {
         match msg {
             Msg::Aba(i) => self.ativar(Some(i)),
@@ -1182,3 +1226,7 @@ impl App {
         Task::none()
     }
 }
+
+#[cfg(test)]
+#[path = "testes_uso.rs"]
+mod testes_uso;

@@ -408,7 +408,7 @@ fn igualar_camada_tornar_atual_e_igualar_propriedades() {
 fn grab_arrastar_um_objeto_move_num_passo_so_e_soltar_sem_andar_nao_move() {
     let (mut d, mut s) = duas_linhas();
     // Pega a primeira linha (não estava selecionada: vira a seleção) e a leva 3 para cima.
-    assert!(s.arrasto_iniciar(&d, p(5.0, 0.0), TOL));
+    assert!(s.arrasto_iniciar(&d, p(5.0, 0.0), p(5.0, 0.0), TOL));
     assert_eq!(s.selecionados(), 1);
     assert!(s.arrastando());
     s.arrasto_fim(&mut d, p(5.0, 3.0));
@@ -418,7 +418,7 @@ fn grab_arrastar_um_objeto_move_num_passo_so_e_soltar_sem_andar_nao_move() {
     assert!(d.desfazer());
     assert_eq!(geometrias(&d)[0], Geometria::Linha { a: p(0.0, 0.0), b: p(10.0, 0.0) });
     // Soltar no mesmo lugar não cria passo nenhum.
-    assert!(s.arrasto_iniciar(&d, p(5.0, 0.0), TOL));
+    assert!(s.arrasto_iniciar(&d, p(5.0, 0.0), p(5.0, 0.0), TOL));
     let versao = d.versao();
     s.arrasto_fim(&mut d, p(5.0, 0.0));
     assert_eq!(d.versao(), versao);
@@ -430,13 +430,13 @@ fn grab_leva_junto_toda_a_selecao_e_no_vazio_nao_pega_nada() {
     clicar(&mut s, &mut d, 5.0, 0.0);
     s.clique_com(&mut d, p(5.0, 5.0), TOL, true); // Shift: a segunda também
     assert_eq!(s.selecionados(), 2);
-    assert!(s.arrasto_iniciar(&d, p(5.0, 5.0), TOL));
+    assert!(s.arrasto_iniciar(&d, p(5.0, 5.0), p(5.0, 5.0), TOL));
     assert_eq!(s.selecionados(), 2, "pegar um dos selecionados mantém a seleção");
     s.arrasto_fim(&mut d, p(7.0, 5.0));
     assert_eq!(geometrias(&d)[0], Geometria::Linha { a: p(2.0, 0.0), b: p(12.0, 0.0) });
     assert_eq!(geometrias(&d)[1], Geometria::Linha { a: p(2.0, 5.0), b: p(12.0, 5.0) });
     s.cancelar(&mut d);
-    assert!(!s.arrasto_iniciar(&d, p(50.0, 50.0), TOL));
+    assert!(!s.arrasto_iniciar(&d, p(50.0, 50.0), p(50.0, 50.0), TOL));
 }
 
 #[test]

@@ -234,16 +234,29 @@ pub fn gravar(motor: &mut Motor, caminho: &Path, formato: Formato) -> Result<Est
     Ok(e)
 }
 
+/// A pasta dos testes no lugar da pasta de dados e da casa do usuário (uma só: o ambiente é do processo inteiro).
+#[cfg(test)]
+pub fn pasta_de_teste() -> PathBuf {
+    static PASTA: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PASTA
+        .get_or_init(|| {
+            let pasta = std::env::temp_dir().join("feathercad_testes");
+            let _ = std::fs::remove_dir_all(&pasta); // o que sobrou da rodada anterior
+            std::fs::create_dir_all(&pasta).unwrap();
+            std::env::set_var("XDG_DATA_HOME", &pasta);
+            std::env::set_var("HOME", &pasta); // a 1ª vez cria Documentos/FeatherCAD: que seja aqui
+            pasta
+        })
+        .clone()
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
 
     #[test]
     fn grava_e_reabre_dxf_e_fcdz() {
-        let pasta = std::env::temp_dir().join(format!("feathercad_arquivos_{}", std::process::id()));
-        std::fs::create_dir_all(&pasta).unwrap();
-        std::env::set_var("XDG_DATA_HOME", &pasta);
-        std::env::set_var("HOME", &pasta); // a 1ª vez cria Documentos/FeatherCAD: que seja aqui
+        let pasta = pasta_de_teste();
         for (nome, f) in [("a.dxf", Formato::Dxf), ("a.fcdz", Formato::Fcdz)] {
             let mut m = Motor::default();
             m.estado_de("documento_novo", json!({ "unidade": "mm" })).unwrap();
@@ -260,6 +273,5 @@ mod testes {
         assert_eq!(partes_utc(0), (1970, 1, 1, 0, 0));
         assert_eq!(partes_utc(1_794_960_000_000), (2026, 11, 18, 0, 0));
         assert!(abrir(&mut Motor::default(), &pasta.join("x.doc")).is_err());
-        let _ = std::fs::remove_dir_all(&pasta);
     }
 }

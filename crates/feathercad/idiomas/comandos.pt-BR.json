@@ -248,7 +248,9 @@
   "opcoes": {
     "fechar": [
       "FECHAR",
-      "F"
+      "F",
+      "C",
+      "CLOSE"
     ],
     "solida": [
       "SOLIDA",

@@ -74,7 +74,7 @@ impl Sessao {
             // Comando em andamento: as duas teclas dele, e o que a ferramenta oferece.
             v.push(ItemDeMenu::novo("enter").atalho("Enter"));
             v.push(ItemDeMenu::novo("cancelar").atalho("Esc"));
-            if matches!(&self.ferramenta, Ferramenta::Polilinha { pontos } if pontos.len() >= 3) {
+            if matches!(&self.ferramenta, Ferramenta::Polilinha { pontos } | Ferramenta::Linha { pontos } if pontos.len() >= 3) {
                 separar(&mut v);
                 v.push(ItemDeMenu::novo("fechar"));
             }
@@ -158,7 +158,7 @@ mod testes {
     #[test]
     fn com_comando_em_andamento_enter_e_cancelar_vem_primeiro() {
         let mut s = Sessao::default();
-        s.ferramenta = Ferramenta::Linha { primeiro: None };
+        s.ferramenta = Ferramenta::Linha { pontos: Vec::new() };
         let v = s.menu_contexto(&Documento::default());
         assert_eq!(&ids(&v)[..2], ["enter", "cancelar"]);
     }

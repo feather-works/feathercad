@@ -63,6 +63,15 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
 - **Ficou de fora:** extrusão negativa (230 < 0) fora de círculo/arco; HATCH com spline + objetos associados;
   miniatura da página inicial não atualiza após salvar.
 
+## Uso de quem vem do AutoCAD (21/12/2026)
+
+- **PDF no papel da folha:** `AUTO` (padrão quando há folha inserida) usa o papel dela; `FOLHA` é o mesmo, hoje certo em metros.
+- **Linha de comando:** Enter vazio repete o último comando; o espaço confirma onde `Sessao::espaco_confirma` deixa; os
+  apelidos do AutoCAD valem também em pt-BR; `U`/Ctrl+Z no meio do comando tira só o último ponto; `C` fecha a linha.
+  O foco do campo não chega ao app: `App::no_comando` o deduz para um só Esc cancelar e limpar.
+- **Escolher objeto** (`Sessao::escolhendo_objeto`) usa o ponto cru do mouse; só quem marca ponto usa snap, grade e orto. Em
+  "Selecione os objetos" o clique soma e Shift tira (Esticar segue com a última janela). Passo do F9: 10 mm em toda unidade.
+
 ## Auditoria de 19/11/2026 (corrigido)
 
 - **Arquivos:** HATCH com contagem `79` absurda travava a abertura; handles `330` com letras derrubavam hachura com ilha;

@@ -397,7 +397,7 @@ impl Sessao {
                 }
                 self.ferramenta = Ferramenta::Nenhuma;
             }
-            Ferramenta::Medir { .. } if self.comandos.resolver_opcao(texto).is_some() => {
+            Ferramenta::Medir { .. } if matches!(self.comandos.resolver_opcao(texto), Some("area" | "distancia")) => {
                 self.ferramenta = Ferramenta::Medir { pontos: Vec::new(), area: self.comandos.resolver_opcao(texto) == Some("area") };
             }
             Ferramenta::Cota { .. } | Ferramenta::CotaAlinhada { .. } | Ferramenta::CotaRaio { .. } | Ferramenta::Chamada { .. } | Ferramenta::Tabela { .. } | Ferramenta::Medir { .. } | Ferramenta::Colar | Ferramenta::TornarAtual | Ferramenta::IgualarPropriedades { .. } => {

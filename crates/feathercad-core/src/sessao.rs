@@ -17,8 +17,10 @@ use crate::documento::Geometria;
 use crate::geom::{arco_por_3_pontos, Ponto, Vertice};
 
 const HISTORICO_MAX: usize = 200;
-/// Passo do snap e da grade, em unidades do desenho.
-pub const PASSO_DA_GRADE: f64 = 10.0;
+/// Passo do snap (F9) e da grade, em unidades do desenho: 10 mm em qualquer unidade (10 fixo dava 10 m num desenho em metros).
+pub fn passo_da_grade(unidade: Option<Unidade>) -> f64 {
+    10.0 / unidade.map_or(1.0, Unidade::em_milimetros)
+}
 
 /// Uma mensagem para a interface traduzir: `chave` + `{variáveis}`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -68,7 +70,8 @@ pub struct ResultadoTecla {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ferramenta {
     Nenhuma,
-    Linha { primeiro: Option<Ponto> },
+    /// Os pontos já marcados: cada trecho vira uma entidade na hora; `U` e `Fechar` precisam dos de trás.
+    Linha { pontos: Vec<Ponto> },
     /// Os vértices já marcados; vira uma entidade só quando a polilinha termina.
     Polilinha { pontos: Vec<Ponto> },
     /// O centro (depois vem o raio).
@@ -256,11 +259,11 @@ impl Default for Sessao {
 }
 
 impl Sessao {
-    /// Os interruptores como o cursor os entende.
-    pub fn ajudas(&self) -> Ajudas {
+    /// Os interruptores como o cursor os entende (`unidade`: a do desenho, para o passo do snap).
+    pub fn ajudas(&self, unidade: Option<Unidade>) -> Ajudas {
         Ajudas {
             orto: self.interruptores.orto,
-            grade: self.interruptores.snap.then_some(PASSO_DA_GRADE),
+            grade: self.interruptores.snap.then_some(passo_da_grade(unidade)),
             osnap: self.interruptores.osnap,
             modos: self.modos_snap,
             angulo: self.angulo_orto,
@@ -271,8 +274,7 @@ impl Sessao {
     /// O ponto anterior da ferramenta (a base do ortogonal e da distância).
     pub fn base(&self) -> Option<Ponto> {
         match &self.ferramenta {
-            Ferramenta::Linha { primeiro } => *primeiro,
-            Ferramenta::Polilinha { pontos } => pontos.last().copied(),
+            Ferramenta::Linha { pontos } | Ferramenta::Polilinha { pontos } => pontos.last().copied(),
             Ferramenta::Circulo { centro } => *centro,
             Ferramenta::Arco { pontos } => pontos.last().copied(),
             Ferramenta::Face3D { pontos } => pontos.last().copied(),
@@ -294,7 +296,7 @@ impl Sessao {
     /// O que a ferramenta desenharia se o usuário clicasse em `cursor` agora (a interface só a traça).
     pub fn previa(&self, cursor: Ponto) -> Vec<Geometria> {
         match &self.ferramenta {
-            Ferramenta::Linha { primeiro: Some(a) } => vec![Geometria::Linha { a: *a, b: cursor }],
+            Ferramenta::Linha { pontos } => pontos.last().map(|a| Geometria::Linha { a: *a, b: cursor }).into_iter().collect(),
             Ferramenta::Polilinha { pontos } if !pontos.is_empty() => {
                 let vertices = pontos.iter().chain(std::iter::once(&cursor)).map(|p| Vertice { p: *p, bulge: 0.0 }).collect();
                 vec![Geometria::Polilinha { vertices, fechada: false }]
@@ -365,8 +367,11 @@ impl Sessao {
     pub fn prompt(&self) -> Mensagem {
         match &self.ferramenta {
             Ferramenta::Nenhuma => Mensagem::nova("comando.digite"),
-            Ferramenta::Linha { primeiro: None } => Mensagem::nova("linha.primeiroPonto"),
-            Ferramenta::Linha { primeiro: Some(_) } => Mensagem::nova("linha.proximoPonto"),
+            Ferramenta::Linha { pontos } => Mensagem::nova(match pontos.len() {
+                0 => "linha.primeiroPonto",
+                1 | 2 => "linha.proximoPonto",
+                _ => "linha.proximoOuFechar",
+            }),
             Ferramenta::Polilinha { pontos } if pontos.is_empty() => Mensagem::nova("polilinha.primeiroPonto"),
             Ferramenta::Polilinha { .. } => Mensagem::nova("polilinha.proximoPonto"),
             Ferramenta::Circulo { centro: None } => Mensagem::nova("circulo.centro"),
@@ -522,11 +527,11 @@ impl Sessao {
             return;
         }
         match &mut self.ferramenta {
-            Ferramenta::Linha { primeiro } => {
-                if let Some(a) = *primeiro {
-                    doc.adicionar_linha(a, ponto);
+            Ferramenta::Linha { pontos } => {
+                if let Some(a) = pontos.last() {
+                    doc.adicionar_linha(*a, ponto);
                 }
-                *primeiro = Some(ponto);
+                pontos.push(ponto);
             }
             Ferramenta::Polilinha { pontos } => pontos.push(ponto),
             Ferramenta::Circulo { centro } => match *centro {
@@ -642,14 +647,25 @@ impl Sessao {
             Ferramenta::Elevacao => self.digitar_na_elevacao(doc, texto),
             Ferramenta::Face3D { .. } => self.digitar_na_face3d(doc, texto),
             Ferramenta::Caixa3D { .. } => self.digitar_na_caixa3d(doc, texto),
-            Ferramenta::Nenhuma if !texto.is_empty() => self.comando_digitado(doc, texto),
+            // Enter sem nada em andamento repete o último comando (como no AutoCAD, e como o menu do botão direito diz).
+            Ferramenta::Nenhuma if texto.is_empty() => {
+                if let Some(c) = self.ultimo_comando.clone() {
+                    self.executar(doc, &c);
+                }
+            }
+            Ferramenta::Nenhuma => self.comando_digitado(doc, texto),
             _ => {}
         }
     }
 
-    /// Com a ferramenta Linha ativa: Enter termina; coordenada vira ponto.
+    /// Com a ferramenta Linha ativa: Enter termina; `Fechar` volta ao primeiro ponto; coordenada vira ponto.
     fn digitar_na_linha(&mut self, doc: &mut Documento, texto: &str) {
         if texto.is_empty() {
+            self.ferramenta = Ferramenta::Nenhuma;
+        } else if let (Some("fechar"), Some(inicio)) = (self.comandos.resolver_opcao(texto), self.inicio_para_fechar()) {
+            if self.base() != Some(inicio) {
+                self.clique(doc, inicio);
+            }
             self.ferramenta = Ferramenta::Nenhuma;
         } else if let Some(p) = self.ler_ponto(texto) {
             self.clique(doc, p);
@@ -657,6 +673,14 @@ impl Sessao {
             self.comando_digitado(doc, texto);
         } else {
             self.ponto_invalido(texto);
+        }
+    }
+
+    /// O primeiro ponto da Linha com dois trechos ou mais (antes disso não há o que fechar: `C` segue sendo o círculo).
+    fn inicio_para_fechar(&self) -> Option<Ponto> {
+        match &self.ferramenta {
+            Ferramenta::Linha { pontos } if pontos.len() >= 3 => pontos.first().copied(),
+            _ => None,
         }
     }
 
@@ -720,7 +744,7 @@ impl Sessao {
         } else if let Some(p) = self.ler_ponto(texto) {
             self.clique(doc, p);
         } else if self.comandos.resolver(texto).is_some() {
-            self.terminar_polilinha(doc, false);
+            // Quem termina a polilinha é o `executar`: o `U` a mantém em andamento.
             self.comando_digitado(doc, texto);
         } else {
             self.ponto_invalido(texto);
@@ -791,7 +815,7 @@ impl Sessao {
             return;
         }
         match comando {
-            "linha" => self.ferramenta = Ferramenta::Linha { primeiro: None },
+            "linha" => self.ferramenta = Ferramenta::Linha { pontos: Vec::new() },
             "polilinha" => self.ferramenta = Ferramenta::Polilinha { pontos: Vec::new() },
             "circulo" => self.ferramenta = Ferramenta::Circulo { centro: None },
             "arco" => self.ferramenta = Ferramenta::Arco { pontos: Vec::new() },
@@ -816,16 +840,69 @@ impl Sessao {
             "elevacao" | "elev" => self.ferramenta = Ferramenta::Elevacao,
             "inserir" if doc.blocos().is_empty() => self.dizer(Mensagem::nova("insercao.semBlocos")),
             "inserir" => self.ferramenta = Ferramenta::Insercao { bloco: None },
+            "desfazer" if self.desfazer_ponto() => self.dizer(Mensagem::nova("desfazer.ponto")),
             "desfazer" => {
+                let trecho = self.ultimo_trecho(doc);
+                let antes = doc.entidades().len();
                 let chave = if doc.desfazer() { "desfazer.feito" } else { "desfazer.nada" };
+                // O trecho saiu do desenho: o próximo recomeça da ponta de antes.
+                if let (true, Ferramenta::Linha { pontos }) = (trecho && doc.entidades().len() < antes, &mut self.ferramenta) {
+                    pontos.pop();
+                }
                 self.dizer(Mensagem::nova(chave));
             }
             "refazer" => {
+                let antes = doc.entidades().len();
                 let chave = if doc.refazer() { "refazer.feito" } else { "refazer.nada" };
+                if let (true, Ferramenta::Linha { pontos }, Some(Geometria::Linha { a, b })) = (doc.entidades().len() > antes, &mut self.ferramenta, doc.entidades().last().map(|e| &e.geometria)) {
+                    if pontos.last() == Some(a) {
+                        pontos.push(*b);
+                    }
+                }
                 self.dizer(Mensagem::nova(chave));
             }
             _ => {}
         }
+    }
+
+    /// `U`/Ctrl+Z com pontos marcados que ainda não estão no desenho: tira só o último, em vez de desfazer o objeto
+    /// pronto de antes. `false` se não há ponto assim (aí vale o desfazer do desenho).
+    fn desfazer_ponto(&mut self) -> bool {
+        match &mut self.ferramenta {
+            // Na Linha só o primeiro ponto está solto: os outros já são trechos do desenho.
+            Ferramenta::Linha { pontos } if pontos.len() == 1 => pontos.pop().is_some(),
+            Ferramenta::Polilinha { pontos }
+            | Ferramenta::Arco { pontos }
+            | Ferramenta::Elipse { pontos }
+            | Ferramenta::Cota { pontos }
+            | Ferramenta::CotaAlinhada { pontos }
+            | Ferramenta::Chamada { pontos }
+            | Ferramenta::Medir { pontos, .. }
+            | Ferramenta::Face3D { pontos }
+            | Ferramenta::Caixa3D { pontos } => pontos.pop().is_some(),
+            Ferramenta::Circulo { centro: p } | Ferramenta::Retangulo { canto: p } => p.take().is_some(),
+            _ => false,
+        }
+    }
+
+    /// A última entidade do desenho é o último trecho desta Linha?
+    fn ultimo_trecho(&self, doc: &Documento) -> bool {
+        match (&self.ferramenta, doc.entidades().last().map(|e| &e.geometria)) {
+            (Ferramenta::Linha { pontos }, Some(Geometria::Linha { a, b })) => pontos.ends_with(&[*a, *b]),
+            _ => false,
+        }
+    }
+
+    /// O espaço vale como Enter agora? Não onde se escreve texto livre (o conteúdo, o nome de um bloco) nem onde se
+    /// digitam vários valores separados por espaço (matriz, tabela).
+    pub fn espaco_confirma(&self) -> bool {
+        !matches!(
+            &self.ferramenta,
+            Ferramenta::Texto { etapa: EtapaTexto::Conteudo(..) }
+                | Ferramenta::Tabela { origem: Some(_) }
+                | Ferramenta::Insercao { bloco: None }
+                | Ferramenta::Editar { etapa: Etapa::Matriz | Etapa::Nome(_), .. }
+        ) && !matches!(&self.ferramenta, Ferramenta::Chamada { pontos } if pontos.len() == 2)
     }
 
     /// Uma distância digitada, na unidade do desenho: `10` (já na unidade dela) ou com unidade

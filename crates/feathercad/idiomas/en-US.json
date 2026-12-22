@@ -534,7 +534,8 @@
   },
   "linha": {
     "primeiroPonto": "LINE Specify first point:",
-    "proximoPonto": "LINE Specify next point or [Enter to finish]:"
+    "proximoPonto": "LINE Specify next point or [Undo/Enter to finish]:",
+    "proximoOuFechar": "LINE Specify next point or [Close/Undo/Enter to finish]:"
   },
   "elevacao": {
     "digite": "Current Z elevation: {z}. Type new Z elevation value:",
@@ -552,6 +553,7 @@
   },
   "desfazer": {
     "feito": "Undone.",
+    "ponto": "Last point undone.",
     "nada": "Nothing to undo."
   },
   "refazer": {
@@ -734,7 +736,7 @@
   },
   "polilinha": {
     "primeiroPonto": "PLINE Specify start point:",
-    "proximoPonto": "PLINE Specify next point or [Close/Enter to finish]:",
+    "proximoPonto": "PLINE Specify next point or [Close/Undo/Enter to finish]:",
     "poucosPontos": "Closing a polyline needs at least 3 points."
   },
   "circulo": {
@@ -770,7 +772,7 @@
     "dicaIso": "Isometric view (top, front and right)"
   },
   "edicao": {
-    "selecionar": "Select objects (click, or two clicks for a window) and press Enter:",
+    "selecionar": "Select objects (click, or two clicks for a window) and press Enter (Shift removes):",
     "janelaSegundo": "Specify the opposite corner (right to left also picks what it touches):",
     "esticarJanela": "Select objects to stretch with a 2-click window and press Enter:",
     "base": "Specify base point:",
