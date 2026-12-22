@@ -92,7 +92,13 @@ fn recuperado_volta_sem_arquivo_por_salvar_e_o_salvo_nao_tem_copia() {
 
     let mut b = app();
     b.docs.clear();
-    b.receber_recuperados(vec![("casa.dxf".into(), bytes), ("ruim".into(), Vec::new())]);
+    let queda = arquivos::pasta_de_teste().join("recuperacao/1-1");
+    std::fs::create_dir_all(&queda).unwrap();
+    std::fs::write(queda.join("1-casa.dxf.fcdz"), bytes).unwrap();
+    std::fs::write(queda.join("2-ruim.fcdz"), b"estragada").unwrap();
+    b.receber_recuperados(vec![("casa.dxf".into(), queda.join("1-casa.dxf.fcdz")), ("ruim".into(), queda.join("2-ruim.fcdz"))]);
+    let guardada = queda.with_file_name("nao-abriram").join("1-1-2-ruim.fcdz");
+    assert_eq!(std::fs::read(guardada).unwrap(), b"estragada", "a que não abre não se apaga");
     assert_eq!(b.docs.len(), 1);
     let d = &b.docs[0];
     assert!(d.estado.sujo && d.estado.arquivo.is_none());

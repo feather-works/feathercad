@@ -981,12 +981,12 @@ impl App {
     }
 
     /// Os desenhos de uma execução que caiu voltam em abas, sem arquivo e por salvar.
-    pub(crate) fn receber_recuperados(&mut self, desenhos: Vec<(String, Vec<u8>)>) {
-        let total = desenhos.len();
-        for (nome, bytes) in desenhos {
+    pub(crate) fn receber_recuperados(&mut self, desenhos: Vec<(String, PathBuf)>) {
+        for (nome, copia) in desenhos {
             let mut d = self.doc_novo();
-            if let Err(e) = d.motor.abrir(&bytes) {
-                self.monitor.registrar(Nivel::Erro, "FeatherCAD", &format!("cópia de recuperação de \"{nome}\": {e}"));
+            if let Err(e) = std::fs::read(&copia).map_err(|e| e.to_string()).and_then(|b| d.motor.abrir(&b)) {
+                let onde = recuperacao::guardar_estragada(&copia).unwrap_or(copia);
+                self.avisar(tv("recuperacao.naoAbriu", &[("nome", &nome), ("motivo", &e), ("caminho", &onde.to_string_lossy())]), true);
                 continue;
             }
             d.motor.ponte.documento_mut().marcar_por_salvar();
@@ -1001,9 +1001,6 @@ impl App {
         let voltaram = self.recuperados.len();
         if voltaram > 0 {
             self.avisar(tv("recuperacao.voltaram", &[("n", &voltaram.to_string())]), false);
-        }
-        if voltaram < total {
-            self.avisar(tv("recuperacao.perdidos", &[("n", &(total - voltaram).to_string())]), true);
         }
     }
 }

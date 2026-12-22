@@ -75,8 +75,8 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   `<dados>/recuperacao/<execução>/` com trava; a cópia do documento sai na janela, compactar e gravar em segundo plano.
   Salvar ou fechar apaga; depois de uma queda os desenhos voltam em abas, sem arquivo e por salvar.
   O desenho que derruba o app ao abrir é pulado na vez seguinte (marca `abrindo`), e a cópia fica na pasta que o aviso diz.
-  Fica de fora: cópia corrompida some ao fechar o app (o aviso só conta quantas); a cópia do documento em memória roda na
-  thread da janela, uma vez por minuto.
+  A cópia que não abre vai para `recuperacao/nao-abriram/`. A cópia do documento em memória roda na thread da janela, uma
+  vez por minuto.
 
 ## Auditoria de 19/11/2026 (corrigido)
 

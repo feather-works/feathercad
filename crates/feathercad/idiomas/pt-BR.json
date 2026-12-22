@@ -1161,7 +1161,7 @@
     "pulada": "Um desenho recuperado fechou o FeatherCAD ao abrir e foi pulado. A cópia está em {pasta}",
     "marca": "(recuperado)",
     "voltaram": "O FeatherCAD fechou sem salvar da última vez. Desenhos que voltaram: {n}. Confira e salve.",
-    "perdidos": "Cópias de recuperação que não abriram: {n}.",
+    "naoAbriu": "A cópia de recuperação de \"{nome}\" não abriu ({motivo}). Ela está em {caminho}",
     "falhou": "A cópia de recuperação não foi gravada ({motivo}). Salve o desenho com Ctrl+S."
   },
   "exportar": {

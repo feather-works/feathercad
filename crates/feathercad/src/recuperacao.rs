@@ -171,8 +171,8 @@ pub fn apagar_tudo() {
 /// O que voltou das execuções que caíram.
 #[derive(Default)]
 pub struct Recolhido {
-    /// `(nome do desenho, bytes do .fcdz)`; bytes vazios = não deu para ler.
-    pub desenhos: Vec<(String, Vec<u8>)>,
+    /// `(nome do desenho, a cópia)`.
+    pub desenhos: Vec<(String, PathBuf)>,
     /// As pastas que derrubaram o app da última vez: ficam no disco, sem abrir.
     pub puladas: Vec<PathBuf>,
     lidas: Vec<(PathBuf, File)>,
@@ -183,6 +183,18 @@ pub fn recolher() -> Recolhido {
     let mut r = recolher_de(&b);
     RECOLHIDAS.lock().unwrap_or_else(|e| e.into_inner()).append(&mut r.lidas);
     r
+}
+
+/// A cópia que não abriu sai da pasta que vai ser apagada (uma versão nova do app, ou alguém, ainda pode salvá-la).
+/// Devolve onde ela ficou.
+pub fn guardar_estragada(copia: &Path) -> std::io::Result<PathBuf> {
+    let nome = |p: Option<&Path>| p.and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned();
+    let execucao = copia.parent();
+    let pasta = execucao.and_then(Path::parent).unwrap_or(Path::new("")).join("nao-abriram");
+    std::fs::create_dir_all(&pasta)?;
+    let destino = pasta.join(format!("{}-{}", nome(execucao), nome(Some(copia))));
+    std::fs::rename(copia, &destino)?;
+    Ok(destino)
 }
 
 fn recolher_de(base: &Path) -> Recolhido {
@@ -206,7 +218,7 @@ fn recolher_de(base: &Path) -> Recolhido {
         for caminho in ordenados(&pasta) {
             let nome = caminho.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let Some((_, titulo)) = nome.strip_suffix(".fcdz").and_then(|n| n.split_once('-')) else { continue };
-            r.desenhos.push((titulo.to_string(), std::fs::read(&caminho).unwrap_or_default()));
+            r.desenhos.push((titulo.to_string(), caminho));
         }
         r.lidas.push((pasta, trava));
     }
@@ -244,7 +256,7 @@ mod testes {
         drop(trava_caiu);
         let Recolhido { desenhos: docs, lidas, .. } = recolher_de(&base);
         assert_eq!(docs.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["casa_1.dxf"], "nem o da janela viva, nem o salvo, nem o parcial");
-        assert_eq!(feathercad_io::abrir(&docs[0].1).unwrap().doc.entidades().len(), 2);
+        assert_eq!(feathercad_io::abrir(&std::fs::read(&docs[0].1).unwrap()).unwrap().doc.entidades().len(), 2);
         assert!(recolher_de(&base).desenhos.is_empty(), "presa por quem recolheu, outra janela não traz de novo");
         drop(lidas);
         let r = recolher_de(&base);
