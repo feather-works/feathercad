@@ -663,7 +663,9 @@ pub fn exportar(doc: &Documento, paginas: &[Caixa], op: &Opcoes) -> Result<Vec<u
         let (pag, cont) = (5 + 2 * i, 6 + 2 * i);
         let props: String = usadas.iter().map(|&k| format!("/L{k} {} 0 R ", id_da_camada(k))).collect();
         objeto(&mut pdf, pag, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /Properties << {props}>> >> /Contents {cont} 0 R >>", n(*w), n(*h)).as_bytes());
-        let mut fluxo = format!("<< /Length {} >>\nstream\n", c.len()).into_bytes();
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        let c = std::io::Write::write_all(&mut z, c).and_then(|()| z.finish()).map_err(|e| e.to_string())?;
+        let mut fluxo = format!("<< /Length {} /Filter /FlateDecode >>\nstream\n", c.len()).into_bytes();
         fluxo.extend(c);
         fluxo.extend(b"\nendstream");
         objeto(&mut pdf, cont, &fluxo);

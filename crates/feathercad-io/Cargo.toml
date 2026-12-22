@@ -12,6 +12,8 @@ description = "Ler e gravar os arquivos do FeatherCAD: DXF e .fcdz."
 feathercad-core = { path = "../feathercad-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+# O mesmo zlib que o `zip` já traz: comprime as páginas do PDF.
+flate2 = { version = "1", default-features = false }
 zip = { version = "4.2.0", default-features = false, features = ["deflate"] }
 
 [lib]

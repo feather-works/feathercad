@@ -2,7 +2,7 @@
 
 use feathercad_core::documento::{AlinhaH, AlinhaV, Documento, Geometria, Mudanca, NovaEntidade, Propriedades, Unidade};
 use feathercad_core::geom::{Ponto, Vertice};
-use feathercad_io::pdf::{exportar_folhas, exportar_folhas_escolhidas, folhas, Opcoes, Orientacao, Papel};
+use feathercad_io::pdf::{exportar_folhas as exportar_cru, folhas, Opcoes, Orientacao, Papel};
 
 fn retangulo(x: f64, y: f64, w: f64, h: f64) -> Geometria {
     let v = |x, y| Vertice { p: Ponto::novo(x, y), bulge: 0.0 };
@@ -23,6 +23,31 @@ fn com_folhas(n: usize) -> Documento {
         doc.adicionar_geometria(Geometria::Texto { ponto: Ponto::novo(x + 10.0, 25.0), altura: 5.0, rotacao: 0.0, conteudo: "Instalação Ø25 (a\\b)".into(), h: AlinhaH::Esquerda, v: AlinhaV::Base });
     }
     doc
+}
+
+fn exportar_folhas_escolhidas(doc: &Documento, indices: Option<&[usize]>, op: &Opcoes) -> Result<Vec<u8>, String> {
+    feathercad_io::pdf::exportar_folhas_escolhidas(doc, indices, op).map(|pdf| descomprimir(&pdf))
+}
+
+fn exportar_folhas(doc: &Documento, op: &Opcoes) -> Result<Vec<u8>, String> {
+    exportar_folhas_escolhidas(doc, None, op)
+}
+
+/// O PDF com as páginas descomprimidas, para procurar texto nelas (as posições da tabela deixam de valer).
+fn descomprimir(pdf: &[u8]) -> Vec<u8> {
+    const MARCA: &[u8] = b" /Filter /FlateDecode >>\nstream\n";
+    let (mut saida, mut resto) = (Vec::new(), pdf);
+    while let Some(i) = resto.windows(MARCA.len()).position(|w| w == MARCA) {
+        let inicio = resto[..i].iter().rposition(|b| *b == b' ').unwrap() + 1;
+        let n: usize = std::str::from_utf8(&resto[inicio..i]).unwrap().parse().unwrap();
+        let dados = &resto[i + MARCA.len()..][..n];
+        saida.extend_from_slice(&resto[..i + MARCA.len()]);
+        std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(dados), &mut saida).unwrap();
+        resto = &resto[i + MARCA.len() + n..];
+        assert!(resto.starts_with(b"\nendstream"), "o /Length bate com o fluxo");
+    }
+    saida.extend_from_slice(resto);
+    saida
 }
 
 fn contem(bytes: &[u8], trecho: &[u8]) -> bool {
@@ -60,7 +85,7 @@ fn reticencias_e_aspas_tem_byte_proprio() {
 
 #[test]
 fn a_tabela_de_referencias_aponta_para_os_objetos() {
-    let pdf = exportar_folhas(&com_folhas(2), &Opcoes::default()).unwrap();
+    let pdf = exportar_cru(&com_folhas(2), &Opcoes::default()).unwrap();
     let texto = String::from_utf8_lossy(&pdf).into_owned();
     let inicio: usize = texto.rsplit("startxref\n").next().unwrap().lines().next().unwrap().parse().unwrap();
     assert!(pdf[inicio..].starts_with(b"xref"));

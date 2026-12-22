@@ -263,6 +263,7 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
   layouts/viewports do arquivo lido.
 - **Folha automática do PDF** (sem folha no desenho): caixa do que se vê, com blocos e textos inteiros (`pdf::caixa_do_desenho`).
 - **Exportar PDF avisa antes** quantas imagens e textos com letra fora da fonte (sairia `?`) não aparecem (`pdf::perdas`).
+- As páginas do PDF saem comprimidas (`flate2`, que o `zip` já trazia), e o mouse procura o snap uma vez só.
 
 ## Fila de trabalho
 

@@ -760,13 +760,10 @@ impl Ponte {
         let bruto = vista.para_mundo_em_z_com_ref(x, y, z_plano, self.sessao.base());
         let tolerancia = vista.pixels_em_unidades(ALCANCE_OSNAP_PX);
 
-        if self.sessao.ajudas().osnap {
-            if let Some(a) = feathercad_core::snap::achar(&self.doc, self.sessao.base(), bruto, tolerancia, &self.sessao.ajudas().modos) {
-                return feathercad_core::cursor::Resolvido { ponto: a.ponto, guias: Vec::new(), marca: true, tipo: Some(a.tipo) };
-            }
-        }
-
         let r_xy = resolver(&self.doc, self.sessao.base(), bruto, tolerancia, &self.sessao.ajudas());
+        if r_xy.marca {
+            return r_xy; // grudou num snap: vale o ponto do objeto, também na vista girada
+        }
 
         if let (Some(b), true) = (self.sessao.base(), vista.rotacao_x.abs() > 1e-4 || vista.rotacao_z.abs() > 1e-4) {
             let (s0_x, s0_y) = vista.para_tela(b);
