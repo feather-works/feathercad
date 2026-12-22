@@ -479,8 +479,7 @@ fn dimension_mostra_o_bloco_anonimo_e_ignorado_dentro_de_bloco_avisa_a_parte() {
     let a = abrir(dxf.as_bytes()).unwrap();
     assert_eq!(a.doc.blocos().len(), 1);
     assert!(matches!(a.doc.entidades()[0].geometria, Geometria::Insercao { bloco: 0, escala_x, .. } if escala_x == 1.0));
-    assert_eq!(a.avisos.len(), 1);
-    assert_eq!(a.avisos[0].chave, "aviso.dentroDeBlocos");
+    assert_eq!(chaves(&a.avisos), ["aviso.dentroDeBlocos", "aviso.convertidos"]);
 }
 
 #[test]
@@ -511,12 +510,12 @@ fn corpus_nao_avisa_mais_insert() {
 }
 
 #[test]
-fn attrib_visivel_vira_texto_e_o_invisivel_e_o_attdef_ficam_de_fora_sem_aviso() {
+fn attrib_visivel_vira_texto_e_o_invisivel_fica_de_fora_com_aviso() {
     let dxf = "0\nSECTION\n2\nENTITIES\n0\nATTRIB\n8\n0\n10\n1\n20\n2\n40\n0.5\n1\nP-101\n0\nATTRIB\n8\n0\n70\n1\n10\n1\n20\n2\n40\n0.5\n1\noculto\n0\nSEQEND\n0\nENDSEC\n0\nEOF\n";
     let a = abrir(dxf.as_bytes()).unwrap();
     assert_eq!(a.doc.entidades().len(), 1);
     assert!(matches!(&a.doc.entidades()[0].geometria, Geometria::Texto { conteudo, .. } if conteudo == "P-101"));
-    assert!(a.avisos.is_empty(), "{:?}", a.avisos);
+    assert_eq!(chaves(&a.avisos), ["aviso.atributoSolto"]);
 }
 
 #[test]
@@ -531,7 +530,7 @@ fn mtext_vira_uma_linha_de_texto_por_paragrafo_sem_codigos_de_formatacao() {
     assert!(t.iter().all(|x| x.2 == AlinhaV::Topo));
     // Linhas descem em passos de 5/3 da altura; a linha em branco (i = 2) consome o seu espaço.
     assert!((t[0].1.y - 10.0).abs() < 1e-9 && (t[1].1.y - (10.0 - 2.0 * 5.0 / 3.0)).abs() < 1e-9 && (t[2].1.y - (10.0 - 6.0 * 5.0 / 3.0)).abs() < 1e-9, "{t:?}");
-    assert!(a.avisos.is_empty(), "{:?}", a.avisos);
+    assert_eq!(chaves(&a.avisos), ["aviso.convertidos"]);
 }
 
 // ---------- hachura ----------
@@ -627,6 +626,102 @@ fn hachura_detalhada_demais_deixa_o_contorno_no_dxf() {
     assert_eq!(volta.entidades().iter().filter(|e| matches!(e.geometria, Geometria::Polilinha { fechada: true, .. })).count(), 2, "o quadrado e a ilha");
 }
 
+/// Regravar o que o próprio app gravou não perde mais nada: sem aviso ao abrir nem ao gravar (senão cada Ctrl+S perguntaria).
+#[test]
+fn o_dxf_do_proprio_app_reabre_e_regrava_sem_aviso() {
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testes");
+    let mut n = 0;
+    for pasta in ["amostras", "amostras-terceiros"] {
+        for f in fs::read_dir(raiz.join(pasta)).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "dxf")) {
+            let g = gravar(&abrir(&fs::read(f.path()).unwrap()).unwrap().doc, Formato::Dxf).unwrap();
+            let antes = String::from_utf8_lossy(&g.bytes).into_owned();
+            assert!(!antes.contains("\n0\nHATCH\n"), "o R12 não tem HATCH");
+            let a = abrir(&g.bytes).unwrap();
+            assert!(a.avisos.is_empty(), "{:?} ao reabrir: {:?}", f.file_name(), a.avisos);
+            let g2 = gravar(&a.doc, Formato::Dxf).unwrap();
+            assert!(g2.avisos.is_empty(), "{:?} ao regravar: {:?}", f.file_name(), g2.avisos);
+            assert_eq!(geometrias(&abrir(&g2.bytes).unwrap().doc), geometrias(&a.doc), "{:?}", f.file_name());
+            n += 1;
+        }
+    }
+    assert!(n >= 40, "{n} amostras");
+}
+
+/// Uma seção ENTITIES com as tags dadas (código e valor separados por espaço, `|` entre tags).
+fn com_entidades(cabecalho: &str, tags: &str) -> String {
+    let linhas = |t: &str| t.split('|').filter(|t| !t.is_empty()).map(|t| t.replacen(' ', "\n", 1) + "\n").collect::<String>();
+    format!("{}0\nSECTION\n2\nENTITIES\n{}0\nENDSEC\n0\nEOF\n", linhas(cabecalho), linhas(tags))
+}
+
+fn chaves(v: &[feathercad_core::sessao::Mensagem]) -> Vec<&str> {
+    v.iter().map(|m| m.chave.as_str()).collect()
+}
+
+#[test]
+fn o_que_o_leitor_nao_guarda_vira_aviso_e_o_simples_nao() {
+    let linha = "0 LINE|8 0|10 0|20 0|11 1|21 1";
+    let texto = "0 TEXT|8 0|10 0|20 0|40 1|1 a";
+    let lw = "0 LWPOLYLINE|8 0|90 2|10 0|20 0|10 1|20 1";
+    let casos = [
+        (format!("{lw}|43 0.5"), "aviso.larguraIgnorada"),
+        ("0 POLYLINE|8 0|66 1|0 VERTEX|8 0|10 0|20 0|40 0.2|0 VERTEX|8 0|10 1|20 0|0 SEQEND".into(), "aviso.larguraIgnorada"),
+        (format!("{texto}|41 0.7"), "aviso.textoSimplificado"),
+        (format!("{texto}|51 15"), "aviso.textoSimplificado"),
+        (format!("{texto}|7 ROMANO"), "aviso.textoSimplificado"),
+        ("0 ATTRIB|8 0|10 0|20 0|40 1|1 a|2 TAG|70 1".into(), "aviso.atributoSolto"),
+        ("0 ATTDEF|8 0|10 0|20 0|40 1|1 a|2 TAG".into(), "aviso.atributoSolto"),
+        (format!("{linha}|6 GAS"), "aviso.linhaTrocada"),
+        (format!("{linha}|48 2"), "aviso.linhaTrocada"),
+        (format!("{lw}|38 5"), "aviso.plano3d"),
+        (format!("{texto}|230 -1"), "aviso.plano3d"),
+        (format!("{linha}|39 2"), "aviso.plano3d"),
+        (format!("{linha}|440 33554559"), "aviso.aparenciaIgnorada"),
+        (format!("{linha}|1001 APP|1000 x"), "aviso.dadosExtras"),
+        ("0 ELLIPSE|8 0|10 0|20 0|11 2|21 0|40 0.5|41 0|42 6.283185307".into(), "aviso.convertidos"),
+    ];
+    for (tags, chave) in casos {
+        let a = abrir(com_entidades("", &tags).as_bytes()).unwrap();
+        assert_eq!(chaves(&a.avisos), [chave], "{tags}");
+    }
+    // O que volta igual não avisa, nem o $LTSCALE sem linha tracejada.
+    let simples = format!("{linha}|6 BYLAYER|48 1|0 LINE|8 0|10 0|20 0|11 1|21 1|6 CONTINUOUS|39 0|{texto}|7 Standard|41 1|51 0|210 0|220 0|230 1|{lw}|43 0|38 0|0 CIRCLE|8 0|10 0|20 0|40 1|230 -1");
+    let escala = "0 SECTION|2 HEADER|9 $LTSCALE|40 10|0 ENDSEC";
+    assert!(abrir(com_entidades(escala, &simples).as_bytes()).unwrap().avisos.is_empty());
+    let a = abrir(com_entidades(escala, &format!("{linha}|6 DASHED")).as_bytes()).unwrap();
+    assert_eq!(chaves(&a.avisos), ["aviso.escalaDeLinha"]);
+}
+
+#[test]
+fn o_escritor_avisa_camada_grupo_e_layout_e_guarda_o_z_e_a_linha_continua() {
+    use feathercad_core::documento::{InfoLayout, Propriedades, TipoLinha};
+    let nova = |geometria, props| NovaEntidade { camada: 1, cor: None, geometria, props, espaco: Default::default() };
+    let z = |x: f64| Ponto::novo3d(x, 1.0, 7.5);
+    let bloco = Bloco { nome: "B".into(), base: Ponto::novo3d(0.0, 0.0, 2.0), entidades: vec![nova(Geometria::Ponto { p: z(0.0) }, Propriedades::default())] };
+    let pecas = vec![
+        nova(Geometria::Circulo { centro: z(0.0), raio: 1.0 }, Propriedades { tipo_linha: Some(TipoLinha::Continua), ..Default::default() }),
+        nova(Geometria::Arco { centro: z(1.0), raio: 1.0, inicio: 0.0, fim: 90.0 }, Propriedades::default()),
+        nova(Geometria::Insercao { bloco: 0, ponto: z(2.0), escala_x: 1.0, escala_y: 1.0, rotacao: 0.0 }, Propriedades::default()),
+    ];
+    let camadas = vec![Camada::nova("0", 0xFF_FF_FF), Camada { tipo_linha: TipoLinha::Tracejada, ..Camada::nova("T", 0xFF_00_00) }];
+    let mut d = Documento::de_partes_com_blocos(camadas.clone(), 0, vec![bloco.clone()], pecas.clone());
+    let g = gravar(&d, Formato::Dxf).unwrap();
+    assert!(g.avisos.is_empty(), "{:?}", g.avisos);
+    let volta = abrir(&g.bytes).unwrap().doc;
+    assert_eq!(geometrias(&volta), geometrias(&d), "o Z fica");
+    assert_eq!(volta.blocos(), d.blocos());
+    assert_eq!(volta.entidades()[0].props.tipo_linha, Some(TipoLinha::Continua), "contínua numa camada tracejada");
+    d.layouts_mut().push(InfoLayout { nome: "Prancha".into(), papel: "A1".into(), largura_mm: 841.0, altura_mm: 594.0, viewports: Vec::new(), viewport_ativa: None });
+    assert_eq!(chaves(&gravar(&d, Formato::Dxf).unwrap().avisos), ["aviso.layoutNaoGravado"]);
+    let mut camadas = camadas;
+    (camadas[0].plotar, camadas[1].transparencia) = (false, 50);
+    let mut pecas = pecas;
+    pecas[0].props.grupo = Some(1);
+    pecas[1].props.grupo = Some(1);
+    let g = gravar(&Documento::de_partes_com_blocos(camadas, 0, vec![bloco], pecas), Formato::Dxf).unwrap();
+    assert_eq!(chaves(&g.avisos), ["aviso.grupoNaoGravado", "aviso.camadaNaoGravada"]);
+    assert_eq!((g.avisos[0].vars["n"].as_str(), g.avisos[1].vars["n"].as_str()), ("1", "2"));
+}
+
 #[test]
 fn amostras_de_hachura_abrem_desenham_e_nao_acusam_mais_hatch() {
     use feathercad_core::quadro::montar;
@@ -680,7 +775,7 @@ fn mtext_paragrafo_minusculo_nao_quebra_linha_coluna_quebra_e_vazio_nao_avisa() 
     let a = abrir(dxf.as_bytes()).unwrap();
     let t: Vec<_> = a.doc.entidades().iter().filter_map(|e| match &e.geometria { Geometria::Texto { conteudo, .. } => Some(conteudo.clone()), _ => None }).collect();
     assert_eq!(t, ["um", "dois tres"]);
-    assert!(a.avisos.is_empty(), "{:?}", a.avisos);
+    assert_eq!(chaves(&a.avisos), ["aviso.convertidos"]);
 }
 
 // ---------- ELLIPSE, SPLINE, SOLID, 3DFACE, POINT, MINSERT, tabela ----------
@@ -688,7 +783,7 @@ fn mtext_paragrafo_minusculo_nao_quebra_linha_coluna_quebra_e_vazio_nao_avisa() 
 fn entidades_do(dxf_corpo: &str) -> Vec<Geometria> {
     let dxf = format!("0\nSECTION\n2\nENTITIES\n{dxf_corpo}0\nENDSEC\n0\nEOF\n");
     let a = abrir(dxf.as_bytes()).unwrap();
-    assert!(a.avisos.is_empty(), "{:?}", a.avisos);
+    assert!(a.avisos.iter().all(|m| m.chave == "aviso.convertidos"), "{:?}", a.avisos);
     geometrias(&a.doc)
 }
 
@@ -730,7 +825,7 @@ fn solid_vira_area_cheia_na_ordem_certa_e_3dface_vira_contorno_fechado_e_point_u
 fn minsert_expande_a_matriz_com_o_giro_do_insert() {
     let dxf = "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n8\n0\n2\nb\n10\n0\n20\n0\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n1\n21\n0\n0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nINSERT\n8\n0\n2\nb\n10\n10\n20\n0\n50\n90\n70\n3\n71\n2\n44\n5\n45\n7\n0\nENDSEC\n0\nEOF\n";
     let a = abrir(dxf.as_bytes()).unwrap();
-    assert!(a.avisos.is_empty(), "{:?}", a.avisos);
+    assert_eq!(chaves(&a.avisos), ["aviso.convertidos"]);
     let g = geometrias(&a.doc);
     assert_eq!(g.len(), 6);
     // Coluna 1, linha 0, giro 90°: o passo de 5 vai para +Y.
@@ -741,7 +836,7 @@ fn minsert_expande_a_matriz_com_o_giro_do_insert() {
 fn tabela_e_cotas_de_arco_usam_o_bloco_anonimo() {
     let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testes/amostras");
     let a = abrir(&fs::read(raiz.join("acad_table_simple.dxf")).unwrap()).unwrap();
-    assert!(a.avisos.is_empty(), "{:?}", a.avisos);
+    assert_eq!(chaves(&a.avisos), ["aviso.convertidos"]);
     assert!(a.doc.entidades().iter().any(|e| matches!(e.geometria, Geometria::Insercao { .. })), "a tabela virou INSERT do bloco dela");
 }
 
@@ -757,7 +852,7 @@ fn ponto_e_polilinha_de_elipse_gravam_e_voltam_no_dxf_e_no_fcdz() {
 fn multileader_vira_linha_ate_o_pouso_mais_o_dogleg_e_o_texto() {
     let dxf = "0\nSECTION\n2\nENTITIES\n0\nMULTILEADER\n8\n0\n100\nAcDbMLeader\n300\nCONTEXT_DATA{\n40\n1\n41\n0.5\n290\n1\n304\nLEADER\\PSegunda\n12\n10\n22\n20\n302\nLEADER{\n290\n1\n291\n1\n10\n8\n20\n20\n11\n1\n21\n0\n40\n2\n304\nLEADER_LINE{\n10\n0\n20\n0\n91\n0\n305\n}\n303\n}\n301\n}\n0\nENDSEC\n0\nEOF\n";
     let a = abrir(dxf.as_bytes()).unwrap();
-    assert!(a.avisos.is_empty(), "{:?}", a.avisos);
+    assert_eq!(chaves(&a.avisos), ["aviso.convertidos"], "{:?}", a.avisos);
     let g = geometrias(&a.doc);
     let Geometria::Polilinha { vertices, fechada: false } = &g[0] else { panic!("{g:?}") };
     let pts: Vec<(f64, f64)> = vertices.iter().map(|v| (v.p.x, v.p.y)).collect();

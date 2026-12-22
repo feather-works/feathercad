@@ -1,9 +1,10 @@
 //! Gravação de DXF R12 (AC1009): sem handles, referências por nome. É o modelo
 //! que qualquer programa de CAD lê. Ver `mod.rs` sobre o R2000+.
 
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
-use feathercad_core::documento::{AlinhaH, AlinhaV, Documento, Espaco, Geometria, TipoLinha};
+use feathercad_core::documento::{AlinhaH, AlinhaV, Camada, Documento, Espaco, Geometria, Propriedades, TipoLinha};
 use feathercad_core::geom::{faixas_cheias, triangular, Ponto, Vertice};
 use feathercad_core::quadro::{lacos_da_hachura, tracos_do_padrao};
 use feathercad_core::sessao::Mensagem;
@@ -16,16 +17,19 @@ fn tag(s: &mut String, codigo: i32, valor: impl std::fmt::Display) {
     let _ = write!(s, "{codigo}\n{valor}\n");
 }
 
+/// As cores que o ACI não tem (cada uma conta uma vez, não por objeto).
+type Aproximadas = BTreeSet<u32>;
+
 /// O ACI de uma cor RGB e se ela foi aproximada (o R12 só tem ACI).
-fn aci_de(rgb: u32, aproximadas: &mut usize) -> u16 {
+fn aci_de(rgb: u32, aproximadas: &mut Aproximadas) -> u16 {
     let aci = rgb_para_aci(rgb);
     if aci_para_rgb(aci) != rgb {
-        *aproximadas += 1;
+        aproximadas.insert(rgb);
     }
     aci
 }
 
-fn tabela_de_camadas(doc: &Documento, s: &mut String, aproximadas: &mut usize) {
+fn tabela_de_camadas(doc: &Documento, s: &mut String, aproximadas: &mut Aproximadas) {
     tag(s, 0, "TABLE");
     tag(s, 2, "LAYER");
     tag(s, 70, doc.camadas().len());
@@ -69,7 +73,7 @@ fn tabela_de_tipos_de_linha(s: &mut String) {
     tag(s, 0, "ENDTAB");
 }
 
-fn cabecalho_e_tabelas(doc: &Documento, s: &mut String, aproximadas: &mut usize) {
+fn cabecalho_e_tabelas(doc: &Documento, s: &mut String, aproximadas: &mut Aproximadas) {
     for (c, v) in [(0, "SECTION"), (2, "HEADER"), (9, "$ACADVER"), (1, "AC1009")] {
         tag(s, c, v);
     }
@@ -96,10 +100,10 @@ struct Peca {
 }
 
 /// O começo comum de toda entidade: tipo, camada e cor própria (se houver).
-fn cabeca(doc: &Documento, e: &Peca, tipo: &str, s: &mut String, aproximadas: &mut usize) {
+fn cabeca(doc: &Documento, e: &Peca, tipo: &str, s: &mut String, aproximadas: &mut Aproximadas) {
     tag(s, 0, tipo);
     tag(s, 8, codificar_u(doc.camadas().get(e.camada).map_or("0", |c| c.nome.as_str())));
-    if let Some(t) = e.tipo_linha.filter(|t| *t != TipoLinha::Continua) {
+    if let Some(t) = e.tipo_linha {
         tag(s, 6, t.nome_dxf());
     }
     if let Some(cor) = e.cor {
@@ -121,7 +125,7 @@ fn ponto3(s: &mut String, base: i32, x: f64, y: f64) {
 }
 
 /// R12 não tem `LWPOLYLINE`: a polilinha vai como `POLYLINE` + `VERTEX`… + `SEQEND`.
-fn polilinha(doc: &Documento, e: &Peca, vertices: &[Vertice], fechada: bool, s: &mut String, aproximadas: &mut usize) {
+fn polilinha(doc: &Documento, e: &Peca, vertices: &[Vertice], fechada: bool, s: &mut String, aproximadas: &mut Aproximadas) {
     let eh_3d = vertices.iter().any(|v| v.p.z.abs() > 1e-6);
     cabeca(doc, e, "POLYLINE", s, aproximadas);
     tag(s, 66, 1);
@@ -143,7 +147,7 @@ fn polilinha(doc: &Documento, e: &Peca, vertices: &[Vertice], fechada: bool, s: 
     tag(s, 8, camada);
 }
 
-fn texto(doc: &Documento, e: &Peca, g: &Geometria, s: &mut String, aproximadas: &mut usize) {
+fn texto(doc: &Documento, e: &Peca, g: &Geometria, s: &mut String, aproximadas: &mut Aproximadas) {
     let Geometria::Texto { ponto, altura, rotacao, conteudo, h, v } = g else { return };
     cabeca(doc, e, "TEXT", s, aproximadas);
     ponto3d(s, 10, *ponto);
@@ -186,7 +190,7 @@ enum Destino {
 /// O que se conta ao gravar, para virar avisos.
 #[derive(Default)]
 struct Contas {
-    aproximadas: usize,
+    aproximadas: Aproximadas,
     decompostas: usize,
     so_contorno: usize,
     imagens: usize,
@@ -204,7 +208,7 @@ impl Contas {
 }
 
 /// Um `SOLID`: os cantos na ordem do DXF (1, 2, 4, 3, em "Z"); com três, o último se repete.
-fn solido(doc: &Documento, e: &Peca, cantos: [Ponto; 4], s: &mut String, aproximadas: &mut usize) {
+fn solido(doc: &Documento, e: &Peca, cantos: [Ponto; 4], s: &mut String, aproximadas: &mut Aproximadas) {
     cabeca(doc, e, "SOLID", s, aproximadas);
     for (i, p) in cantos.into_iter().enumerate() {
         ponto3d(s, 10 + i as i32, p);
@@ -212,7 +216,7 @@ fn solido(doc: &Documento, e: &Peca, cantos: [Ponto; 4], s: &mut String, aproxim
 }
 
 /// Uma hachura como entidades que o R12 conhece: `SOLID` (cheia) ou `LINE` (padrão).
-fn hachura(doc: &Documento, e: &Peca, contornos: &[Vec<Vertice>], padrao: &[feathercad_core::documento::LinhaDePadrao], s: &mut String, aproximadas: &mut usize) -> Destino {
+fn hachura(doc: &Documento, e: &Peca, contornos: &[Vec<Vertice>], padrao: &[feathercad_core::documento::LinhaDePadrao], s: &mut String, aproximadas: &mut Aproximadas) -> Destino {
     // Um triângulo ou quadrilátero cheio É um `SOLID` (o próprio app os lê como hachura): vai e volta sem perda.
     if let ([laco], true) = (contornos, padrao.is_empty()) {
         if matches!(laco.len(), 3 | 4) && laco.iter().all(|v| v.bulge == 0.0) {
@@ -255,7 +259,7 @@ fn hachura(doc: &Documento, e: &Peca, contornos: &[Vec<Vertice>], padrao: &[feat
 }
 
 /// Uma entidade (qualquer geometria), do desenho ou de dentro de um bloco.
-fn peca(doc: &Documento, e: &Peca, g: &Geometria, s: &mut String, aproximadas: &mut usize) -> Destino {
+fn peca(doc: &Documento, e: &Peca, g: &Geometria, s: &mut String, aproximadas: &mut Aproximadas) -> Destino {
     if let Geometria::Hachura { contornos, padrao, .. } = g {
         return hachura(doc, e, contornos, padrao, s, aproximadas);
     }
@@ -267,7 +271,7 @@ fn peca(doc: &Documento, e: &Peca, g: &Geometria, s: &mut String, aproximadas: &
 }
 
 /// As entidades que não são hachura.
-fn forma(doc: &Documento, e: &Peca, g: &Geometria, s: &mut String, aproximadas: &mut usize) {
+fn forma(doc: &Documento, e: &Peca, g: &Geometria, s: &mut String, aproximadas: &mut Aproximadas) {
     match g {
         Geometria::Linha { a, b } => {
             cabeca(doc, e, "LINE", s, aproximadas);
@@ -284,12 +288,12 @@ fn forma(doc: &Documento, e: &Peca, g: &Geometria, s: &mut String, aproximadas: 
         Geometria::Polilinha { vertices, fechada } => polilinha(doc, e, vertices, *fechada, s, aproximadas),
         Geometria::Circulo { centro, raio } => {
             cabeca(doc, e, "CIRCLE", s, aproximadas);
-            ponto3(s, 10, centro.x, centro.y);
+            ponto3d(s, 10, *centro);
             tag(s, 40, raio);
         }
         Geometria::Arco { centro, raio, inicio, fim } => {
             cabeca(doc, e, "ARC", s, aproximadas);
-            ponto3(s, 10, centro.x, centro.y);
+            ponto3d(s, 10, *centro);
             tag(s, 40, raio);
             tag(s, 50, inicio);
             tag(s, 51, fim);
@@ -305,7 +309,7 @@ fn forma(doc: &Documento, e: &Peca, g: &Geometria, s: &mut String, aproximadas: 
             let Some(b) = doc.blocos().get(*bloco) else { return };
             cabeca(doc, e, "INSERT", s, aproximadas);
             tag(s, 2, codificar_u(&b.nome));
-            ponto3(s, 10, ponto.x, ponto.y);
+            ponto3d(s, 10, *ponto);
             tag(s, 41, escala_x);
             tag(s, 42, escala_y);
             tag(s, 43, 1);
@@ -326,7 +330,7 @@ fn blocos(doc: &Documento, s: &mut String, c: &mut Contas) {
         tag(s, 8, 0);
         tag(s, 2, &nome);
         tag(s, 70, 0);
-        ponto3(s, 10, b.base.x, b.base.y);
+        ponto3d(s, 10, b.base);
         tag(s, 3, &nome);
         for n in &b.entidades {
             let h = peca(doc, &Peca { camada: n.camada, cor: n.cor, tipo_linha: n.props.tipo_linha, papel: false }, &n.geometria, s, &mut c.aproximadas);
@@ -356,24 +360,33 @@ pub fn gravar(doc: &Documento) -> (Vec<u8>, Vec<Mensagem>) {
     cabecalho_e_tabelas(doc, &mut s, &mut c.aproximadas);
     blocos(doc, &mut s, &mut c);
     entidades(doc, &mut s, &mut c);
-    let mut avisos = Vec::new();
-    if c.decompostas > 0 {
-        avisos.push(Mensagem::nova("aviso.hachuraDecomposta").com("n", &c.decompostas.to_string()));
-    }
-    if c.so_contorno > 0 {
-        avisos.push(Mensagem::nova("aviso.hachuraSoContorno").com("n", &c.so_contorno.to_string()));
-    }
-    if c.imagens > 0 {
-        avisos.push(Mensagem::nova("aviso.imagemNaoGravada").com("n", &c.imagens.to_string()));
-    }
-    if c.aproximadas > 0 {
-        avisos.push(Mensagem::nova("aviso.corAproximada").com("n", &c.aproximadas.to_string()));
-    }
-    // O R12 não tem espessura de linha (o código 370 é do R2000): avisar em vez de perder em silêncio.
+    (s.into_bytes(), avisos(doc, &c))
+}
+
+/// O que o R12 não guarda, um aviso por tipo.
+fn avisos(doc: &Documento, c: &Contas) -> Vec<Mensagem> {
+    let camadas = |f: &dyn Fn(&Camada) -> bool| doc.camadas().iter().filter(|k| f(k)).count();
+    let objetos = |f: &dyn Fn(&Propriedades) -> bool| {
+        doc.entidades().iter().map(|e| &e.props).chain(doc.blocos().iter().flat_map(|b| &b.entidades).map(|n| &n.props)).filter(|p| f(p)).count()
+    };
     let com_espessura = |e: Option<f32>| e.is_some_and(|mm| mm > 0.0);
-    let sem_espessura = doc.camadas().iter().filter(|k| com_espessura(k.espessura)).count() + doc.entidades().iter().filter(|e| com_espessura(e.props.espessura)).count();
-    if sem_espessura > 0 {
-        avisos.push(Mensagem::nova("aviso.espessuraNaoGravada").com("n", &sem_espessura.to_string()));
-    }
-    (s.into_bytes(), avisos)
+    let grupos: BTreeSet<u32> = doc.entidades().iter().filter_map(|e| e.props.grupo).collect();
+    // O DXF volta com os layouts de fábrica e tudo que é de papel no primeiro: conta o que foge disso.
+    let fabrica = Documento::default();
+    let layouts = doc.layouts().iter().filter(|l| !fabrica.layouts().contains(l)).count();
+    let em_outro_papel = doc.entidades().iter().filter(|e| matches!(&e.espaco, Espaco::Layout(n) if *n != fabrica.layouts()[0].nome)).count();
+    [
+        ("aviso.imagemNaoGravada", c.imagens),
+        ("aviso.hachuraSoContorno", c.so_contorno),
+        ("aviso.hachuraDecomposta", c.decompostas),
+        ("aviso.layoutNaoGravado", layouts.max(usize::from(em_outro_papel > 0))),
+        ("aviso.grupoNaoGravado", grupos.len()),
+        ("aviso.espessuraNaoGravada", camadas(&|k| com_espessura(k.espessura)) + objetos(&|p| com_espessura(p.espessura))),
+        ("aviso.camadaNaoGravada", camadas(&|k| !k.plotar || k.transparencia > 0)),
+        ("aviso.corAproximada", c.aproximadas.len()),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .map(|(chave, n)| Mensagem::nova(chave).com("n", &n.to_string()))
+    .collect()
 }

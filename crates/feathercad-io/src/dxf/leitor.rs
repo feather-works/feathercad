@@ -749,6 +749,80 @@ struct Ignorados {
     papel: usize,
 }
 
+/// O que entra no desenho, mas não inteiro: vira aviso, e regravar o DXF por cima passa a perguntar.
+#[derive(Default)]
+struct Perdas {
+    /// Chave do aviso → quantos objetos.
+    por_aviso: BTreeMap<&'static str, usize>,
+    /// Entidades que viram outra coisa (`ELLIPSE` → polilinha, `DIMENSION` → bloco…).
+    convertidas: BTreeMap<&'static str, usize>,
+    /// Há linha que não é contínua (só então o `$LTSCALE` faz diferença).
+    tracejado: bool,
+    escala_de_linha: bool,
+}
+
+/// As entidades 2D que vivem no OCS: a extrusão `210/220/230` gira ou espelha o que se vê.
+const COM_OCS: [&str; 10] = ["LWPOLYLINE", "POLYLINE", "TEXT", "ATTRIB", "INSERT", "HATCH", "SOLID", "TRACE", "CIRCLE", "ARC"];
+
+impl Perdas {
+    fn contar(&mut self, chave: &'static str, houve: bool) {
+        if houve {
+            *self.por_aviso.entry(chave).or_default() += 1;
+        }
+    }
+
+    /// Um nome de tipo de linha (`6`): só os que o app grava com o mesmo nome voltam iguais.
+    fn tipo_de_linha(&mut self, nome: Option<&str>) -> bool {
+        let nome = nome.map(|n| n.trim().to_uppercase()).filter(|n| !matches!(n.as_str(), "" | "BYLAYER" | "BYBLOCK" | "CONTINUOUS"));
+        self.tracejado |= nome.is_some();
+        nome.is_some_and(|n| TipoLinha::TODOS.iter().all(|t| t.nome_dxf() != n))
+    }
+
+    /// O que a entidade `objs[i]` tem e o desenho não guarda.
+    fn da_entidade(&mut self, objs: &[Objeto<'_>], i: usize) {
+        let o = &objs[i];
+        let difere = |c: i32, padrao: f64| o.numero(c).is_some_and(|v| (v - padrao).abs() > 1e-9);
+        let inteiro = |c: i32| o.numero(c).map_or(0, |v| v as i32);
+        let convertida = match o.tipo {
+            "MTEXT" | "DIMENSION" | "ARC_DIMENSION" | "LARGE_RADIAL_DIMENSION" | "ACAD_TABLE" | "ELLIPSE" | "SPLINE" | "MULTILEADER" => true,
+            "INSERT" if inteiro(70) > 1 || inteiro(71) > 1 => true,
+            "HATCH" if inteiro(450) == 1 => true,
+            "LINE" | "LWPOLYLINE" | "POLYLINE" | "TEXT" | "ATTRIB" | "CIRCLE" | "ARC" | "INSERT" | "HATCH" | "POINT" | "SOLID" | "TRACE" | "3DFACE" | "IMAGE" => false,
+            _ => return, // fica de fora inteira: já é contada em `Ignorados`
+        };
+        if convertida {
+            let nome = ["MTEXT", "ACAD_TABLE", "ELLIPSE", "SPLINE", "MULTILEADER", "INSERT", "HATCH"].into_iter().find(|t| *t == o.tipo).unwrap_or("DIMENSION");
+            *self.convertidas.entry(nome).or_default() += 1;
+        }
+        if matches!(o.tipo, "LWPOLYLINE" | "POLYLINE") {
+            let largura = |v: &Objeto<'_>| v.tags.iter().any(|(c, n)| matches!(c, 40 | 41 | 43) && numero(n).is_some_and(|n| n != 0.0));
+            let vertices = objs[i + 1..].iter().take_while(|v| v.tipo == "VERTEX");
+            self.contar("aviso.larguraIgnorada", largura(o) || (o.tipo == "POLYLINE" && vertices.into_iter().any(largura)));
+        }
+        if matches!(o.tipo, "TEXT" | "ATTRIB") {
+            let estilo = o.primeiro(7).is_some_and(|e| !e.trim().eq_ignore_ascii_case("STANDARD"));
+            self.contar("aviso.textoSimplificado", estilo || difere(41, 1.0) || difere(51, 0.0) || inteiro(71) != 0 || matches!(inteiro(72), 3 | 5));
+        }
+        self.contar("aviso.atributoSolto", o.tipo == "ATTRIB");
+        let linha = self.tipo_de_linha(o.primeiro(6));
+        self.contar("aviso.linhaTrocada", linha || difere(48, 1.0));
+        let reto = !difere(210, 0.0) && !difere(220, 0.0) && (!difere(230, 1.0) || (matches!(o.tipo, "CIRCLE" | "ARC") && !difere(230, -1.0)));
+        let elevada = (o.tipo == "LWPOLYLINE" && difere(38, 0.0)) || (o.tipo == "HATCH" && difere(30, 0.0));
+        self.contar("aviso.plano3d", difere(39, 0.0) || elevada || (COM_OCS.contains(&o.tipo) && !reto));
+        let translucida = o.numero(440).is_some_and(|v| (v as u32) >> 24 == 2 && (v as u32) & 0xFF != 0xFF);
+        self.contar("aviso.aparenciaIgnorada", translucida || inteiro(60) == 1);
+        self.contar("aviso.dadosExtras", o.tags.iter().any(|(c, _)| *c >= 1000));
+    }
+
+    fn avisos(self) -> impl Iterator<Item = Mensagem> {
+        let n: usize = self.convertidas.values().sum();
+        let tipos: Vec<String> = self.convertidas.iter().map(|(t, q)| format!("{q} {t}")).collect();
+        let convertidas = (n > 0).then(|| Mensagem::nova("aviso.convertidos").com("n", &n.to_string()).com("tipos", &tipos.join(", ")));
+        let escala = (self.escala_de_linha && self.tracejado).then(|| Mensagem::nova("aviso.escalaDeLinha"));
+        convertidas.into_iter().chain(self.por_aviso.into_iter().map(|(chave, n)| Mensagem::nova(chave).com("n", &n.to_string()))).chain(escala)
+    }
+}
+
 /// Tudo que a leitura vai acumulando: camadas, o mapa dos blocos e o que foi deixado de fora.
 struct Leitura {
     camadas: Camadas,
@@ -759,6 +833,7 @@ struct Leitura {
     ignorados: Ignorados,
     /// O que foi ignorado **dentro** de definições de bloco (aviso à parte).
     ignorados_de_blocos: Ignorados,
+    perdas: Perdas,
     /// Inserções já criadas (para `INSERCOES_MAXIMAS`).
     insercoes: usize,
 }
@@ -814,7 +889,9 @@ fn insercoes(o: &Objeto<'_>, l: &mut Leitura, nome: &str, cota: bool) -> Option<
     }
     let base = ponto(o, 10, 20).unwrap_or(Ponto::novo(0.0, 0.0));
     let (escala_x, escala_y, rotacao) = (o.numero(41).unwrap_or(1.0), o.numero(42).unwrap_or(1.0), o.numero(50).unwrap_or(0.0));
-    let (colunas, linhas) = (o.numero(70).map_or(1, |n| (n as i64).clamp(1, MATRIZ_MAXIMA)), o.numero(71).map_or(1, |n| (n as i64).clamp(1, MATRIZ_MAXIMA)));
+    let quantas = |c: i32| o.numero(c).map_or(1, |n| (n as i64).max(1));
+    let pedidas = quantas(70).saturating_mul(quantas(71));
+    let (colunas, linhas) = (quantas(70).min(MATRIZ_MAXIMA), quantas(71).min(MATRIZ_MAXIMA));
     let (espaco_c, espaco_l) = (o.numero(44).unwrap_or(0.0), o.numero(45).unwrap_or(0.0));
     let (seno, cosseno) = rotacao.to_radians().sin_cos();
     let mut v = Vec::new();
@@ -826,12 +903,15 @@ fn insercoes(o: &Objeto<'_>, l: &mut Leitura, nome: &str, cota: bool) -> Option<
             l.insercoes += 1;
             // O deslocamento acompanha o giro do próprio INSERT.
             let (dx, dy) = (c as f64 * espaco_c, r as f64 * espaco_l);
-            let ponto = Ponto::novo(base.x + dx * cosseno - dy * seno, base.y + dx * seno + dy * cosseno);
+            let ponto = Ponto::novo3d(base.x + dx * cosseno - dy * seno, base.y + dx * seno + dy * cosseno, base.z);
             if !(ponto.x.is_finite() && ponto.y.is_finite()) {
                 break 'matriz;
             }
             v.push(NovaEntidade { camada, cor, geometria: Geometria::Insercao { bloco, ponto, escala_x, escala_y, rotacao }, props: props_da(o), espaco: espaco_do(o) });
         }
+    }
+    if (v.len() as i64) < pedidas {
+        ignorar(&mut l.ignorados, "INSERT (matriz grande demais)");
     }
     Some(v)
 }
@@ -854,30 +934,22 @@ fn avisos(ig: &Ignorados, de_blocos: &Ignorados) -> Vec<Mensagem> {
     v
 }
 
-/// O `$ACADVER` (`AC1009`…) das variáveis do cabeçalho.
-/// O `$INSUNITS` do cabeçalho, se for uma unidade que o app trata (mm, cm, m).
-fn unidade_do_cabecalho(o: &Objeto<'_>) -> Option<Unidade> {
+/// O valor de uma variável do cabeçalho (`9 $NOME` e, logo depois, `codigo valor`).
+fn variavel<'a>(o: &Objeto<'a>, nome: &str, codigo: i32) -> Option<&'a str> {
     let mut atual = "";
     for (c, v) in &o.tags {
-        match *c {
-            9 => atual = v,
-            70 if atual == "$INSUNITS" => return v.trim().parse().ok().and_then(Unidade::de_codigo_dxf),
-            _ => {}
+        if *c == 9 {
+            atual = v.trim();
+        } else if *c == codigo && atual == nome {
+            return Some(v.trim());
         }
     }
     None
 }
 
-fn versao_do_cabecalho(o: &Objeto<'_>) -> Option<String> {
-    let mut atual = "";
-    for (c, v) in &o.tags {
-        match *c {
-            9 => atual = v,
-            1 if atual == "$ACADVER" => return Some(v.trim().to_string()),
-            _ => {}
-        }
-    }
-    None
+/// O `$INSUNITS` do cabeçalho, se for uma unidade que o app trata (mm, cm, m).
+fn unidade_do_cabecalho(o: &Objeto<'_>) -> Option<Unidade> {
+    variavel(o, "$INSUNITS", 70)?.parse().ok().and_then(Unidade::de_codigo_dxf)
 }
 
 fn ignorar(ig: &mut Ignorados, tipo: &str) {
@@ -888,6 +960,7 @@ fn ignorar(ig: &mut Ignorados, tipo: &str) {
 /// como ignorada. Devolve quantos objetos **seguintes** ela consumiu (os `VERTEX` de uma `POLYLINE`).
 fn entidade(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<NovaEntidade>, dentro: bool) -> usize {
     let o = &objs[i];
+    l.perdas.da_entidade(objs, i);
     let camadas = &mut l.camadas;
     let (feita, consumidos) = match o.tipo {
         "LINE" => (linha(o, camadas), 0),
@@ -992,6 +1065,7 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
         imagens: arquivos_de_imagem(&objs),
         ignorados: Ignorados::default(),
         ignorados_de_blocos: Ignorados::default(),
+        perdas: Perdas::default(),
         insercoes: 0,
     };
     let mut entidades = Vec::new();
@@ -1010,19 +1084,30 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
                 secao = o.primeiro(2).unwrap_or("");
                 // O HEADER não tem objetos `0`: suas variáveis (`9 $NOME` + valor) ficam na própria SECTION.
                 if secao == "HEADER" {
-                    versao = versao_do_cabecalho(o);
+                    versao = variavel(o, "$ACADVER", 1).map(str::to_string);
                     unidade = unidade_do_cabecalho(o);
+                    l.perdas.escala_de_linha = variavel(o, "$LTSCALE", 40).and_then(numero).is_some_and(|v| v != 1.0);
                 }
             }
             "ENDSEC" => {
                 secao = "";
                 em_bloco = None;
             }
-            "LAYER" if secao == "TABLES" => l.camadas.da_tabela(o),
+            "LAYER" if secao == "TABLES" => {
+                l.camadas.da_tabela(o);
+                let trocado = l.perdas.tipo_de_linha(o.primeiro(6));
+                l.perdas.contar("aviso.linhaTrocada", trocado);
+            }
+            t @ ("VIEW" | "UCS") if secao == "TABLES" => ignorar(&mut l.ignorados, t),
+            "GROUP" if secao == "OBJECTS" => l.perdas.contar("aviso.grupoIgnorado", true),
+            "ATTDEF" => l.perdas.contar("aviso.atributoSolto", secao == "ENTITIES" || em_bloco == Some(true)),
             "BLOCK" if secao == "BLOCKS" => {
                 let nome = decodificar_u(o.primeiro(2).unwrap_or(""));
                 em_bloco = Some(!bloco_de_espaco(&nome));
                 if em_bloco == Some(true) {
+                    if o.numero(70).is_some_and(|f| (f as i32) & 4 != 0) {
+                        ignorar(&mut l.ignorados, "XREF");
+                    }
                     let base = ponto(o, 10, 20).unwrap_or(Ponto::novo(0.0, 0.0));
                     blocos.push(Bloco { nome, base, entidades: Vec::new() });
                 }
@@ -1047,6 +1132,7 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
         }
     }
     let atual = l.camadas.por_nome.get("0").copied().unwrap_or(0);
-    let avisos = avisos(&l.ignorados, &l.ignorados_de_blocos);
+    let mut avisos = avisos(&l.ignorados, &l.ignorados_de_blocos);
+    avisos.extend(l.perdas.avisos());
     Ok(Aberto { doc: Documento::de_partes_com_blocos(l.camadas.lista, atual, blocos, entidades).com_unidade(unidade), avisos, versao_dxf: versao })
 }

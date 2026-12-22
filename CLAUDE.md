@@ -191,7 +191,7 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
 `aviso.dentroDeBlocos`), escritor da seção BLOCKS + INSERT, `.fcdz` com `blocos`, testes em `tests/arquivos.rs`
 ("blocos (INSERT)"). Não há biblioteca de blocos: só existem os do arquivo aberto (o comando INSERIR pede o nome;
 a lista para escolher entrou: `Estado.blocos` enquanto o Inserir espera o nome, botões na linha de comando). `ATTRIB` visível vira `TEXT` solto
-(sem ligação com o bloco); `ATTDEF` e `ATTRIB` invisível são pulados sem aviso. **MTEXT e HATCH (e) FEITOS em 29/09:** `MTEXT` vira um `Texto` por linha (`limpar_mtext`, ancoragem `71`,
+(sem ligação com o bloco); `ATTDEF` e `ATTRIB` invisível são pulados com `aviso.atributoSolto`. **MTEXT e HATCH (e) FEITOS em 29/09:** `MTEXT` vira um `Texto` por linha (`limpar_mtext`, ancoragem `71`,
 entrelinha 5/3 da altura; sem quebra automática pela largura `41`). `HATCH` = `Geometria::Hachura{contornos, padrao,
 nome}` (contorno de polilinha ou arestas linha/arco/elipse/spline-pelo-polígono-de-controle; `padrao` vazio = sólida).
 O quadro ganhou a seção de **preenchimentos** (`FCQ1`: contador após os textos, par-ímpar) — sólida vira área cheia,
@@ -256,6 +256,11 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
   .fcdz" (principal), "Gravar DXF assim mesmo" e "Cancelar" (mantém a aba e o não salvo). Só repete se aparecer perda nova
   (`Doc::perdas_aceitas`); depois de aceito, a aba e o título dizem "(DXF incompleto)" (`Doc::incompleto`) e o disco não
   recarrega por cima da memória. Todo aviso novo do escritor entra na pergunta sozinho.
+- **O que o DXF perde é contado** (`leitor::Perdas`, `escritor::avisos`), uma mensagem por tipo: largura de polilinha, fonte/
+  largura/inclinação de texto, tipo de linha e `$LTSCALE`, convertidos, atributos, elevação/3D, transparência, XDATA, GROUP; na
+  gravação, layout, grupo, camada sem plotar/transparente. O Z de círculo, arco e bloco e a linha contínua própria agora
+  ficam. `o_dxf_do_proprio_app_reabre_e_regrava_sem_aviso` impede alarme falso. **Não avisa:** estilos de cota (DIMSTYLE) e
+  layouts/viewports do arquivo lido.
 
 ## Fila de trabalho
 
