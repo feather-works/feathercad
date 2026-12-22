@@ -77,8 +77,11 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   Por isso `quadro::montar_deslocado` não recorta pela janela; `Cena::pintar` pula os textos fora dela.
   Medido em release, por movimento do mouse: 50 mil linhas + 5 mil textos, 63 ms → 1,2 ms; 2 mil + 200, 0,75 → 0,02 ms.
 - `config.json` estragado vira `config.json.ruim` em vez de ser regravado por cima ao abrir.
-- **Visto e não corrigido:** o snap percorre todas as entidades a cada movimento (`snap::achar`; 200 mil = 4 a 10 ms);
-  imagem arrastada só mostra o contorno (`Cena::pintar` não desenha `imagens`); a folga de recorte de polilinha com arco
+- **Snap** (22/12/2026): `snap::achar` percorre só as caixas das entidades (`Documento::caixas_do_snap`, 32 bytes cada, uma
+  vez por `versao`, como o mapa de ids) e abre as que contêm o cursor. A camada é conferida na hora. Por movimento: 2 mil
+  0,063 → 0,006 ms; 50 mil 1,6 → 0,17; 200 mil 6,6 → 0,64. O 1º movimento depois de editar refaz as caixas e custa
+  de 6 a 13 ms em 200 mil. Medir: `cargo run --release --example medir_snap` no core.
+- **Visto e não corrigido:** imagem arrastada só mostra o contorno (`Cena::pintar` não desenha `imagens`); a folga de recorte de polilinha com arco
   ignora o trecho que fecha e bulge maior que 1 (`segmentos_da`), a barriga pode sumir na beira da tela; em janela de
   800×480 o aviso fica em parte atrás do diálogo.
 

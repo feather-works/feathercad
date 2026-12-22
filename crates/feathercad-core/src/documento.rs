@@ -422,6 +422,9 @@ mod testes_unidade {
 /// A versão do desenho para a qual o mapa id → posição foi montado, e o mapa.
 type IndiceDeIds = Option<(u64, Arc<HashMap<Id, usize>>)>;
 
+/// A versão do desenho para a qual as caixas do snap foram calculadas, e as caixas, na ordem de `entidades`.
+type CaixasDoSnap = Option<(u64, Arc<Vec<crate::snap::CaixaDoSnap>>)>;
+
 /// O documento aberto.
 #[derive(Debug)]
 pub struct Documento {
@@ -440,6 +443,8 @@ pub struct Documento {
     /// Posição de cada id em `entidades`, montada sob demanda e válida só para a `versao` em que foi feita
     /// (toda mudança passa por `mudou()`, que sobe a versão). Troca a busca linear por uma consulta.
     indice: RwLock<IndiceDeIds>,
+    /// Onde cada entidade pode grudar o cursor, também sob demanda e por `versao`.
+    caixas_do_snap: RwLock<CaixasDoSnap>,
     limpo_na_versao: u64,
     pub(crate) desfazer: Vec<Passo>,
     pub(crate) refazer: Vec<Passo>,
@@ -495,6 +500,7 @@ impl Default for Documento {
             espaco_ativo: Espaco::Modelo,
             versao: 0,
             indice: RwLock::new(None),
+            caixas_do_snap: RwLock::new(None),
             limpo_na_versao: 0,
             desfazer: Vec::new(),
             refazer: Vec::new(),
@@ -677,6 +683,19 @@ impl Documento {
         let achada = mapa.get(&id).copied();
         *self.indice.write().unwrap_or_else(|e| e.into_inner()) = Some((versao, Arc::new(mapa)));
         achada
+    }
+
+    /// A caixa do snap de cada entidade, na ordem de `entidades`: calculada uma vez por versão do desenho. A camada não
+    /// entra na conta (quem usa confere `visivel` na hora).
+    pub(crate) fn caixas_do_snap(&self) -> Arc<Vec<crate::snap::CaixaDoSnap>> {
+        if let Some((v, caixas)) = self.caixas_do_snap.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if *v == self.versao {
+                return caixas.clone();
+            }
+        }
+        let caixas: Arc<Vec<_>> = Arc::new(self.entidades.iter().map(|e| crate::snap::caixa_do_snap(&e.geometria)).collect());
+        *self.caixas_do_snap.write().unwrap_or_else(|e| e.into_inner()) = Some((self.versao, caixas.clone()));
+        caixas
     }
 
     /// Aplica as mudanças como **um** passo de desfazer. Devolve os ids das entidades novas, na ordem.

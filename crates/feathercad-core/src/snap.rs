@@ -4,7 +4,7 @@
 //! exato). Dos candidatos dentro do alcance ganha o mais perto do cursor; o "Mais próximo" só vale quando
 //! nenhum outro tipo achou nada. Perpendicular e Tangente pedem o ponto anterior (`base`).
 
-use crate::documento::{Documento, Geometria};
+use crate::documento::{Documento, Entidade, Geometria};
 use crate::geom::{normalizar_graus, Ponto, Vertice};
 
 /// O tipo de um ponto de snap. A ordem é a de desempate (mais à frente perde o empate).
@@ -270,25 +270,35 @@ fn achados_da_prim(prim: &Prim, modos: &ModosSnap, base: Option<Ponto>, saida: &
     }
 }
 
-/// Rejeição rápida e conservadora: a caixa da forma, alargada pela tolerância, não contém o cursor. Evita decompor em
-/// primitivas (e calcular distâncias) cada uma das centenas de milhares de entidades a cada movimento do mouse.
-/// Texto e inserção nunca são rejeitados aqui (o snap "nó" delas segue a regra de sempre).
-fn longe_demais(g: &Geometria, cursor: Ponto, tolerancia: f64) -> bool {
-    let fora = |min: Ponto, max: Ponto| cursor.x < min.x - tolerancia || cursor.x > max.x + tolerancia || cursor.y < min.y - tolerancia || cursor.y > max.y + tolerancia;
+/// `[min x, min y, max x, max y]` de tudo em que uma entidade pode grudar o cursor.
+pub(crate) type CaixaDoSnap = [f64; 4];
+
+/// A caixa do snap de uma forma. Fora dela (mais o alcance) a entidade não dá ponto nenhum, e o cursor nem olha para ela:
+/// percorrer as caixas, juntas na memória, custa uma fração de percorrer as entidades. Quem não tem snap fica com a
+/// caixa vazia, que nunca contém o cursor.
+pub(crate) fn caixa_do_snap(g: &Geometria) -> CaixaDoSnap {
+    let mut c = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    let mut juntar = |p: Ponto, folga: f64| {
+        c = [c[0].min(p.x - folga), c[1].min(p.y - folga), c[2].max(p.x + folga), c[3].max(p.y + folga)];
+    };
     match g {
-        Geometria::Linha { a, b } => fora(Ponto::novo(a.x.min(b.x), a.y.min(b.y)), Ponto::novo(a.x.max(b.x), a.y.max(b.y))),
-        Geometria::Circulo { centro, raio } | Geometria::Arco { centro, raio, .. } => fora(Ponto::novo(centro.x - raio, centro.y - raio), Ponto::novo(centro.x + raio, centro.y + raio)),
-        // com arco (bulge) a barriga passa da caixa dos vértices: não rejeita
-        Geometria::Polilinha { vertices, .. } if !vertices.is_empty() && vertices.iter().all(|v| v.bulge == 0.0) => {
-            let (mut min, mut max) = (vertices[0].p, vertices[0].p);
-            for v in vertices {
-                min = Ponto::novo(min.x.min(v.p.x), min.y.min(v.p.y));
-                max = Ponto::novo(max.x.max(v.p.x), max.y.max(v.p.y));
+        Geometria::Texto { ponto, .. } | Geometria::Insercao { ponto, .. } | Geometria::Ponto { p: ponto } => juntar(*ponto, 0.0),
+        _ => {
+            let mut prims = Vec::new();
+            prims_da_entidade(g, &mut prims);
+            for p in prims {
+                match p {
+                    Prim::Seg(a, b) => {
+                        juntar(a, 0.0);
+                        juntar(b, 0.0);
+                    }
+                    // O círculo inteiro: o centro também gruda, mesmo longe do arco.
+                    Prim::Arco { centro, raio, .. } => juntar(centro, raio),
+                }
             }
-            fora(min, max)
         }
-        _ => false,
     }
+    c
 }
 
 /// Das primitivas dentro do alcance, só as `MAX_PARA_INTERSECAO` mais perto do cursor entram na conta das
@@ -299,14 +309,18 @@ const MAX_PARA_INTERSECAO: usize = 48;
 
 /// O melhor ponto de snap perto de `cursor` (dentro de `tolerancia`), ou `None`.
 pub fn achar(doc: &Documento, base: Option<Ponto>, cursor: Ponto, tolerancia: f64, modos: &ModosSnap) -> Option<Achado> {
+    let caixas = doc.caixas_do_snap();
+    let perto = |c: &CaixaDoSnap| cursor.x >= c[0] - tolerancia && cursor.x <= c[2] + tolerancia && cursor.y >= c[1] - tolerancia && cursor.y <= c[3] + tolerancia;
+    achar_entre(caixas.iter().zip(doc.entidades()).filter(|(c, e)| perto(c) && doc.visivel(e)).map(|(_, e)| e), base, cursor, tolerancia, modos)
+}
+
+/// O melhor ponto de snap entre as entidades dadas (a ordem delas desempata).
+fn achar_entre<'a>(entidades: impl Iterator<Item = &'a Entidade>, base: Option<Ponto>, cursor: Ponto, tolerancia: f64, modos: &ModosSnap) -> Option<Achado> {
     let mut candidatos: Vec<(Achado, f64)> = Vec::new();
     let mut proximas: Vec<Prim> = Vec::new();
     // Um vetor só, reaproveitado: um por entidade eram 100 mil alocações a cada movimento do mouse.
     let mut prims: Vec<Prim> = Vec::new();
-    for e in doc.entidades().iter().filter(|e| doc.visivel(e)) {
-        if longe_demais(&e.geometria, cursor, tolerancia) {
-            continue;
-        }
+    for e in entidades {
         prims.clear();
         prims_da_entidade(&e.geometria, &mut prims);
         // Todo ponto de snap está SOBRE uma primitiva: só quem passa dentro do alcance do cursor importa.
@@ -465,6 +479,89 @@ mod testes {
         let a = achar(&d, None, Ponto::novo(0.05, 0.05), 20.0, &so(TipoSnap::Intersecao)).unwrap();
         assert!(a.ponto.distancia(Ponto::novo(0.0, 0.0)) < 1e-9, "{:?}", a.ponto);
         assert!(inicio.elapsed().as_secs_f64() < 2.0, "demorou {:?}", inicio.elapsed());
+    }
+
+    /// Sorteio de semente fixa, de 0 a 1.
+    fn sorteio(s: &mut u64) -> f64 {
+        *s ^= *s << 13;
+        *s ^= *s >> 7;
+        *s ^= *s << 17;
+        (*s >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// Uma forma qualquer perto de `(ox, oy)`, inclusive enorme, quase reta e sem snap.
+    fn forma_sorteada(s: &mut u64, ox: f64, oy: f64) -> Geometria {
+        let p = Ponto::novo(ox + (sorteio(s) * 200.0).round(), oy + (sorteio(s) * 200.0).round());
+        let mut v = |bulges: &[f64]| -> Vec<Vertice> {
+            bulges.iter().map(|b| Vertice { p: Ponto::novo(p.x + sorteio(s) * 40.0, p.y + sorteio(s) * 40.0), bulge: *b }).collect()
+        };
+        let (reta, curva, quase_reta) = (v(&[0.0; 4]), v(&[0.4, -2.5, 0.0, 1.0]), v(&[1e-7, 0.0]));
+        let (raio, inicio, fim) = (1.0 + sorteio(s) * 20.0, sorteio(s) * 360.0, sorteio(s) * 360.0);
+        let fechada = sorteio(s) < 0.5;
+        match (sorteio(s) * 13.0) as u32 {
+            0..=2 => Geometria::Linha { a: p, b: reta[0].p },
+            3 => Geometria::Linha { a: Ponto::novo(p.x - 1e7, p.y - 1e7), b: Ponto::novo(p.x + 1e7, p.y + 1e7) },
+            4 => Geometria::Polilinha { vertices: reta, fechada },
+            5 => Geometria::Polilinha { vertices: curva, fechada },
+            6 => Geometria::Polilinha { vertices: quase_reta, fechada },
+            7 => Geometria::Circulo { centro: p, raio: if fechada { raio } else { raio * 1e5 } },
+            8 => Geometria::Arco { centro: p, raio, inicio, fim },
+            9 => Geometria::Texto { ponto: p, altura: 2.5, rotacao: 30.0, conteudo: "T".into(), h: crate::documento::AlinhaH::Centro, v: crate::documento::AlinhaV::Meio },
+            10 => Geometria::Insercao { bloco: 0, ponto: p, escala_x: 1.0, escala_y: 1.0, rotacao: 0.0 },
+            11 => Geometria::Ponto { p },
+            _ => Geometria::Hachura { contornos: vec![reta], padrao: Vec::new(), nome: String::new() },
+        }
+    }
+
+    /// Confere, em muitos pontos sorteados, que olhar só as caixas dá o mesmo que olhar todas as entidades.
+    fn conferir(d: &Documento, s: &mut u64, (ox, oy): (f64, f64), etapa: &str) {
+        let mut todos = ModosSnap::default();
+        todos.definir(TipoSnap::Tangente, true);
+        todos.definir(TipoSnap::Proximo, true);
+        let mut achados = 0;
+        for i in 0..400 {
+            let c = Ponto::novo(ox + sorteio(s) * 260.0 - 20.0, oy + sorteio(s) * 260.0 - 20.0);
+            let base = (i % 2 == 0).then(|| Ponto::novo(ox + sorteio(s) * 200.0, oy + sorteio(s) * 200.0));
+            let modos = if i % 3 == 0 { so(TipoSnap::TODOS[i % 9]) } else if i % 3 == 1 { todos } else { ModosSnap::default() };
+            let tolerancia = [0.5, 3.0, 25.0][i / 9 % 3];
+            let completa = achar_entre(d.entidades().iter().filter(|e| d.visivel(e)), base, c, tolerancia, &modos);
+            assert_eq!(achar(d, base, c, tolerancia, &modos), completa, "{etapa}, cursor {c:?}, alcance {tolerancia}");
+            achados += usize::from(completa.is_some());
+        }
+        assert!(achados > 100, "{etapa}: só {achados} pontos grudaram, o teste não prova nada");
+    }
+
+    #[test]
+    fn olhar_so_as_caixas_da_o_mesmo_que_a_busca_completa_tambem_depois_de_editar() {
+        use crate::documento::Mudanca;
+        let s = &mut 0x9E37_79B9_7F4A_7C15_u64;
+        for origem in [(0.0, 0.0), (650_000.0, 9_120_000.0)] {
+            let mut d = Documento::default();
+            for camada in 0..2 {
+                if camada == 1 {
+                    let i = d.nova_camada("B", None).unwrap();
+                    d.definir_camada_atual(i).unwrap();
+                }
+                for _ in 0..150 {
+                    d.adicionar_geometria(forma_sorteada(s, origem.0, origem.1));
+                }
+            }
+            conferir(&d, s, origem, "aberto");
+            let ids: Vec<_> = d.entidades().iter().map(|e| e.id).collect();
+            let mudancas = ids.iter().step_by(3).map(|id| if id % 2 == 0 { Mudanca::Remover(*id) } else { Mudanca::Trocar(*id, forma_sorteada(s, origem.0, origem.1)) });
+            d.aplicar_mudancas(mudancas.collect());
+            conferir(&d, s, origem, "editado");
+            assert!(d.desfazer());
+            conferir(&d, s, origem, "desfeito");
+            assert!(d.refazer());
+            conferir(&d, s, origem, "refeito");
+            // Direto na camada, sem subir a versão: a visibilidade vale na hora.
+            d.camadas[0].congelada = true;
+            conferir(&d, s, origem, "camada congelada");
+            d.camadas[0].congelada = false;
+            conferir(&d, s, origem, "camada de volta");
+            conferir(&d.copia_sem_historico(), s, origem, "outro documento de mesma versão");
+        }
     }
 
     #[test]
