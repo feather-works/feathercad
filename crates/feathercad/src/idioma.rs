@@ -102,6 +102,12 @@ pub fn para_o_motor(extras: &BTreeMap<String, Vec<String>>) -> Value {
     let regional = serde_json::json!({ "decimal": i["decimal"], "separador_de_coordenadas": i["separadorDeCoordenadas"], "casas": i["casas"] });
     let tabela = arquivo(&COMANDOS, &atual().0);
     let mut comandos = apelidos_padrao();
+    // O apelido que o usuário deu a um comando sai dos outros: a escolha dele vale mais que a tabela.
+    let do_usuario = |id: &str, a: &str| extras.get(id).into_iter().flatten().any(|x| x.trim().eq_ignore_ascii_case(a));
+    let tomados: Vec<&String> = extras.iter().filter(|(id, _)| comandos.contains_key(*id)).flat_map(|(_, v)| v).collect();
+    for (id, nomes) in comandos.iter_mut() {
+        nomes.retain(|a| do_usuario(id, a) || !tomados.iter().any(|x| x.trim().eq_ignore_ascii_case(a)));
+    }
     for (id, nomes) in comandos.iter_mut() {
         for a in extras.get(id).into_iter().flatten() {
             let a = a.trim().to_uppercase();
@@ -121,6 +127,39 @@ mod testes {
         assert_eq!(super::t("nao.existe"), "nao.existe");
         let m = super::para_o_motor(&Default::default());
         assert!(m["comandos"]["linha"].is_array(), "a tabela de comandos vai ao motor");
+    }
+
+    /// Todo apelido do inglês (os do AutoCAD) vale também em português, e toda dica que anuncia um apelido diz um que existe.
+    #[test]
+    fn apelidos_do_autocad_valem_em_portugues_e_as_dicas_nao_mentem() {
+        type Tabela = std::collections::BTreeMap<String, Vec<String>>;
+        let tabela = |c: &str| -> Tabela { serde_json::from_value(super::arquivo(&super::COMANDOS, c)["comandos"].clone()).unwrap() };
+        let (pt, en) = (tabela("pt-BR"), tabela("en-US"));
+        // Estes ainda não desenham um sólido de verdade: não ganham apelido novo.
+        let de_mentira = ["cilindro3d", "esfera3d", "toro3d", "cunha3d"];
+        for (id, apelidos) in en.iter().filter(|(id, _)| !de_mentira.contains(&id.as_str())) {
+            for a in apelidos {
+                let donos: Vec<_> = pt.iter().filter(|(_, v)| v.contains(a)).map(|(k, _)| k).collect();
+                assert_eq!(donos, [id], "{a} em português");
+            }
+        }
+        for (codigo, nomes) in [("pt-BR", &pt), ("en-US", &en)] {
+            let textos = super::arquivo(&super::TEXTOS, codigo);
+            for (botao, v) in textos["ribbon"]["botoes"].as_object().unwrap() {
+                let dica = v["dica"].as_str().unwrap_or("");
+                let Some(a) = dica.strip_suffix(')').and_then(|d| d.rsplit_once('(')).map(|(_, a)| a) else { continue };
+                let parece_apelido = a.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) && a != "F12";
+                assert!(!parece_apelido || nomes.values().flatten().any(|n| n == a), "{codigo}: {botao} anuncia ({a})");
+            }
+        }
+    }
+
+    #[test]
+    fn apelido_do_usuario_vence_o_da_tabela() {
+        let extras = std::collections::BTreeMap::from([("retangulo".to_string(), vec!["l".to_string()])]);
+        let c = super::para_o_motor(&extras)["comandos"].clone();
+        assert!(c["retangulo"].as_array().unwrap().contains(&"L".into()));
+        assert!(!c["linha"].as_array().unwrap().contains(&"L".into()), "L agora é só do retângulo");
     }
 
     #[test]

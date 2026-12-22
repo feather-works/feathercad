@@ -332,35 +332,35 @@
       },
       "anot_texto": {
         "rotulo": "Text",
-        "dica": "Creates a single-line text (TX)"
+        "dica": "Creates a single-line text (DT)"
       },
       "anot_cota": {
         "rotulo": "Dimension",
-        "dica": "Linear dimension: two points and line position (COT)"
+        "dica": "Linear dimension: two points and line position (DLI)"
       },
       "anot_cota_alinhada": {
         "rotulo": "Aligned dimension",
-        "dica": "Measures real distance between two points (CAL)"
+        "dica": "Measures real distance between two points (DAL)"
       },
       "anot_cota_raio": {
         "rotulo": "Radius",
-        "dica": "Dimensions radius of a circle or arc (CRA)"
+        "dica": "Dimensions radius of a circle or arc (DRA)"
       },
       "anot_cota_diametro": {
         "rotulo": "Diameter",
-        "dica": "Dimensions diameter of a circle or arc (CDI)"
+        "dica": "Dimensions diameter of a circle or arc (DDI)"
       },
       "anot_chamada": {
         "rotulo": "Leader",
-        "dica": "Leader line with arrow and text (CH)"
+        "dica": "Leader line with arrow and text (LE)"
       },
       "anot_tabela": {
         "rotulo": "Table",
-        "dica": "Table: grid of rows and columns (TAB)"
+        "dica": "Table: grid of rows and columns (TB)"
       },
       "anot_medir": {
         "rotulo": "Measure",
-        "dica": "Measures distance (2 clicks) or area (A) (MD)"
+        "dica": "Measures distance (2 clicks) or area (A) (MEA)"
       },
       "anot_contar": {
         "rotulo": "Count",

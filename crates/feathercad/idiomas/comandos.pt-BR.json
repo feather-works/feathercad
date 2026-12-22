@@ -2,156 +2,215 @@
   "comandos": {
     "linha": [
       "LINHA",
-      "L"
+      "L",
+      "LINE"
     ],
     "polilinha": [
       "PLINHA",
-      "PL"
+      "PL",
+      "PLINE"
     ],
     "circulo": [
       "CIRCULO",
-      "C"
+      "C",
+      "CIRCLE"
     ],
     "arco": [
       "ARCO",
-      "A"
+      "A",
+      "ARC"
     ],
     "inserir": [
       "INSERIR",
-      "I"
+      "I",
+      "INSERT"
     ],
     "desfazer": [
       "DESFAZER",
-      "U"
+      "U",
+      "UNDO"
     ],
     "refazer": [
-      "REFAZER"
+      "REFAZER",
+      "REDO"
     ],
     "apagar": [
       "APAGAR",
-      "AP"
+      "AP",
+      "ERASE",
+      "E"
     ],
     "mover": [
       "MOVER",
       "M",
-      "GRAB"
+      "GRAB",
+      "MOVE"
     ],
     "copiar": [
       "COPIAR",
       "CO",
-      "CP"
+      "CP",
+      "COPY"
     ],
     "girar": [
       "GIRAR",
-      "GI"
+      "GI",
+      "ROTATE",
+      "RO"
     ],
     "escala": [
       "ESCALA",
-      "ESC"
+      "ESC",
+      "SCALE",
+      "SC"
     ],
     "espelhar": [
       "ESPELHAR",
-      "ES"
+      "ES",
+      "MIRROR",
+      "MI"
     ],
     "esticar": [
       "ESTICAR",
-      "ET"
+      "ET",
+      "STRETCH",
+      "S"
     ],
     "matriz": [
       "MATRIZ",
-      "MZ"
+      "MZ",
+      "ARRAY",
+      "AR"
     ],
     "estender": [
       "ESTENDER",
-      "EX"
+      "EX",
+      "EXTEND"
     ],
     "aparar": [
       "APARAR",
-      "PA"
+      "PA",
+      "TRIM",
+      "TR"
     ],
     "deslocar": [
       "DESLOCAR",
       "DESL",
-      "O"
+      "O",
+      "OFFSET"
     ],
     "concordancia": [
       "CONCORDANCIA",
-      "CONC"
+      "CONC",
+      "FILLET",
+      "F"
     ],
     "retangulo": [
       "RETANGULO",
-      "RET"
+      "RET",
+      "RECTANGLE",
+      "REC"
     ],
     "elipse": [
       "ELIPSE",
-      "EL"
+      "EL",
+      "ELLIPSE"
     ],
     "hachura": [
       "HACHURA",
-      "H"
+      "H",
+      "HATCH"
     ],
     "texto": [
       "TEXTO",
-      "TX"
+      "TX",
+      "TEXT",
+      "DT"
     ],
     "cota": [
       "COTA",
-      "COT"
+      "COT",
+      "DIMLINEAR",
+      "DLI"
     ],
     "cota_alinhada": [
       "COTAALINHADA",
-      "CAL"
+      "CAL",
+      "DIMALIGNED",
+      "DAL"
     ],
     "cota_raio": [
       "COTARAIO",
-      "CRA"
+      "CRA",
+      "DIMRADIUS",
+      "DRA"
     ],
     "cota_diametro": [
       "COTADIAMETRO",
-      "CDI"
+      "CDI",
+      "DIMDIAMETER",
+      "DDI"
     ],
     "chamada": [
       "CHAMADA",
-      "CH"
+      "CH",
+      "LEADER",
+      "LE"
     ],
     "tabela": [
       "TABELA",
-      "TAB"
+      "TAB",
+      "TABLE",
+      "TB"
     ],
-    "contar": ["CONTAR", "QTD"],
+    "contar": ["CONTAR", "QTD", "COUNT", "CNT"],
     "medir": [
       "MEDIR",
-      "MD"
+      "MD",
+      "MEASUREGEOM",
+      "MEA"
     ],
     "colar": [
       "COLAR",
-      "CL"
+      "CL",
+      "PASTE",
+      "PASTECLIP"
     ],
     "tornar_atual": [
       "TORNARATUAL",
-      "TA"
+      "TA",
+      "LAYMCUR"
     ],
     "igualar_propriedades": [
       "IGUALARPROP",
-      "IP"
+      "IP",
+      "MATCHPROP",
+      "MA"
     ],
     "copiar_area": [
-      "COPIARAREA"
+      "COPIARAREA",
+      "COPYCLIP"
     ],
     "recortar": [
-      "RECORTAR"
+      "RECORTAR",
+      "CUTCLIP"
     ],
     "igualar_camada": [
       "IGUALARCAMADA",
-      "IC"
+      "IC",
+      "LAYMCH"
     ],
     "criar_bloco": [
       "CRIARBLOCO",
-      "BL"
+      "BL",
+      "BLOCK",
+      "B"
     ],
     "agrupar": [
       "AGRUPAR",
-      "AG"
+      "AG",
+      "GROUP",
+      "G"
     ],
     "3dface": [
       "3DFACE",
@@ -161,11 +220,13 @@
     "caixa3d": [
       "CAIXA3D",
       "BOX",
-      "CAIXA"
+      "CAIXA",
+      "3DBOX"
     ],
     "elevacao": [
       "ELEVACAO",
-      "ELEV"
+      "ELEV",
+      "ELEVATION"
     ],
     "cilindro3d": ["CILINDRO3D", "CYLINDER"],
     "esfera3d": ["ESFERA3D", "SPHERE"],
