@@ -436,21 +436,24 @@ impl App {
             return Task::none();
         };
         let atual = d.estado.arquivo.clone();
-        let padrao = formato.or_else(|| atual.as_ref().and_then(|a| Formato::da_extensao(&a.formato))).unwrap_or(padrao_config);
+        let padrao = formato.or_else(|| atual.as_ref().and_then(|a| Formato::de_nome(&a.formato))).unwrap_or(padrao_config);
         if let (false, Some(a)) = (como, &atual) {
             let caminho = PathBuf::from(&a.caminho);
-            // Ctrl+S sobre um DXF que não é R12 (ou que perdeu algo ao abrir): gravar R12 por cima jogaria fora para
-            // sempre o que o app não lê. Diz o que se perde e, se a pessoa quiser o DXF, pede outro nome.
+            // Ctrl+S sobre um DXF que perdeu algo ao abrir: gravar por cima jogaria fora para sempre o que o app não lê.
+            // Diz o que se perde e, se a pessoa quiser o DXF, pede outro nome.
             if d.dxf_perderia {
-                return self.perguntar_perdas(i, caminho, true);
+                return self.perguntar_perdas(i, caminho, padrao, true);
             }
-            let f = arquivos::formato_do_caminho(&caminho).unwrap_or(padrao);
-            return self.gravar_em(i, caminho, f);
+            return self.gravar_em(i, caminho, padrao);
         }
         let id = d.id;
         let base = atual.as_ref().map_or_else(|| d.nome(), |a| std::path::Path::new(&a.nome).file_stem().map_or_else(|| "desenho".into(), |s| s.to_string_lossy().into_owned()));
-        // O DXF que perderia algo ganha outro nome: aceitar a sugestão não cai em cima do original.
-        let sufixo = if d.dxf_perderia && padrao == Formato::Dxf { "-R12" } else { "" };
+        // O DXF que perderia algo e o R12 ganham outro nome: aceitar a sugestão não cai em cima do original.
+        let sufixo = match padrao {
+            Formato::DxfR12 if !base.ends_with("-R12") => "-R12",
+            Formato::Dxf if d.dxf_perderia => "-FeatherCAD",
+            _ => "",
+        };
         let nome = format!("{base}{sufixo}.{}", padrao.extensao());
         let pasta = atual.map(|a| PathBuf::from(a.caminho)).or_else(|| arquivos::pasta_padrao().map(|p| p.join("x")));
         Task::perform(arquivos::escolher_para_salvar(pasta, nome, padrao), move |r| Msg::Destino(id, r))
@@ -459,15 +462,15 @@ impl App {
     fn gravar_em(&mut self, i: usize, caminho: PathBuf, formato: Formato) -> Task<Msg> {
         let Some(d) = self.docs.get_mut(i) else { return Task::none() };
         let id = d.id;
-        let bytes = d.motor.gravar(formato.extensao());
-        let perdas = if formato == Formato::Dxf { Self::perdas_do_dxf(d, &caminho) } else { Vec::new() };
+        let bytes = d.motor.gravar(formato.nome());
+        let perdas = if formato.eh_dxf() { Self::perdas_do_dxf(d, &caminho) } else { Vec::new() };
         if bytes.is_ok() && perdas.iter().any(|m| quantos(m) > d.perdas_aceitas.get(&m.chave).copied().unwrap_or(0)) {
-            return self.perguntar_perdas(i, caminho, false);
+            return self.perguntar_perdas(i, caminho, formato, false);
         }
         match bytes.and_then(|b| arquivos::escrever(&mut d.motor, &caminho, formato, &b)) {
             Ok(e) => {
                 d.incompleto = !perdas.is_empty();
-                if formato != Formato::Dxf {
+                if !formato.eh_dxf() {
                     d.perdas_aceitas.clear();
                 }
                 d.visto = std::fs::metadata(&caminho).and_then(|m| m.modified()).ok();
@@ -485,30 +488,27 @@ impl App {
         }
     }
 
-    /// O que some ao gravar o desenho em DXF neste caminho: o que o R12 não guarda e, por cima do original que abriu
-    /// com avisos ou é de versão mais nova, também o que o app não leu dele. Vale logo depois de `Motor::gravar`.
+    /// O que some ao gravar o desenho em DXF neste caminho: o que a versão gravada não guarda e, por cima do original
+    /// que abriu com avisos, também o que o app não leu dele. Vale logo depois de `Motor::gravar`.
     fn perdas_do_dxf(d: &mut Doc, caminho: &std::path::Path) -> Vec<Mensagem> {
         let mut perdas = Vec::new();
         let original = d.estado.arquivo.as_ref().map(|a| PathBuf::from(&a.caminho));
         let mesmo = |o: &PathBuf| o == caminho || o.canonicalize().ok().is_some_and(|o| Some(o) == caminho.canonicalize().ok());
         if d.dxf_perderia && original.as_ref().is_some_and(mesmo) {
             perdas.extend(d.estado.avisos_do_arquivo.iter().cloned());
-            if arquivos::dxf_mais_novo_que_r12(caminho) {
-                perdas.push(Mensagem { chave: "aviso.versaoNova".into(), vars: Default::default() });
-            }
         }
         perdas.extend(d.motor.ponte.avisos_da_gravacao().iter().map(|m| Mensagem { chave: m.chave.clone(), vars: m.vars.clone() }));
         perdas
     }
 
     /// Mostra o que o DXF perde ANTES de gravar. `original`: é o Ctrl+S sobre o arquivo que o app não leu inteiro.
-    fn perguntar_perdas(&mut self, i: usize, caminho: PathBuf, original: bool) -> Task<Msg> {
+    fn perguntar_perdas(&mut self, i: usize, caminho: PathBuf, formato: Formato, original: bool) -> Task<Msg> {
         let pendente = self.pendente;
         self.ativar(Some(i));
         self.pendente = pendente;
         let Some(d) = self.docs.get_mut(i) else { return Task::none() };
         if original {
-            if let Err(e) = d.motor.gravar(Formato::Dxf.extensao()) {
+            if let Err(e) = d.motor.gravar(formato.nome()) {
                 let id = d.id;
                 self.largar_pendente_de(id);
                 self.avisar(tv("erro.salvar", &[("motivo", &e)]), true);
@@ -518,20 +518,20 @@ impl App {
         let lista = Self::perdas_do_dxf(d, &caminho);
         d.motor.ponte.avisos_da_gravacao().clear(); // nada foi ao disco: não são avisos deste arquivo
         let nome = caminho.file_name().map_or_else(|| d.nome(), |n| n.to_string_lossy().into_owned());
-        self.caixa = Some(Caixa::Perdas { id: d.id, nome, lista, destino: (!original).then_some(caminho) });
+        self.caixa = Some(Caixa::Perdas { id: d.id, nome, lista, destino: (!original).then_some(caminho), formato });
         Task::none()
     }
 
     fn perdas_respondidas(&mut self, em_fcdz: bool) -> Task<Msg> {
-        let Some(Caixa::Perdas { id, lista, destino, .. }) = self.caixa.take() else { return Task::none() };
+        let Some(Caixa::Perdas { id, lista, destino, formato, .. }) = self.caixa.take() else { return Task::none() };
         let Some(i) = self.indice_do(id) else { return Task::none() };
         if em_fcdz {
             return self.salvar_aba(i, true, Some(Formato::Fcdz));
         }
         self.docs[i].perdas_aceitas = lista.iter().map(|m| (m.chave.clone(), quantos(m))).collect();
         match destino {
-            Some(c) => self.gravar_em(i, c, Formato::Dxf),
-            None => self.salvar_aba(i, true, Some(Formato::Dxf)),
+            Some(c) => self.gravar_em(i, c, formato),
+            None => self.salvar_aba(i, true, Some(formato)),
         }
     }
 
@@ -857,6 +857,7 @@ impl App {
             "zoom_menos" => return Task::done(Msg::Zoom(1.0 / FATOR_DO_ZOOM)),
             "alternar_tema" => return Task::done(Msg::Tema),
             "salvar_dxf" => return self.salvar(true, Some(Formato::Dxf)),
+            "salvar_dxf_r12" => return self.salvar(true, Some(Formato::DxfR12)),
             "salvar_fcdz" => return self.salvar(true, Some(Formato::Fcdz)),
             "monitor" => return self.janelas.alternar(Janela::Monitor, Size::new(980.0, 640.0), true),
             "configuracoes" => return Task::done(Msg::Config(MsgConfig::Secao("aparencia"))),
@@ -1550,6 +1551,16 @@ mod testes {
     }
 
     #[test]
+    fn dxf_padrao_guarda_a_hachura_e_grava_sem_perguntar() {
+        let mut app = app_com_hachura();
+        let dxf = arquivos::pasta_de_teste().join("sem-perdas.dxf");
+        let id = app.docs[0].id;
+        manda(&mut app, Msg::Destino(id, Some((dxf.clone(), Formato::Dxf))));
+        assert!(app.caixa.is_none() && !app.docs[0].incompleto && !app.docs[0].estado.sujo);
+        assert_eq!(feathercad_io::abrir(&std::fs::read(&dxf).unwrap()).unwrap().doc.entidades().len(), 2);
+    }
+
+    #[test]
     fn dxf_que_perde_algo_pergunta_antes_de_gravar_e_cancelar_nao_fecha() {
         let mut app = app_com_hachura();
         let dxf = arquivos::pasta_de_teste().join("perdas.dxf");
@@ -1557,21 +1568,21 @@ mod testes {
         let id = app.docs[0].id;
         manda(&mut app, Msg::FecharAba(0));
         manda(&mut app, Msg::Caixa(MsgCaixa::Salvar));
-        manda(&mut app, Msg::Destino(id, Some((dxf.clone(), Formato::Dxf))));
+        manda(&mut app, Msg::Destino(id, Some((dxf.clone(), Formato::DxfR12))));
         assert!(perdas(&app).is_some_and(|l| l.len() == 1) && !dxf.exists(), "pergunta antes de tocar o disco");
         manda(&mut app, Msg::Caixa(MsgCaixa::Fechar));
         assert!(app.docs.len() == 1 && app.docs[0].estado.sujo && app.pendente.is_none(), "cancelar mantém a aba e o não salvo");
         assert!(app.a_copiar().iter().any(|c| c.id == id), "e a cópia de recuperação continua sendo feita");
         // Trocar de aba (ou abrir outro arquivo) com a pergunta aberta também larga o "salvar e fechar".
         app.pendente = Some(Depois::FecharAba(id));
-        manda(&mut app, Msg::Destino(id, Some((dxf.clone(), Formato::Dxf))));
+        manda(&mut app, Msg::Destino(id, Some((dxf.clone(), Formato::DxfR12))));
         assert!(perdas(&app).is_some() && app.pendente.is_some());
         app.ativar(Some(0));
         assert!(app.caixa.is_none() && app.pendente.is_none());
         // Salvar em .fcdz grava tudo e fecha.
         manda(&mut app, Msg::FecharAba(0));
         manda(&mut app, Msg::Caixa(MsgCaixa::Salvar));
-        manda(&mut app, Msg::Destino(id, Some((dxf.clone(), Formato::Dxf))));
+        manda(&mut app, Msg::Destino(id, Some((dxf.clone(), Formato::DxfR12))));
         manda(&mut app, Msg::Caixa(MsgCaixa::Salvar));
         assert!(app.docs.len() == 1 && !dxf.exists(), "o .fcdz ainda espera o nome");
         let fcdz = dxf.with_extension("fcdz");
@@ -1586,7 +1597,7 @@ mod testes {
         let dxf = arquivos::pasta_de_teste().join("aceito.dxf");
         let _ = std::fs::remove_file(&dxf);
         let id = app.docs[0].id;
-        manda(&mut app, Msg::Destino(id, Some((dxf.clone(), Formato::Dxf))));
+        manda(&mut app, Msg::Destino(id, Some((dxf.clone(), Formato::DxfR12))));
         manda(&mut app, Msg::Caixa(MsgCaixa::Descartar));
         assert!(dxf.exists() && app.caixa.is_none() && !app.docs[0].estado.sujo);
         assert!(app.docs[0].incompleto && app.docs[0].titulo().contains(&t("perdas.marca")), "{}", app.docs[0].titulo());
@@ -1621,7 +1632,7 @@ mod testes {
         let id = app.doc().unwrap().id;
         let salvar = || Msg::Salvar { como: false, formato: None };
         manda(&mut app, salvar());
-        assert_eq!(perdas(&app).unwrap(), ["aviso.entidadesIgnoradas", "aviso.versaoNova"]);
+        assert_eq!(perdas(&app).unwrap(), ["aviso.entidadesIgnoradas"]);
         // Aceito e o nome novo cancelado: o Ctrl+S seguinte pergunta outra vez, o original não é tocado.
         manda(&mut app, Msg::Caixa(MsgCaixa::Descartar));
         manda(&mut app, Msg::Destino(id, None));

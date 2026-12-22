@@ -18,7 +18,15 @@ const FILHAS: [&str; 3] = ["VERTEX", "SEQEND", "ATTDEF"];
 const POLYLINE_NAO_2D: i32 = 16 | 64;
 /// Vértice de controle de spline numa `POLYLINE` ajustada: não faz parte do traçado.
 const VERTICE_DE_CONTROLE: i32 = 16;
-
+/// O aplicativo do XDATA em que o AutoCAD guarda a transparência da camada.
+const TRANSPARENCIA_DA_CAMADA: &str = "AcCmTransparency";
+/// Objetos que o AutoCAD põe em todo arquivo e que não mudam um desenho 2D: regravar sem eles não perde nada.
+/// `LAYOUT`, `GROUP` e `IMAGEDEF` são tratados à parte. Qualquer outro objeto que fica de fora vira aviso.
+const OBJETOS_DE_FABRICA: [&str; 21] = [
+    "DICTIONARY", "ACDBDICTIONARYWDFLT", "ACDBPLACEHOLDER", "DICTIONARYVAR", "IMAGEDEF", "IMAGEDEF_REACTOR", "RASTERVARIABLES", "WIPEOUTVARIABLES",
+    "MLINESTYLE", "MATERIAL", "VISUALSTYLE", "SCALE", "TABLESTYLE", "MLEADERSTYLE", "CELLSTYLEMAP", "SUN", "MENTALRAYRENDERSETTINGS",
+    "RAPIDRTRENDERSETTINGS", "ACDBDETAILVIEWSTYLE", "ACDBSECTIONVIEWSTYLE", "FIELDLIST",
+];
 
 /// Divide o texto em objetos (cada um começa numa tag `0`). Comentários (`999`)
 /// somem aqui. Erro de formato diz a linha.
@@ -111,12 +119,18 @@ impl Camadas {
         c.plotar = o.numero(290) != Some(0.0);
         c.tipo_linha = o.primeiro(6).and_then(TipoLinha::de_nome_dxf).unwrap_or(TipoLinha::Continua);
         c.espessura = o.numero(370).filter(|e| *e >= 0.0).map(|e| (e / 100.0) as f32);
-        // Transparência (440): `0x02000000 + alfa` (255 = opaca).
-        c.transparencia = o.numero(440).map_or(0, |v| {
+        // Transparência: `0x02000000 + alfa` (255 = opaca), no XDATA `AcCmTransparency` (alguns programas usam o 440).
+        c.transparencia = transparencia_no_xdata(o).or_else(|| o.numero(440)).map_or(0, |v| {
             let v = v as u32;
             if v >> 24 == 2 { (100.0 - f64::from(v & 0xFF) / 255.0 * 100.0).round().clamp(0.0, 90.0) as u8 } else { 0 }
         });
     }
+}
+
+/// O `1071` que segue o `1001 AcCmTransparency` de uma LAYER.
+fn transparencia_no_xdata(o: &Objeto<'_>) -> Option<f64> {
+    let i = o.tags.iter().position(|(c, v)| *c == 1001 && v.trim() == TRANSPARENCIA_DA_CAMADA)?;
+    o.tags.get(i + 1).filter(|t| t.0 == 1071).and_then(|t| numero(t.1))
 }
 
 fn espaco_do(o: &Objeto<'_>) -> Espaco {
@@ -146,10 +160,11 @@ fn fechada(o: &Objeto<'_>) -> bool {
 /// Uma `LWPOLYLINE`: cada `10` abre um vértice; o `20` é o Y dele e o `42` o *bulge* dele.
 fn lwpolilinha(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
     let mut vertices: Vec<Vertice> = Vec::new();
+    let elevacao = o.numero(38).unwrap_or(0.0);
     for (c, v) in &o.tags {
         let n = v.trim().parse::<f64>().ok().filter(|n| n.is_finite());
         match (*c, n, vertices.last_mut()) {
-            (10, Some(x), _) => vertices.push(Vertice { p: Ponto::novo(x, 0.0), bulge: 0.0 }),
+            (10, Some(x), _) => vertices.push(Vertice { p: Ponto::novo3d(x, 0.0, elevacao), bulge: 0.0 }),
             (20, Some(y), Some(u)) => u.p.y = y,
             (42, Some(b), Some(u)) => u.bulge = b,
             _ => {}
@@ -254,7 +269,7 @@ fn cantos(o: &Objeto<'_>) -> Vec<Ponto> {
     v
 }
 
-/// Um `SOLID` (ou `TRACE`): área cheia. A ordem dos cantos no DXF é 1, 2, 4, 3 (em "Z").
+/// Um `SOLID` (ou `TRACE`): área cheia, sem nome de padrão (é o que a distingue de um `HATCH` cheio ao regravar). A ordem dos cantos no DXF é 1, 2, 4, 3 (em "Z").
 fn solido(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
     let mut c = cantos(o);
     if c.len() < 3 {
@@ -264,7 +279,7 @@ fn solido(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
         c.swap(2, 3);
     }
     let laco = c.into_iter().map(|p| Vertice { p, bulge: 0.0 }).collect();
-    Some(NovaEntidade { camada: camada_da(o, camadas), cor: cor_da_entidade(o), geometria: Geometria::Hachura { contornos: vec![laco], padrao: Vec::new(), nome: "SOLID".into() }, props: props_da(o), espaco: espaco_do(o) })
+    Some(NovaEntidade { camada: camada_da(o, camadas), cor: cor_da_entidade(o), geometria: Geometria::Hachura { contornos: vec![laco], padrao: Vec::new(), nome: String::new() }, props: props_da(o), espaco: espaco_do(o) })
 }
 
 /// Um `3DFACE`: polígono plano no espaço 3D.
@@ -528,7 +543,7 @@ impl Leitor<'_, '_> {
     }
 }
 
-/// Uma aresta de contorno de hachura, amostrada em pontos (arco, elipse; spline pelo polígono de controle).
+/// Uma aresta de contorno de hachura: reta, arco (exato, por *bulge*), elipse amostrada ou spline pelo polígono de controle.
 fn aresta_da_hachura(r: &mut Leitor<'_, '_>, tipo: i32, pts: &mut Vec<Vertice>) -> Option<()> {
     let mut poe = |p: Ponto| pts.push(Vertice { p, bulge: 0.0 });
     match tipo {
@@ -554,6 +569,16 @@ fn aresta_da_hachura(r: &mut Leitor<'_, '_>, tipo: i32, pts: &mut Vec<Vertice>) 
             let mut varredura = if anti_horario { normalizar_graus(a2 - a1) } else { -normalizar_graus(a1 - a2) };
             if varredura == 0.0 {
                 varredura = if anti_horario { 360.0 } else { -360.0 };
+            }
+            if tipo == 2 {
+                // Um *bulge* vai até meia-volta: o arco maior que isso entra em dois pedaços.
+                let n = if varredura.abs() > 180.0 { 2 } else { 1 };
+                let bulge = (varredura / f64::from(n) / 4.0).to_radians().tan();
+                for k in 0..=n {
+                    let (s, c) = (a1 + varredura * f64::from(k) / f64::from(n)).to_radians().sin_cos();
+                    pts.push(Vertice { p: Ponto::novo(centro.x + eixo.x * c, centro.y + eixo.x * s), bulge: if k < n { bulge } else { 0.0 } });
+                }
+                return Some(());
             }
             let n = ((varredura.abs() / 5.0).ceil() as usize).max(4);
             for k in 0..=n {
@@ -617,7 +642,14 @@ fn hachura(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
         while r.espiar() == Some(330) {
             r.i += 1;
         }
-        laco.dedup_by(|b, a| (a.p.x - b.p.x).abs() < 1e-12 && (a.p.y - b.p.y).abs() < 1e-12 && a.bulge == 0.0);
+        laco.dedup_by(|b, a| {
+            let repetido = (a.p.x - b.p.x).abs() < 1e-12 && (a.p.y - b.p.y).abs() < 1e-12 && a.bulge == 0.0;
+            if repetido {
+                // O ponto que fica é o começo da aresta seguinte: a curva dela vai junto.
+                a.bulge = b.bulge;
+            }
+            repetido
+        });
         // Dois vértices com bulge formam um círculo (duas meias-voltas).
         if laco.len() >= 3 || (laco.len() == 2 && laco.iter().any(|v| v.bulge != 0.0)) {
             contornos.push(laco);
@@ -625,6 +657,9 @@ fn hachura(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
     }
     if contornos.is_empty() {
         return None;
+    }
+    if let Some(z) = o.numero(30).filter(|z| *z != 0.0) {
+        contornos.iter_mut().flatten().for_each(|v| v.p.z = z);
     }
     let mut padrao = Vec::new();
     if !solido && r.ate(78).is_some_and(|n| n > 0.0) {
@@ -759,6 +794,10 @@ struct Perdas {
     /// Há linha que não é contínua (só então o `$LTSCALE` faz diferença).
     tracejado: bool,
     escala_de_linha: bool,
+    /// Definições e variáveis do arquivo que não ficam: estilos, tipos de linha, objetos de outros programas…
+    definicoes: BTreeMap<String, usize>,
+    /// O arquivo pede outra marca para os pontos (`$PDMODE`), o que só importa se houver `POINT`.
+    marca_de_ponto: bool,
 }
 
 /// As entidades 2D que vivem no OCS: a extrusão `210/220/230` gira ou espelha o que se vê.
@@ -769,6 +808,47 @@ impl Perdas {
         if houve {
             *self.por_aviso.entry(chave).or_default() += 1;
         }
+    }
+
+    fn definicao(&mut self, tipo: &str, houve: bool) {
+        if houve {
+            *self.definicoes.entry(tipo.to_string()).or_default() += 1;
+        }
+    }
+
+    /// As variáveis do cabeçalho que mudam o desenho e o app não guarda.
+    fn do_cabecalho(&mut self, o: &Objeto<'_>) {
+        let numero_de = |nome: &str, codigo: i32| variavel(o, nome, codigo).and_then(numero);
+        self.escala_de_linha = numero_de("$LTSCALE", 40).is_some_and(|v| v != 1.0);
+        self.marca_de_ponto = numero_de("$PDMODE", 70).is_some_and(|v| v != 0.0) || numero_de("$PDSIZE", 40).is_some_and(|v| v != 0.0);
+        self.definicao("$INSUNITS", numero_de("$INSUNITS", 70).is_some_and(|v| v != 0.0) && unidade_do_cabecalho(o).is_none());
+        self.definicao("$CUSTOMPROPERTY", variavel(o, "$CUSTOMPROPERTYTAG", 1).is_some());
+    }
+
+    /// Uma linha das tabelas STYLE, DIMSTYLE e LTYPE: os estilos de fábrica não contam, os da pessoa sim.
+    fn da_tabela(&mut self, o: &Objeto<'_>) {
+        let nome = o.primeiro(2).unwrap_or("").trim().to_uppercase();
+        let perde = match o.tipo {
+            "LTYPE" => !matches!(nome.as_str(), "BYLAYER" | "BYBLOCK") && TipoLinha::TODOS.iter().all(|t| t.nome_dxf() != nome),
+            "DIMSTYLE" => !matches!(nome.as_str(), "STANDARD" | "ANNOTATIVE" | "ISO-25"),
+            // Sem nome = arquivo de formas (SHX) de um tipo de linha.
+            _ if nome == "STANDARD" => {
+                let fonte = o.primeiro(3).unwrap_or("").trim().to_lowercase();
+                !matches!(fonte.as_str(), "" | "txt" | "txt.shx") || o.numero(41).is_some_and(|l| l != 1.0) || o.numero(50).is_some_and(|i| i != 0.0)
+            }
+            _ => nome != "ANNOTATIVE",
+        };
+        self.definicao(o.tipo, perde);
+    }
+
+    /// Um LAYOUT: o conteúdo dele já é contado à parte; aqui, o nome próprio e a impressora escolhida.
+    fn do_layout(&mut self, o: &Objeto<'_>) {
+        let nome = o.tags.iter().skip_while(|(c, v)| !(*c == 100 && v.trim() == "AcDbLayout")).find(|(c, _)| *c == 1).map_or("", |(_, v)| v.trim());
+        let numero_do_padrao = nome.strip_prefix("Layout").map(str::trim);
+        let de_fabrica = nome == "Model" || numero_do_padrao.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        let impressora = o.tags.iter().take_while(|(_, v)| v.trim() != "AcDbLayout").find(|(c, _)| *c == 2).map_or("", |(_, v)| v.trim());
+        let com_impressora = !impressora.is_empty() && !impressora.eq_ignore_ascii_case("none_device");
+        self.contar("aviso.layoutIgnorado", !de_fabrica || com_impressora);
     }
 
     /// Um nome de tipo de linha (`6`): só os que o app grava com o mesmo nome voltam iguais.
@@ -786,12 +866,14 @@ impl Perdas {
         let convertida = match o.tipo {
             "MTEXT" | "DIMENSION" | "ARC_DIMENSION" | "LARGE_RADIAL_DIMENSION" | "ACAD_TABLE" | "ELLIPSE" | "SPLINE" | "MULTILEADER" => true,
             "INSERT" if inteiro(70) > 1 || inteiro(71) > 1 => true,
-            "HATCH" if inteiro(450) == 1 => true,
+            "HATCH" if inteiro(450) == 1 || hachura_aproximada(o) => true,
+            // Curva ajustada (2) ou spline (4) feita de polilinha: fica só o traçado.
+            "POLYLINE" if inteiro(70) & 6 != 0 => true,
             "LINE" | "LWPOLYLINE" | "POLYLINE" | "TEXT" | "ATTRIB" | "CIRCLE" | "ARC" | "INSERT" | "HATCH" | "POINT" | "SOLID" | "TRACE" | "3DFACE" | "IMAGE" => false,
             _ => return, // fica de fora inteira: já é contada em `Ignorados`
         };
         if convertida {
-            let nome = ["MTEXT", "ACAD_TABLE", "ELLIPSE", "SPLINE", "MULTILEADER", "INSERT", "HATCH"].into_iter().find(|t| *t == o.tipo).unwrap_or("DIMENSION");
+            let nome = ["MTEXT", "ACAD_TABLE", "ELLIPSE", "SPLINE", "MULTILEADER", "INSERT", "HATCH", "POLYLINE"].into_iter().find(|t| *t == o.tipo).unwrap_or("DIMENSION");
             *self.convertidas.entry(nome).or_default() += 1;
         }
         if matches!(o.tipo, "LWPOLYLINE" | "POLYLINE") {
@@ -807,10 +889,17 @@ impl Perdas {
         let linha = self.tipo_de_linha(o.primeiro(6));
         self.contar("aviso.linhaTrocada", linha || difere(48, 1.0));
         let reto = !difere(210, 0.0) && !difere(220, 0.0) && (!difere(230, 1.0) || (matches!(o.tipo, "CIRCLE" | "ARC") && !difere(230, -1.0)));
-        let elevada = (o.tipo == "LWPOLYLINE" && difere(38, 0.0)) || (o.tipo == "HATCH" && difere(30, 0.0));
-        self.contar("aviso.plano3d", difere(39, 0.0) || elevada || (COM_OCS.contains(&o.tipo) && !reto));
+        // A escala em Z que se grava é a de X e Y, se iguais; senão 1.
+        let escala_z = o.tipo == "INSERT" && difere(43, 1.0) && difere(43, o.numero(41).unwrap_or(1.0).abs());
+        self.contar("aviso.plano3d", difere(39, 0.0) || escala_z || (COM_OCS.contains(&o.tipo) && !reto));
         let translucida = o.numero(440).is_some_and(|v| (v as u32) >> 24 == 2 && (v as u32) & 0xFF != 0xFF);
-        self.contar("aviso.aparenciaIgnorada", translucida || inteiro(60) == 1);
+        let arestas_ocultas = o.tipo == "3DFACE" && inteiro(70) != 0;
+        let nome_de_cor = o.primeiro(430).is_some_and(|n| !n.trim().is_empty());
+        self.contar("aviso.aparenciaIgnorada", translucida || inteiro(60) == 1 || arestas_ocultas || nome_de_cor || (o.tipo == "IMAGE" && imagem_ajustada(o)));
+        let do_bloco = (inteiro(62) == 0 && o.numero(62).is_some() && o.numero(420).is_none()) || o.primeiro(6).is_some_and(|t| t.trim().eq_ignore_ascii_case("BYBLOCK")) || inteiro(370) < -1;
+        self.contar("aviso.porBloco", do_bloco);
+        self.contar("aviso.hachuraSolta", o.tipo == "HATCH" && inteiro(71) == 1);
+        self.definicao("$PDMODE", o.tipo == "POINT" && self.marca_de_ponto && !self.definicoes.contains_key("$PDMODE"));
         self.contar("aviso.dadosExtras", o.tags.iter().any(|(c, _)| *c >= 1000));
     }
 
@@ -818,9 +907,33 @@ impl Perdas {
         let n: usize = self.convertidas.values().sum();
         let tipos: Vec<String> = self.convertidas.iter().map(|(t, q)| format!("{q} {t}")).collect();
         let convertidas = (n > 0).then(|| Mensagem::nova("aviso.convertidos").com("n", &n.to_string()).com("tipos", &tipos.join(", ")));
+        let n: usize = self.definicoes.values().sum();
+        let tipos: Vec<String> = self.definicoes.iter().map(|(t, q)| format!("{q} {t}")).collect();
+        let definicoes = (n > 0).then(|| Mensagem::nova("aviso.definicoesIgnoradas").com("n", &n.to_string()).com("tipos", &tipos.join(", ")));
         let escala = (self.escala_de_linha && self.tracejado).then(|| Mensagem::nova("aviso.escalaDeLinha"));
-        convertidas.into_iter().chain(self.por_aviso.into_iter().map(|(chave, n)| Mensagem::nova(chave).com("n", &n.to_string()))).chain(escala)
+        convertidas.into_iter().chain(self.por_aviso.into_iter().map(|(chave, n)| Mensagem::nova(chave).com("n", &n.to_string()))).chain(escala).chain(definicoes)
     }
+}
+
+/// O contorno tem elipse ou spline (que viram segmentos), as linhas do padrão faltam, ou as ilhas seguem outra regra
+/// que não a par-ímpar (`75`: 1 = só o de fora, 2 = sem ilhas).
+fn hachura_aproximada(o: &Objeto<'_>) -> bool {
+    let tem = |codigo: i32, valores: &[&str]| o.tags.iter().any(|(c, v)| *c == codigo && valores.contains(&v.trim()));
+    let caminhos = o.numero(91).unwrap_or(0.0);
+    let sem_linhas = o.numero(70) == Some(0.0) && o.primeiro(53).is_none();
+    tem(72, &["3", "4"]) || sem_linhas || (tem(75, &["1"]) && caminhos > 2.0) || (tem(75, &["2"]) && caminhos > 1.0)
+}
+
+/// Brilho, contraste ou esmaecido fora do padrão, ou um recorte que não é a imagem inteira.
+fn imagem_ajustada(o: &Objeto<'_>) -> bool {
+    let difere = |c: i32, padrao: f64| o.numero(c).is_some_and(|v| (v - padrao).abs() > 1e-6);
+    let inteira = |c: i32, tamanho: i32| {
+        let v: Vec<f64> = o.tags.iter().filter(|t| t.0 == c).filter_map(|t| numero(t.1)).collect();
+        let (min, max) = v.iter().fold((f64::MAX, f64::MIN), |(a, b), n| (a.min(*n), b.max(*n)));
+        (min + 0.5).abs() < 1e-6 && o.numero(tamanho).is_some_and(|t| (max - t + 0.5).abs() < 1e-6)
+    };
+    let recortada = o.numero(280) == Some(1.0) && (o.numero(71) == Some(2.0) || !inteira(14, 13) || !inteira(24, 23));
+    difere(281, 50.0) || difere(282, 50.0) || difere(283, 0.0) || recortada
 }
 
 /// Tudo que a leitura vai acumulando: camadas, o mapa dos blocos e o que foi deixado de fora.
@@ -1049,6 +1162,19 @@ fn entidade(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<Nova
     consumidos
 }
 
+/// Põe os membros de um `GROUP` (os `340`) no grupo `numero`. `false` se algo dele se perde: o nome, o "não selecionável",
+/// ou um membro que já está noutro grupo (aqui cada objeto tem um só).
+fn agrupar(o: &Objeto<'_>, numero: u32, por_handle: &BTreeMap<String, std::ops::Range<usize>>, entidades: &mut [NovaEntidade]) -> bool {
+    let mut inteiro = o.numero(70) == Some(1.0) && o.numero(71) != Some(0.0);
+    for (_, h) in o.tags.iter().filter(|(c, _)| *c == 340) {
+        for e in por_handle.get(&h.trim().to_uppercase()).and_then(|r| entidades.get_mut(r.clone())).into_iter().flatten() {
+            inteiro &= e.props.grupo.is_none();
+            e.props.grupo.get_or_insert(numero);
+        }
+    }
+    inteiro
+}
+
 /// Lê um DXF de texto.
 pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
     if bytes.starts_with(BINARIO.as_bytes()) {
@@ -1075,6 +1201,11 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
     let mut secao = "";
     let mut versao = None;
     let mut unidade = None;
+    let mut camada_atual = None;
+    // Handle da entidade → o que ela virou em `entidades` (os GROUP dizem os membros pelo handle).
+    let com_grupos = objs.iter().any(|o| o.tipo == "GROUP");
+    let mut por_handle: BTreeMap<String, std::ops::Range<usize>> = BTreeMap::new();
+    let mut grupos = 0;
     let mut i = 0;
     while i < objs.len() {
         let o = &objs[i];
@@ -1086,7 +1217,8 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
                 if secao == "HEADER" {
                     versao = variavel(o, "$ACADVER", 1).map(str::to_string);
                     unidade = unidade_do_cabecalho(o);
-                    l.perdas.escala_de_linha = variavel(o, "$LTSCALE", 40).and_then(numero).is_some_and(|v| v != 1.0);
+                    camada_atual = variavel(o, "$CLAYER", 8).map(|c| decodificar_u(c).to_lowercase());
+                    l.perdas.do_cabecalho(o);
                 }
             }
             "ENDSEC" => {
@@ -1097,9 +1229,17 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
                 l.camadas.da_tabela(o);
                 let trocado = l.perdas.tipo_de_linha(o.primeiro(6));
                 l.perdas.contar("aviso.linhaTrocada", trocado);
+                l.perdas.contar("aviso.dadosExtras", o.tags.iter().any(|(c, v)| *c == 1001 && v.trim() != TRANSPARENCIA_DA_CAMADA));
             }
+            "STYLE" | "DIMSTYLE" | "LTYPE" if secao == "TABLES" => l.perdas.da_tabela(o),
             t @ ("VIEW" | "UCS") if secao == "TABLES" => ignorar(&mut l.ignorados, t),
-            "GROUP" if secao == "OBJECTS" => l.perdas.contar("aviso.grupoIgnorado", true),
+            "GROUP" if secao == "OBJECTS" => {
+                grupos += 1;
+                let inteiro = agrupar(o, grupos, &por_handle, &mut entidades);
+                l.perdas.contar("aviso.grupoIgnorado", !inteiro);
+            }
+            "LAYOUT" if secao == "OBJECTS" => l.perdas.do_layout(o),
+            t if secao == "OBJECTS" => l.perdas.definicao(t, !OBJETOS_DE_FABRICA.contains(&t)),
             "ATTDEF" => l.perdas.contar("aviso.atributoSolto", secao == "ENTITIES" || em_bloco == Some(true)),
             "BLOCK" if secao == "BLOCKS" => {
                 let nome = decodificar_u(o.primeiro(2).unwrap_or(""));
@@ -1126,12 +1266,16 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
                 }
             }
             t if secao == "ENTITIES" && !FILHAS.contains(&t) => {
+                let antes = entidades.len();
                 i += entidade(objs.as_slice(), i - 1, &mut l, &mut entidades, false);
+                if let (true, Some(h)) = (com_grupos, o.primeiro(5)) {
+                    por_handle.insert(h.trim().to_uppercase(), antes..entidades.len());
+                }
             }
             _ => {}
         }
     }
-    let atual = l.camadas.por_nome.get("0").copied().unwrap_or(0);
+    let atual = camada_atual.and_then(|c| l.camadas.por_nome.get(&c)).or_else(|| l.camadas.por_nome.get("0")).copied().unwrap_or(0);
     let mut avisos = avisos(&l.ignorados, &l.ignorados_de_blocos);
     avisos.extend(l.perdas.avisos());
     Ok(Aberto { doc: Documento::de_partes_com_blocos(l.camadas.lista, atual, blocos, entidades).com_unidade(unidade), avisos, versao_dxf: versao })

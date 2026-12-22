@@ -464,7 +464,11 @@
       },
       "saida_dxf": {
         "rotulo": "Salvar DXF",
-        "dica": "Salva o desenho no formato DXF"
+        "dica": "Salva o desenho em DXF (R2004), que abre em qualquer CAD atual"
+      },
+      "saida_dxf_r12": {
+        "rotulo": "Salvar DXF R12",
+        "dica": "Salva em DXF R12, para programas antigos (guarda menos)"
       },
       "saida_fcdz": {
         "rotulo": "Salvar FCDZ",
@@ -727,9 +731,9 @@
     "grupoNaoGravado": "{n} grupo(s) se desfazem no DXF.",
     "layoutNaoGravado": "{n} layout(s) de papel ficam de fora do DXF (nome, tamanho e janelas).",
     "hachuraSoContorno": "{n} hachura(s) com detalhe demais ficam só com o contorno no DXF.",
-    "grupoIgnorado": "{n} grupo(s) do arquivo não são lidos: os objetos entram soltos.",
+    "grupoIgnorado": "{n} grupo(s) do arquivo perdem o nome ou objetos que já estão em outro grupo.",
     "dadosExtras": "{n} objeto(s) têm dados extras de outro programa, que não são lidos.",
-    "aparenciaIgnorada": "{n} objeto(s) têm transparência própria ou estavam escondidos: aparecem normais.",
+    "aparenciaIgnorada": "{n} objeto(s) aparecem normais, sem a transparência, o recorte ou o brilho de imagem, a aresta oculta ou o \"escondido\" do arquivo.",
     "plano3d": "{n} objeto(s) têm elevação, espessura 3D ou plano inclinado, que o app não usa.",
     "escalaDeLinha": "A escala dos tracejados do arquivo ($LTSCALE) não é usada.",
     "linhaTrocada": "{n} tipo(s) de linha trocam pelo mais parecido, ou perdem a escala própria.",
@@ -737,7 +741,13 @@
     "textoSimplificado": "{n} texto(s) entram sem a fonte, a largura ou a inclinação do arquivo.",
     "larguraIgnorada": "{n} polilinha(s) têm largura própria, que o app não mostra.",
     "convertidos": "{n} objeto(s) entram convertidos em linhas, textos ou blocos: {tipos}.",
-    "versaoNova": "O arquivo é de um DXF mais novo que o R12, a única versão que o FeatherCAD grava.",
+    "layoutIgnorado": "{n} layout(s) do arquivo perdem o nome e a configuração de impressão.",
+    "porBloco": "{n} objeto(s) têm cor, linha ou espessura \"do bloco\" ou \"padrão\": passam a seguir a camada.",
+    "hachuraSolta": "{n} hachura(s) se soltam do contorno: mudar o contorno não muda mais a hachura.",
+    "definicoesIgnoradas": "{n} definição(ões) do arquivo não são guardadas (estilos, dados de outros programas, ordem de exibição): {tipos}.",
+    "imagemSemArquivo": "{n} imagem(ns) apontam para um arquivo que não consegui ler: o tamanho em pontos no DXF é estimado.",
+    "espessuraAproximada": "{n} espessura(s) de linha trocam pela mais próxima que o DXF aceita.",
+    "arco3dNaoGravado": "{n} polilinha(s) com altura variável têm curvas, que os outros programas mostram retas.",
     "resumo": "O desenho abriu com {n} avisos sobre o que não entrou igual. A lista está na linha de comando.",
     "pdfGravado": "PDF gravado: {caminho}",
     "entidadesIgnoradas": "{n} objeto(s) ficam de fora do desenho (ainda não suportados): {tipos}.",

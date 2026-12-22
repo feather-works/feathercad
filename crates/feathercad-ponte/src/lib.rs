@@ -477,9 +477,9 @@ fn propriedade_de_camada(nome: &str, valor: &serde_json::Value) -> Option<camada
     }
 }
 
-/// `dxf`/`fcdz` → o formato, com erro em português.
+/// `dxf`/`dxf-r12`/`fcdz` → o formato, com erro em português.
 fn formato_de(nome: &str) -> Result<Formato, String> {
-    Formato::da_extensao(nome).ok_or_else(|| format!("não conheço o formato de arquivo `{nome}`"))
+    Formato::de_nome(nome).ok_or_else(|| format!("não conheço o formato de arquivo `{nome}`"))
 }
 
 /// Lê o corpo JSON do pedido; a mensagem de erro é em português.
@@ -1152,7 +1152,7 @@ impl Ponte {
         feathercad_io::pdf::exportar_folhas_escolhidas(&self.doc, p.folhas.as_deref(), &feathercad_io::pdf::Opcoes { papel, orientacao, modo_papel: !p.cores })
     }
 
-    /// Os bytes do documento no formato pedido (`dxf` ou `fcdz`).
+    /// Os bytes do documento no formato pedido (`dxf`, `dxf-r12` ou `fcdz`).
     fn documento_gravar(&mut self, corpo: &[u8]) -> Result<Vec<u8>, String> {
         let p: PedidoFormato = ler("documento_gravar", corpo)?;
         let formato = formato_de(&p.formato)?;
@@ -1166,7 +1166,7 @@ impl Ponte {
         let p: PedidoArquivo = ler("documento_arquivo_definir", corpo)?;
         let formato = formato_de(&p.formato)?;
         let nome = std::path::Path::new(&p.caminho).file_name().map_or_else(|| p.caminho.clone(), |n| n.to_string_lossy().into_owned());
-        self.arquivo = Some(Arquivo { caminho: p.caminho, nome, formato: formato.extensao() });
+        self.arquivo = Some(Arquivo { caminho: p.caminho, nome, formato: formato.nome() });
         if p.salvo {
             self.doc.marcar_salvo();
             self.avisos_do_arquivo = std::mem::take(&mut self.avisos_da_gravacao);

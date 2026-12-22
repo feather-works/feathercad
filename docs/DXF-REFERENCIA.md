@@ -207,3 +207,23 @@ Página vazia ("TODO").
 - **MTEXT**: altura do caractere = altura de maiúscula; entrelinha padrão 5/3 da altura; quebra só em espaços;
   espaços repetidos entre linhas contam como um; palavra maior que a coluna transborda.
 - **POINT**: estilo global por `$PDMODE`; pode escalar com a vista ou ter tamanho absoluto.
+
+---
+
+## 7. A versão que o FeatherCAD grava: R2004 (AC1018)
+
+| O que o motor guarda | R12 | R2000 (AC1015) | R2004 (AC1018) |
+|---|---|---|---|
+| Hachura com ilhas e padrão (`HATCH`), imagem (`IMAGE`/`IMAGEDEF`), `LWPOLYLINE`, grupo (`GROUP`) | não | sim | sim |
+| Espessura de linha (`370`), "não plotar" (`290`) | não | sim | sim |
+| Cor verdadeira (`420`) | não | não | **sim** |
+| Transparência da camada (XDATA `AcCmTransparency`) | não | sim | sim |
+
+- O R2000 seria o de estrutura mais simples, mas trocaria cada cor pela mais próxima do ACI. O R2004 tem a mesma estrutura
+  (handles, donos, BLOCK_RECORD, OBJECTS) e só acrescenta o `420`/`440`.
+- R2007 e depois não trazem nada que o motor use e exigem mais (UTF-8, materiais, estilos visuais). Até o R2004 o arquivo é
+  ASCII com `\U+nnnn`, igual ao R12 que já se gravava.
+- Todos os programas que leem R2007+ leem R2004. Quem só lê R12 usa a opção "DXF R12".
+- `MTEXT` não é gravado: o texto do motor tem uma linha só, e `TEXT` a guarda inteira.
+- `440` (transparência do objeto) também não: o motor só tem transparência de camada.
+- Layout de papel sem VIEWPORT é válido (é o de um layout nunca visitado no AutoCAD).

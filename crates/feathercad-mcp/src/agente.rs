@@ -27,7 +27,7 @@ pub struct Agente {
     pub nuvens: std::collections::BTreeMap<String, crate::nuvem_ferramentas::Nuvem>,
     pub nuvem_atual: Option<String>,
     pub greides: std::collections::BTreeMap<String, feathercad_core::viario::greide::Greide>,
-    /// O DXF aberto não é R12 ou perdeu algo ao abrir: regravar por cima (R12) apagaria o que não foi lido.
+    /// O DXF aberto perdeu algo ao abrir: regravar por cima apagaria o que não foi lido.
     pub dxf_perderia: bool,
     /// O último `salvar`/`abrir`: o arquivo no disco ficou com menos do que o desenho (o app ao vivo mostra e zera).
     pub incompleto: Option<bool>,
@@ -74,11 +74,12 @@ pub fn carregar(caminho: &str) -> Res<(Documento, Vec<String>)> {
 }
 
 /// Os bytes do documento no formato da extensão de `caminho` (e os avisos do que foi simplificado).
-pub fn gravar_bytes(doc: &Documento, caminho: &Path) -> Res<(Vec<u8>, Vec<String>)> {
+/// `r12`: o `.dxf` sai na versão dos programas antigos, que guarda menos.
+pub fn gravar_bytes(doc: &Documento, caminho: &Path, r12: bool) -> Res<(Vec<u8>, Vec<String>)> {
     match caminho.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
         Some("fct") => Ok((compacto::exportar(doc, None, false).0.into_bytes(), Vec::new())),
         Some("dxf") => {
-            let g = feathercad_io::gravar(doc, Formato::Dxf)?;
+            let g = feathercad_io::gravar(doc, if r12 { Formato::DxfR12 } else { Formato::Dxf })?;
             Ok((g.bytes, avisos_de(&g.avisos)))
         }
         Some("fcdz") => {
@@ -121,13 +122,13 @@ fn tokens(bytes: usize) -> usize {
 }
 
 /// Converte `origem` em `destino` sem mexer no desenho aberto, contando o quanto cada um pesaria em tokens.
-pub fn converter(origem: &str, destino: &str, sobrescrever: bool) -> Res<Value> {
+pub fn converter(origem: &str, destino: &str, sobrescrever: bool, r12: bool) -> Res<Value> {
     let d = PathBuf::from(destino);
     if d.exists() && !sobrescrever {
         return Err(format!("`{destino}` já existe; passe `sobrescrever: true` se é isso mesmo"));
     }
     let (doc, avisos) = carregar(origem)?;
-    let (bytes, avisos_da_gravacao) = gravar_bytes(&doc, &d)?;
+    let (bytes, avisos_da_gravacao) = gravar_bytes(&doc, &d, r12)?;
     gravar_seguro(&d, &bytes)?;
     let antes = std::fs::metadata(origem).map_or(0, |m| m.len() as usize);
     let todos_os_avisos: Vec<String> = avisos.into_iter().chain(avisos_da_gravacao).collect();
@@ -158,14 +159,13 @@ impl Agente {
         self.doc = doc;
         self.arquivo = Some(PathBuf::from(caminho));
         self.incompleto = Some(false);
-        self.dxf_perderia = formato_do_caminho(Path::new(caminho)) == Ok(DXF)
-            && (!avisos.is_empty() || std::fs::read(caminho).is_ok_and(|b| feathercad_io::dxf_mais_novo_que_r12(&b)));
+        self.dxf_perderia = formato_do_caminho(Path::new(caminho)) == Ok(DXF) && !avisos.is_empty();
         Ok(json!({ "ok": true, "arquivo": caminho, "entidades": self.doc.entidades().len(), "unidade": self.doc.unidade().map(Unidade::nome), "avisos": avisos }))
     }
 
     /// Grava no caminho dado (ou no de onde abriu). Não sobrescreve arquivo existente sem `sobrescrever`.
     /// Se `verificar_checklist` for verdadeiro ou `dominio` for informado, valida o checklist antes de salvar.
-    pub fn salvar(&mut self, caminho: Option<&str>, sobrescrever: bool, verificar_checklist: bool, dominio: Option<&str>) -> Res<Value> {
+    pub fn salvar(&mut self, caminho: Option<&str>, sobrescrever: bool, verificar_checklist: bool, dominio: Option<&str>, r12: bool) -> Res<Value> {
         let destino = match (caminho, &self.arquivo) {
             (Some(c), _) => PathBuf::from(c),
             (None, Some(a)) => a.clone(),
@@ -176,8 +176,9 @@ impl Agente {
             return Err(format!("`{}` já existe; passe `sobrescrever: true` se é isso mesmo", destino.display()));
         }
         if mesmo_arquivo && self.dxf_perderia && !sobrescrever {
+            let nao_lido = carregar(&destino.to_string_lossy()).map(|(_, avisos)| avisos.join("; ")).unwrap_or_default();
             return Err(format!(
-                "`{}` é um DXF mais novo que o R12 ou perdeu objetos ao abrir: gravar por cima (R12) apagaria o que não foi lido. Passe outro `caminho` (ex.: .fcdz) ou `sobrescrever: true` se é isso mesmo",
+                "`{}` tem coisas que o FeatherCAD não guarda, e gravar por cima as apagaria: {nao_lido}. Passe outro `caminho` (ex.: .fcdz) ou `sobrescrever: true` se é isso mesmo",
                 destino.display()
             ));
         }
@@ -200,7 +201,14 @@ impl Agente {
             }
         }
 
-        let (bytes, avisos) = gravar_bytes(&self.doc, &destino)?;
+        let (bytes, avisos) = gravar_bytes(&self.doc, &destino, r12)?;
+        if destino.exists() && !sobrescrever && !avisos.is_empty() {
+            return Err(format!(
+                "gravar `{}` por cima perderia: {}. Passe outro `caminho` (o .fcdz guarda tudo) ou `sobrescrever: true` se é isso mesmo",
+                destino.display(),
+                avisos.join("; ")
+            ));
+        }
         gravar_seguro(&destino, &bytes)?;
         self.doc.marcar_salvo();
         self.arquivo = Some(destino.clone());
@@ -219,14 +227,25 @@ mod testes_ao_vivo {
         let pasta = std::env::temp_dir().join(format!("feathercad-perderia-{}", std::process::id()));
         std::fs::create_dir_all(&pasta).unwrap();
         let arq = pasta.join("novo.dxf");
-        // Um DXF R2000 mínimo (só o cabeçalho com a versão): regravar em R12 perderia o que ele tivesse.
-        std::fs::write(&arq, "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n").unwrap();
+        let com = |entidade: &str| format!("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1032\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{entidade}0\nENDSEC\n0\nEOF\n");
+        // Só ser de versão mais nova não basta: nada se perde, grava direto.
+        std::fs::write(&arq, com("0\nPOINT\n8\n0\n10\n1\n20\n1\n")).unwrap();
         let mut ag = Agente::default();
         ag.abrir(arq.to_str().unwrap()).unwrap();
-        assert!(ag.salvar(None, false, false, None).unwrap_err().contains("R12"));
-        ag.salvar(None, true, false, None).unwrap();
-        assert!(!ag.dxf_perderia, "depois de gravado é R12: o próximo salvar não pergunta");
-        ag.salvar(None, false, false, None).unwrap();
+        ag.salvar(None, false, false, None, false).unwrap();
+        std::fs::write(&arq, com("0\nXLINE\n8\n0\n10\n0\n20\n0\n11\n1\n21\n0\n")).unwrap();
+        let mut ag = Agente::default();
+        ag.abrir(arq.to_str().unwrap()).unwrap();
+        assert!(ag.salvar(None, false, false, None, false).unwrap_err().contains("XLINE"), "diz o que se perde");
+        ag.salvar(None, true, false, None, false).unwrap();
+        assert!(!ag.dxf_perderia, "depois de gravado, o que está no disco é o desenho: o próximo salvar não pergunta");
+        ag.salvar(None, false, false, None, false).unwrap();
+        // Por cima, em R12, com algo que só o DXF novo guarda: pergunta antes, e o arquivo fica como estava.
+        let imagem = feathercad_core::documento::Geometria::Imagem { origem: feathercad_core::geom::Ponto::novo(0.0, 0.0), u: feathercad_core::geom::Ponto::novo(1.0, 0.0), v: feathercad_core::geom::Ponto::novo(0.0, 1.0), arquivo: "x.png".into() };
+        ag.doc.adicionar_geometria(imagem);
+        let antes = std::fs::read(&arq).unwrap();
+        assert!(ag.salvar(None, false, false, None, true).unwrap_err().contains("imagemNaoGravada"));
+        assert_eq!(std::fs::read(&arq).unwrap(), antes);
         let _ = std::fs::remove_dir_all(&pasta);
     }
 

@@ -138,8 +138,8 @@ inserção nem o número do carimbo. Em 01/10 as A1 (fileira de baixo) saíram i
 - `papel: "auto"` → cada página no papel da própria folha (A0 e A1 no mesmo arquivo). ☑ (21/12)
   `FOLHA` passou a ser o mesmo que `auto`: em desenho em metros gerava página de 42 x 30 mm.
 
-☐ **1.6 Hachura no DXF** — gravar HATCH de verdade (exige DXF R2000+, item 3 da fila do
-`CLAUDE.md`). Até lá a decomposição atual segue.
+✅ **1.6 Hachura no DXF** (22/12) — o DXF gravado é o R2004, com HATCH de verdade. A decomposição ficou só no R12
+(`r12: true` em `cad_salvar`/`cad_converter`).
 
 ---
 

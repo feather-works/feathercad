@@ -1,5 +1,5 @@
-//! Gravação de DXF R12 (AC1009): sem handles, referências por nome. É o modelo
-//! que qualquer programa de CAD lê. Ver `mod.rs` sobre o R2000+.
+//! Gravação de DXF R12 (AC1009), a opção para programas antigos: sem handles, referências por nome.
+//! O DXF padrão do app é o R2004 (`escritor_2004.rs`), que não perde o que este perde.
 
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -9,11 +9,11 @@ use feathercad_core::geom::{faixas_cheias, triangular, Ponto, Vertice};
 use feathercad_core::quadro::{lacos_da_hachura, tracos_do_padrao};
 use feathercad_core::sessao::Mensagem;
 
-use super::codificar_u;
+use super::{codificar_texto, codificar_u};
 use crate::aci::{aci_para_rgb, rgb_para_aci};
 
 /// Uma tag: código e valor, cada um na sua linha.
-fn tag(s: &mut String, codigo: i32, valor: impl std::fmt::Display) {
+pub(super) fn tag(s: &mut String, codigo: i32, valor: impl std::fmt::Display) {
     let _ = write!(s, "{codigo}\n{valor}\n");
 }
 
@@ -45,20 +45,25 @@ fn tabela_de_camadas(doc: &Documento, s: &mut String, aproximadas: &mut Aproxima
     tag(s, 0, "ENDTAB");
 }
 
+/// O traço e o vão de um tipo de linha, em unidades do desenho (vazio = contínua).
+pub(super) fn tracos_do_tipo_de_linha(t: TipoLinha) -> &'static [f64] {
+    match t {
+        TipoLinha::Continua => &[],
+        TipoLinha::Tracejada => &[0.5, -0.25],
+        TipoLinha::Oculta => &[0.25, -0.125],
+        TipoLinha::Eixo => &[1.25, -0.25, 0.25, -0.25],
+        TipoLinha::Pontilhada => &[0.0, -0.25],
+        TipoLinha::Fantasma => &[1.25, -0.25, 0.25, -0.25, 0.25, -0.25],
+    }
+}
+
 /// A tabela LTYPE do R12: os tipos de linha conhecidos, com o padrão de traço e vão (em unidades do desenho).
 fn tabela_de_tipos_de_linha(s: &mut String) {
     tag(s, 0, "TABLE");
     tag(s, 2, "LTYPE");
     tag(s, 70, TipoLinha::TODOS.len());
     for t in TipoLinha::TODOS {
-        let padrao: &[f64] = match t {
-            TipoLinha::Continua => &[],
-            TipoLinha::Tracejada => &[0.5, -0.25],
-            TipoLinha::Oculta => &[0.25, -0.125],
-            TipoLinha::Eixo => &[1.25, -0.25, 0.25, -0.25],
-            TipoLinha::Pontilhada => &[0.0, -0.25],
-            TipoLinha::Fantasma => &[1.25, -0.25, 0.25, -0.25, 0.25, -0.25],
-        };
+        let padrao = tracos_do_tipo_de_linha(t);
         tag(s, 0, "LTYPE");
         tag(s, 2, t.nome_dxf());
         tag(s, 70, 0);
@@ -114,13 +119,13 @@ fn cabeca(doc: &Documento, e: &Peca, tipo: &str, s: &mut String, aproximadas: &m
     }
 }
 
-fn ponto3d(s: &mut String, base: i32, p: Ponto) {
+pub(super) fn ponto3d(s: &mut String, base: i32, p: Ponto) {
     tag(s, base, p.x);
     tag(s, base + 10, p.y);
     tag(s, base + 20, p.z);
 }
 
-fn ponto3(s: &mut String, base: i32, x: f64, y: f64) {
+pub(super) fn ponto3(s: &mut String, base: i32, x: f64, y: f64) {
     ponto3d(s, base, Ponto::novo(x, y));
 }
 
@@ -147,21 +152,32 @@ fn polilinha(doc: &Documento, e: &Peca, vertices: &[Vertice], fechada: bool, s: 
     tag(s, 8, camada);
 }
 
+/// Os códigos `72` (horizontal) e `73` (vertical) do alinhamento de um `TEXT`.
+pub(super) fn alinhamento(h: AlinhaH, v: AlinhaV) -> (i32, i32) {
+    let ch = match h {
+        AlinhaH::Esquerda => 0,
+        AlinhaH::Centro => 1,
+        AlinhaH::Direita => 2,
+    };
+    let cv = match v {
+        AlinhaV::Base => 0,
+        AlinhaV::Baixo => 1,
+        AlinhaV::Meio => 2,
+        AlinhaV::Topo => 3,
+    };
+    (ch, cv)
+}
+
 fn texto(doc: &Documento, e: &Peca, g: &Geometria, s: &mut String, aproximadas: &mut Aproximadas) {
     let Geometria::Texto { ponto, altura, rotacao, conteudo, h, v } = g else { return };
     cabeca(doc, e, "TEXT", s, aproximadas);
     ponto3d(s, 10, *ponto);
     tag(s, 40, altura);
-    tag(s, 1, codificar_u(&conteudo.replace(['\n', '\r'], " ")));
+    tag(s, 1, codificar_texto(conteudo));
     if *rotacao != 0.0 {
         tag(s, 50, rotacao);
     }
-    let (ch, cv) = (i32::from(*h != AlinhaH::Esquerda) + i32::from(*h == AlinhaH::Direita), match v {
-        AlinhaV::Base => 0,
-        AlinhaV::Baixo => 1,
-        AlinhaV::Meio => 2,
-        AlinhaV::Topo => 3,
-    });
+    let (ch, cv) = alinhamento(*h, *v);
     if ch != 0 {
         tag(s, 72, ch);
     }
@@ -363,6 +379,14 @@ pub fn gravar(doc: &Documento) -> (Vec<u8>, Vec<Mensagem>) {
     (s.into_bytes(), avisos(doc, &c))
 }
 
+/// Quantos layouts de papel o DXF não guarda: ele volta com os de fábrica e tudo que é de papel no primeiro.
+pub(super) fn papeis_fora(doc: &Documento) -> usize {
+    let fabrica = Documento::default();
+    let layouts = doc.layouts().iter().filter(|l| !fabrica.layouts().contains(l)).count();
+    let em_outro_papel = doc.entidades().iter().any(|e| matches!(&e.espaco, Espaco::Layout(n) if *n != fabrica.layouts()[0].nome));
+    layouts.max(usize::from(em_outro_papel))
+}
+
 /// O que o R12 não guarda, um aviso por tipo.
 fn avisos(doc: &Documento, c: &Contas) -> Vec<Mensagem> {
     let camadas = |f: &dyn Fn(&Camada) -> bool| doc.camadas().iter().filter(|k| f(k)).count();
@@ -371,15 +395,11 @@ fn avisos(doc: &Documento, c: &Contas) -> Vec<Mensagem> {
     };
     let com_espessura = |e: Option<f32>| e.is_some_and(|mm| mm > 0.0);
     let grupos: BTreeSet<u32> = doc.entidades().iter().filter_map(|e| e.props.grupo).collect();
-    // O DXF volta com os layouts de fábrica e tudo que é de papel no primeiro: conta o que foge disso.
-    let fabrica = Documento::default();
-    let layouts = doc.layouts().iter().filter(|l| !fabrica.layouts().contains(l)).count();
-    let em_outro_papel = doc.entidades().iter().filter(|e| matches!(&e.espaco, Espaco::Layout(n) if *n != fabrica.layouts()[0].nome)).count();
     [
         ("aviso.imagemNaoGravada", c.imagens),
         ("aviso.hachuraSoContorno", c.so_contorno),
         ("aviso.hachuraDecomposta", c.decompostas),
-        ("aviso.layoutNaoGravado", layouts.max(usize::from(em_outro_papel > 0))),
+        ("aviso.layoutNaoGravado", papeis_fora(doc)),
         ("aviso.grupoNaoGravado", grupos.len()),
         ("aviso.espessuraNaoGravada", camadas(&|k| com_espessura(k.espessura)) + objetos(&|p| com_espessura(p.espessura))),
         ("aviso.camadaNaoGravada", camadas(&|k| !k.plotar || k.transparencia > 0)),

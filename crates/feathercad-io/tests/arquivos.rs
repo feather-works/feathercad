@@ -36,16 +36,44 @@ fn geometrias(d: &Documento) -> Vec<Geometria> {
     d.entidades().iter().map(|e| e.geometria.clone()).collect()
 }
 
+/// Os dois desenhos têm os mesmos objetos (na mesma ordem, com as mesmas propriedades), camadas, blocos e unidade.
+fn assert_mesmo_desenho(volta: &Documento, original: &Documento, quem: &str) {
+    assert_eq!(volta.entidades().len(), original.entidades().len(), "{quem}");
+    // O número do grupo é só um rótulo (muda se o arquivo tinha grupos vazios): vale quem está com quem.
+    let com_grupos_em_ordem = |d: &Documento| {
+        let mut numeros = Vec::new();
+        let mut v = d.entidades().to_vec();
+        for g in v.iter_mut().filter_map(|e| e.props.grupo.as_mut()) {
+            let i = numeros.iter().position(|n| n == g).unwrap_or_else(|| {
+                numeros.push(*g);
+                numeros.len() - 1
+            });
+            *g = i as u32;
+        }
+        v
+    };
+    for (v, o) in com_grupos_em_ordem(volta).iter().zip(&com_grupos_em_ordem(original)) {
+        assert_eq!(v, o, "{quem}");
+    }
+    // O DXF exige a camada `0`: quem não a tinha volta com ela no fim.
+    let (iguais, a_mais) = volta.camadas().split_at(original.camadas().len());
+    assert_eq!(iguais, original.camadas(), "{quem}");
+    assert!(a_mais.is_empty() || (a_mais.len() == 1 && a_mais[0].nome == "0"), "{quem}: {a_mais:?}");
+    assert_eq!(volta.camada_atual(), original.camada_atual(), "{quem}");
+    assert_eq!(volta.blocos(), original.blocos(), "{quem}");
+    assert_eq!(volta.unidade(), original.unidade(), "{quem}");
+}
+
 #[test]
 fn ida_e_volta_no_dxf_guarda_linhas_camadas_e_visibilidade() {
     let d = desenho();
     let g = gravar(&d, Formato::Dxf).unwrap();
     assert!(g.avisos.is_empty());
     let texto = String::from_utf8(g.bytes.clone()).unwrap();
-    assert!(texto.contains("AC1009") && texto.ends_with("EOF\n"));
+    assert!(texto.contains("AC1018") && texto.ends_with("EOF\n"));
     assert!(texto.contains("Paredes \\U+00E7\\U+00E3o"), "acento vira \\U+ para valer em qualquer versão");
     let a = abrir(&g.bytes).unwrap();
-    assert_eq!(a.versao_dxf.as_deref(), Some("AC1009"));
+    assert_eq!(a.versao_dxf.as_deref(), Some("AC1018"));
     assert_eq!(linhas(&a.doc), linhas(&d));
     let nomes: Vec<_> = a.doc.camadas().iter().map(|c| (c.nome.as_str(), c.cor, c.ligada)).collect();
     assert_eq!(nomes, [("0", 0xFF_FF_FF, true), ("Paredes ção", 0xFF_00_00, false)]);
@@ -64,7 +92,7 @@ fn ida_e_volta_no_fcdz_e_um_zip_com_manifesto() {
 }
 
 #[test]
-fn cor_rgb_fora_da_tabela_aci_vira_aviso_no_dxf() {
+fn cor_rgb_fora_da_tabela_aci_fica_no_dxf_e_vira_aviso_no_r12() {
     let mut d = Documento::default();
     let id = d.adicionar_linha(p(0.0, 0.0), p(1.0, 1.0));
     assert_eq!(id, 1);
@@ -72,7 +100,11 @@ fn cor_rgb_fora_da_tabela_aci_vira_aviso_no_dxf() {
     d2.adicionar_linha(p(0.0, 0.0), p(1.0, 1.0));
     let g = gravar(&d2, Formato::Dxf).unwrap();
     assert!(g.avisos.is_empty(), "branco é ACI 7: nada a avisar");
-    let g = gravar(&Documento::de_partes(vec![Camada { ligada: true, ..Camada::nova("X", 0x12_34_56) }], 0, Vec::new()), Formato::Dxf).unwrap();
+    let d3 = Documento::de_partes(vec![Camada { ligada: true, ..Camada::nova("0", 0x12_34_56) }], 0, Vec::new());
+    let g = gravar(&d3, Formato::Dxf).unwrap();
+    assert!(g.avisos.is_empty());
+    assert_eq!(abrir(&g.bytes).unwrap().doc.camadas(), d3.camadas(), "o DXF novo guarda a cor exata");
+    let g = gravar(&d3, Formato::DxfR12).unwrap();
     assert_eq!(g.avisos.len(), 1);
     assert_eq!(g.avisos[0].chave, "aviso.corAproximada");
 }
@@ -172,11 +204,18 @@ fn corpus_de_amostras_abre_sem_panico() {
                 Ok(a) => {
                     abertas += 1;
                     assert!(!a.doc.camadas().is_empty());
-                    // o que abre, grava e reabre igual
+                    // O DXF novo guarda tudo, igual: objetos, propriedades, camadas e blocos.
                     let g = gravar(&a.doc, Formato::Dxf).unwrap();
+                    // (Um dos arquivos tem uma espessura que o DXF não aceita, 0,10 mm: troca, e avisa.)
+                    if chaves(&g.avisos) == ["aviso.espessuraAproximada"] {
+                        assert_eq!(geometrias(&abrir(&g.bytes).unwrap().doc), geometrias(&a.doc));
+                    } else {
+                        assert_mesmo_desenho(&abrir(&g.bytes).unwrap().doc, &a.doc, &format!("{:?}", f.path()));
+                    }
+                    let g = gravar(&a.doc, Formato::DxfR12).unwrap();
                     let (antes, depois) = (linhas(&a.doc), linhas(&abrir(&g.bytes).unwrap().doc));
                     if a.doc.entidades().iter().any(|e| matches!(e.geometria, Geometria::Hachura { .. })) {
-                        // A hachura de padrão volta como linhas: as originais continuam todas lá.
+                        // No R12 a hachura de padrão volta como linhas: as originais continuam todas lá.
                         assert!(antes.iter().all(|l| depois.contains(l)), "{:?}", f.path());
                     } else {
                         assert_eq!(depois, antes, "{:?}", f.path());
@@ -292,13 +331,13 @@ fn com_polilinha_e_texto() -> Documento {
 #[test]
 fn polilinha_com_bulge_ida_e_volta_no_dxf_e_no_fcdz() {
     let d = com_polilinha_e_texto();
-    for formato in [Formato::Dxf, Formato::Fcdz] {
+    for formato in [Formato::Dxf, Formato::DxfR12, Formato::Fcdz] {
         let g = gravar(&d, formato).unwrap();
         let a = abrir(&g.bytes).unwrap();
         assert_eq!(geometrias(&a.doc), geometrias(&d), "{formato:?}");
         assert!(a.avisos.is_empty(), "{formato:?}: {:?}", a.avisos);
     }
-    let texto = String::from_utf8(gravar(&d, Formato::Dxf).unwrap().bytes).unwrap();
+    let texto = String::from_utf8(gravar(&d, Formato::DxfR12).unwrap().bytes).unwrap();
     assert!(texto.contains("POLYLINE") && texto.contains("VERTEX") && texto.contains("SEQEND"), "R12 grava POLYLINE+VERTEX+SEQEND");
     assert!(!texto.contains("LWPOLYLINE"));
 }
@@ -344,10 +383,10 @@ fn le_texto_com_codigos_percentuais_alinhamento_e_giro() {
 fn texto_ida_e_volta_com_acento_alinhamento_e_giro() {
     let mut d = Documento::default();
     let de = |conteudo: &str, h, v, rot| Geometria::Texto { ponto: p(3.0, 4.0), altura: 2.0, rotacao: rot, conteudo: conteudo.into(), h, v };
-    let lista = [de("Cozinha ção", AlinhaH::Esquerda, AlinhaV::Base, 0.0), de("Sala", AlinhaH::Centro, AlinhaV::Meio, 45.0), de("Ø12", AlinhaH::Direita, AlinhaV::Topo, 0.0), de("baixo", AlinhaH::Esquerda, AlinhaV::Baixo, 0.0)];
+    let lista = [de("Cozinha ção x^2 + x^I", AlinhaH::Esquerda, AlinhaV::Base, 0.0), de("Sala", AlinhaH::Centro, AlinhaV::Meio, 45.0), de("Ø12", AlinhaH::Direita, AlinhaV::Topo, 0.0), de("baixo", AlinhaH::Esquerda, AlinhaV::Baixo, 0.0)];
     let novo = Documento::de_partes(d.camadas().to_vec(), 0, lista.iter().cloned().map(|geometria| feathercad_core::documento::NovaEntidade { camada: 0, cor: Some(0xFF0000), geometria, props: Default::default(), espaco: feathercad_core::documento::Espaco::Modelo }).collect());
     d = novo;
-    for formato in [Formato::Dxf, Formato::Fcdz] {
+    for formato in [Formato::Dxf, Formato::DxfR12, Formato::Fcdz] {
         let a = abrir(&gravar(&d, formato).unwrap().bytes).unwrap();
         assert_eq!(geometrias(&a.doc), lista, "{formato:?}");
         assert_eq!(a.doc.entidades()[1].cor, Some(0xFF0000));
@@ -375,7 +414,7 @@ fn circulo_e_arco_ida_e_volta_no_dxf_e_no_fcdz() {
             feathercad_core::documento::NovaEntidade { camada: 0, cor: Some(0x00FF00), geometria: Geometria::Arco { centro: p(0.0, 0.0), raio: 10.0, inicio: 300.0, fim: 45.0 }, props: Default::default(), espaco: feathercad_core::documento::Espaco::Modelo },
         ],
     );
-    for formato in [Formato::Dxf, Formato::Fcdz] {
+    for formato in [Formato::Dxf, Formato::DxfR12, Formato::Fcdz] {
         let a = abrir(&gravar(&d, formato).unwrap().bytes).unwrap();
         assert_eq!(geometrias(&a.doc), geometrias(&d), "{formato:?}");
         assert!(a.avisos.is_empty());
@@ -439,7 +478,7 @@ fn com_blocos() -> Documento {
 #[test]
 fn bloco_aninhado_ida_e_volta_no_dxf_e_no_fcdz() {
     let d = com_blocos();
-    for formato in [Formato::Dxf, Formato::Fcdz] {
+    for formato in [Formato::Dxf, Formato::DxfR12, Formato::Fcdz] {
         let g = gravar(&d, formato).unwrap();
         let a = abrir(&g.bytes).unwrap();
         assert_eq!(a.doc.blocos(), d.blocos(), "{formato:?}");
@@ -453,7 +492,7 @@ fn cota_do_app_e_um_bloco_anonimo_que_volta_igual_no_dxf_e_no_fcdz() {
     let mut d = Documento::default();
     let formas = feathercad_core::anotacao::cota_linear(p(0.0, 0.0), p(10.0, 0.0), p(5.0, 4.0), 1.0, &Default::default()).unwrap();
     d.adicionar_cota(formas, p(0.0, 0.0)).unwrap();
-    for formato in [Formato::Dxf, Formato::Fcdz] {
+    for formato in [Formato::Dxf, Formato::DxfR12, Formato::Fcdz] {
         let g = gravar(&d, formato).unwrap();
         let a = abrir(&g.bytes).unwrap();
         assert_eq!(a.doc.entidades().len(), 1, "{formato:?}: continua um objeto só");
@@ -566,8 +605,17 @@ fn le_hachura_solida_com_contorno_de_polilinha_e_de_arestas() {
     let Geometria::Hachura { contornos, padrao, nome } = &a.doc.entidades()[0].geometria else { panic!() };
     assert_eq!((contornos.len(), contornos[0].len(), nome.as_str()), (2, 4, "SOLID"));
     assert!(padrao.is_empty());
-    // A aresta-linha soma 2 pontos e o círculo 73 (72 passos de 5° + 1): sem pânico e com mais de 3 pontos.
+    // A aresta-linha soma 2 pontos e o círculo 3 (duas meias-voltas), menos o repetido.
     assert!(contornos[1].len() > 3);
+}
+
+#[test]
+fn arco_do_contorno_da_hachura_entra_exato() {
+    // A reta chega em (6, 4), onde o círculo de raio 1 começa: duas meias-voltas, sem perder a primeira.
+    let a = abrir(dxf_hachura(true).as_bytes()).unwrap();
+    let Geometria::Hachura { contornos, .. } = &a.doc.entidades()[0].geometria else { panic!() };
+    let curvas: Vec<f64> = contornos[1].iter().map(|v| v.bulge).collect();
+    assert!(contornos[1].len() == 4 && (curvas[1] - 1.0).abs() < 1e-9 && (curvas[2] - 1.0).abs() < 1e-9, "{:?}", contornos[1]);
 }
 
 #[test]
@@ -583,7 +631,7 @@ fn hachura_ida_e_volta_no_fcdz_e_avisa_que_o_dxf_r12_nao_a_grava() {
     let d = abrir(dxf_hachura(false).as_bytes()).unwrap().doc;
     let g = gravar(&d, Formato::Fcdz).unwrap();
     assert_eq!(geometrias(&abrir(&g.bytes).unwrap().doc), geometrias(&d));
-    let dxf = gravar(&d, Formato::Dxf).unwrap();
+    let dxf = gravar(&d, Formato::DxfR12).unwrap();
     assert!(dxf.avisos.iter().any(|m| m.chave == "aviso.hachuraDecomposta"), "{:?}", dxf.avisos);
 }
 
@@ -591,22 +639,22 @@ fn hachura_ida_e_volta_no_fcdz_e_avisa_que_o_dxf_r12_nao_a_grava() {
 fn dxf_r12_grava_hachura_de_padrao_como_linhas_e_solida_como_triangulos_e_avisa_da_ilha() {
     // Padrão: linhas a 45° a cada 2 de deslocamento em Y; o quadrado 10×10 tem ilha, que vaza as linhas.
     let d = abrir(dxf_hachura(false).as_bytes()).unwrap().doc;
-    let volta = abrir(&gravar(&d, Formato::Dxf).unwrap().bytes).unwrap().doc;
+    let volta = abrir(&gravar(&d, Formato::DxfR12).unwrap().bytes).unwrap().doc;
     let n = volta.entidades().iter().filter(|e| matches!(e.geometria, Geometria::Linha { .. })).count();
     assert!(n > 5 && volta.entidades().iter().all(|e| !matches!(e.geometria, Geometria::Hachura { .. })), "{n} linhas");
     // Sólida sem ilha → triângulos SOLID que voltam como hachuras sólidas.
     let sem_ilha = "0\nSECTION\n2\nENTITIES\n0\nHATCH\n8\n0\n2\nSOLID\n70\n1\n91\n1\n92\n3\n72\n0\n73\n1\n93\n5\n10\n0\n20\n0\n10\n4\n20\n0\n10\n4\n20\n2\n10\n2\n20\n2\n10\n2\n20\n4\n97\n0\n75\n0\n76\n1\n78\n0\n0\nENDSEC\n0\nEOF\n";
     let d = abrir(sem_ilha.as_bytes()).unwrap().doc;
-    let g = gravar(&d, Formato::Dxf).unwrap();
+    let g = gravar(&d, Formato::DxfR12).unwrap();
     assert!(g.avisos.iter().any(|m| m.chave == "aviso.hachuraDecomposta"), "{:?}", g.avisos);
     let volta = abrir(&g.bytes).unwrap().doc;
     assert_eq!(volta.entidades().len(), 3, "5 vértices → 3 triângulos");
     assert!(volta.entidades().iter().all(|e| matches!(&e.geometria, Geometria::Hachura { padrao, .. } if padrao.is_empty())));
-    // Sólida com ilha: o buraco continua aberto (quadrado 10×10 menos o círculo de raio 1).
-    let g = gravar(&abrir(dxf_hachura(true).as_bytes()).unwrap().doc, Formato::Dxf).unwrap();
+    // Sólida com ilha: o buraco continua aberto (quadrado 10×10 menos o círculo de raio 1, em cordas de até 1/2000 do desenho).
+    let g = gravar(&abrir(dxf_hachura(true).as_bytes()).unwrap().doc, Formato::DxfR12).unwrap();
     assert!(g.avisos.iter().any(|m| m.chave == "aviso.hachuraDecomposta"), "{:?}", g.avisos);
     let volta = abrir(&g.bytes).unwrap().doc;
-    assert!((area_cheia(&volta) - (100.0 - std::f64::consts::PI)).abs() < 0.01, "{}", area_cheia(&volta));
+    assert!((area_cheia(&volta) - (100.0 - std::f64::consts::PI)).abs() < 0.03, "{}", area_cheia(&volta));
 }
 
 /// A área das hachuras cheias sem ilha (os `SOLID` lidos).
@@ -620,7 +668,7 @@ fn area_cheia(d: &Documento) -> f64 {
 #[test]
 fn hachura_detalhada_demais_deixa_o_contorno_no_dxf() {
     let dxf = dxf_hachura(false).replace("46\n2\n", "46\n0.00001\n");
-    let g = gravar(&abrir(dxf.as_bytes()).unwrap().doc, Formato::Dxf).unwrap();
+    let g = gravar(&abrir(dxf.as_bytes()).unwrap().doc, Formato::DxfR12).unwrap();
     assert!(g.avisos.iter().any(|m| m.chave == "aviso.hachuraSoContorno"), "{:?}", g.avisos);
     let volta = abrir(&g.bytes).unwrap().doc;
     assert_eq!(volta.entidades().iter().filter(|e| matches!(e.geometria, Geometria::Polilinha { fechada: true, .. })).count(), 2, "o quadrado e a ilha");
@@ -633,14 +681,20 @@ fn o_dxf_do_proprio_app_reabre_e_regrava_sem_aviso() {
     let mut n = 0;
     for pasta in ["amostras", "amostras-terceiros"] {
         for f in fs::read_dir(raiz.join(pasta)).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "dxf")) {
-            let g = gravar(&abrir(&fs::read(f.path()).unwrap()).unwrap().doc, Formato::Dxf).unwrap();
-            let antes = String::from_utf8_lossy(&g.bytes).into_owned();
-            assert!(!antes.contains("\n0\nHATCH\n"), "o R12 não tem HATCH");
-            let a = abrir(&g.bytes).unwrap();
-            assert!(a.avisos.is_empty(), "{:?} ao reabrir: {:?}", f.file_name(), a.avisos);
-            let g2 = gravar(&a.doc, Formato::Dxf).unwrap();
-            assert!(g2.avisos.is_empty(), "{:?} ao regravar: {:?}", f.file_name(), g2.avisos);
-            assert_eq!(geometrias(&abrir(&g2.bytes).unwrap().doc), geometrias(&a.doc), "{:?}", f.file_name());
+            let original = abrir(&fs::read(f.path()).unwrap()).unwrap().doc;
+            for formato in [Formato::Dxf, Formato::DxfR12] {
+                let quem = format!("{:?} {formato:?}", f.file_name());
+                let g = gravar(&original, formato).unwrap();
+                let hachura = String::from_utf8_lossy(&g.bytes).contains("\n0\nHATCH\n");
+                assert!(formato == Formato::Dxf || !hachura, "o R12 não tem HATCH");
+                let a = abrir(&g.bytes).unwrap();
+                assert!(a.avisos.is_empty(), "{quem} ao reabrir: {:?}", a.avisos);
+                let g2 = gravar(&a.doc, formato).unwrap();
+                // A imagem cujo arquivo não está aqui continua sem estar.
+                let novos: Vec<_> = chaves(&g2.avisos).into_iter().filter(|c| *c != "aviso.imagemSemArquivo").collect();
+                assert!(novos.is_empty(), "{quem} ao regravar: {novos:?}");
+                assert_eq!(geometrias(&abrir(&g2.bytes).unwrap().doc), geometrias(&a.doc), "{quem}");
+            }
             n += 1;
         }
     }
@@ -672,7 +726,12 @@ fn o_que_o_leitor_nao_guarda_vira_aviso_e_o_simples_nao() {
         ("0 ATTDEF|8 0|10 0|20 0|40 1|1 a|2 TAG".into(), "aviso.atributoSolto"),
         (format!("{linha}|6 GAS"), "aviso.linhaTrocada"),
         (format!("{linha}|48 2"), "aviso.linhaTrocada"),
-        (format!("{lw}|38 5"), "aviso.plano3d"),
+        ("0 INSERT|8 0|2 B|10 0|20 0|41 2|42 2|43 5".into(), "aviso.plano3d"),
+        (format!("{linha}|62 0"), "aviso.porBloco"),
+        (format!("{linha}|6 ByBlock"), "aviso.porBloco"),
+        (format!("{linha}|370 -2"), "aviso.porBloco"),
+        ("0 3DFACE|8 0|10 0|20 0|11 1|21 0|12 1|22 1|70 1".into(), "aviso.aparenciaIgnorada"),
+        ("0 POLYLINE|8 0|66 1|70 4|0 VERTEX|8 0|10 0|20 0|0 VERTEX|8 0|10 1|20 0|0 SEQEND".into(), "aviso.convertidos"),
         (format!("{texto}|230 -1"), "aviso.plano3d"),
         (format!("{linha}|39 2"), "aviso.plano3d"),
         (format!("{linha}|440 33554559"), "aviso.aparenciaIgnorada"),
@@ -680,11 +739,11 @@ fn o_que_o_leitor_nao_guarda_vira_aviso_e_o_simples_nao() {
         ("0 ELLIPSE|8 0|10 0|20 0|11 2|21 0|40 0.5|41 0|42 6.283185307".into(), "aviso.convertidos"),
     ];
     for (tags, chave) in casos {
-        let a = abrir(com_entidades("", &tags).as_bytes()).unwrap();
+        let a = abrir(com_entidades("0 SECTION|2 BLOCKS|0 BLOCK|2 B|0 ENDBLK|0 ENDSEC", &tags).as_bytes()).unwrap();
         assert_eq!(chaves(&a.avisos), [chave], "{tags}");
     }
     // O que volta igual não avisa, nem o $LTSCALE sem linha tracejada.
-    let simples = format!("{linha}|6 BYLAYER|48 1|0 LINE|8 0|10 0|20 0|11 1|21 1|6 CONTINUOUS|39 0|{texto}|7 Standard|41 1|51 0|210 0|220 0|230 1|{lw}|43 0|38 0|0 CIRCLE|8 0|10 0|20 0|40 1|230 -1");
+    let simples = format!("{linha}|6 BYLAYER|48 1|0 LINE|8 0|10 0|20 0|11 1|21 1|6 CONTINUOUS|39 0|{texto}|7 Standard|41 1|51 0|210 0|220 0|230 1|{lw}|43 0|38 5|0 CIRCLE|8 0|10 0|20 0|40 1|230 -1");
     let escala = "0 SECTION|2 HEADER|9 $LTSCALE|40 10|0 ENDSEC";
     assert!(abrir(com_entidades(escala, &simples).as_bytes()).unwrap().avisos.is_empty());
     let a = abrir(com_entidades(escala, &format!("{linha}|6 DASHED")).as_bytes()).unwrap();
@@ -692,7 +751,7 @@ fn o_que_o_leitor_nao_guarda_vira_aviso_e_o_simples_nao() {
 }
 
 #[test]
-fn o_escritor_avisa_camada_grupo_e_layout_e_guarda_o_z_e_a_linha_continua() {
+fn o_escritor_r12_avisa_camada_grupo_e_layout_e_guarda_o_z_e_a_linha_continua() {
     use feathercad_core::documento::{InfoLayout, Propriedades, TipoLinha};
     let nova = |geometria, props| NovaEntidade { camada: 1, cor: None, geometria, props, espaco: Default::default() };
     let z = |x: f64| Ponto::novo3d(x, 1.0, 7.5);
@@ -704,20 +763,20 @@ fn o_escritor_avisa_camada_grupo_e_layout_e_guarda_o_z_e_a_linha_continua() {
     ];
     let camadas = vec![Camada::nova("0", 0xFF_FF_FF), Camada { tipo_linha: TipoLinha::Tracejada, ..Camada::nova("T", 0xFF_00_00) }];
     let mut d = Documento::de_partes_com_blocos(camadas.clone(), 0, vec![bloco.clone()], pecas.clone());
-    let g = gravar(&d, Formato::Dxf).unwrap();
+    let g = gravar(&d, Formato::DxfR12).unwrap();
     assert!(g.avisos.is_empty(), "{:?}", g.avisos);
     let volta = abrir(&g.bytes).unwrap().doc;
     assert_eq!(geometrias(&volta), geometrias(&d), "o Z fica");
     assert_eq!(volta.blocos(), d.blocos());
     assert_eq!(volta.entidades()[0].props.tipo_linha, Some(TipoLinha::Continua), "contínua numa camada tracejada");
     d.layouts_mut().push(InfoLayout { nome: "Prancha".into(), papel: "A1".into(), largura_mm: 841.0, altura_mm: 594.0, viewports: Vec::new(), viewport_ativa: None });
-    assert_eq!(chaves(&gravar(&d, Formato::Dxf).unwrap().avisos), ["aviso.layoutNaoGravado"]);
+    assert_eq!(chaves(&gravar(&d, Formato::DxfR12).unwrap().avisos), ["aviso.layoutNaoGravado"]);
     let mut camadas = camadas;
     (camadas[0].plotar, camadas[1].transparencia) = (false, 50);
     let mut pecas = pecas;
     pecas[0].props.grupo = Some(1);
     pecas[1].props.grupo = Some(1);
-    let g = gravar(&Documento::de_partes_com_blocos(camadas, 0, vec![bloco], pecas), Formato::Dxf).unwrap();
+    let g = gravar(&Documento::de_partes_com_blocos(camadas, 0, vec![bloco], pecas), Formato::DxfR12).unwrap();
     assert_eq!(chaves(&g.avisos), ["aviso.grupoNaoGravado", "aviso.camadaNaoGravada"]);
     assert_eq!((g.avisos[0].vars["n"].as_str(), g.avisos[1].vars["n"].as_str()), ("1", "2"));
 }
@@ -734,7 +793,8 @@ fn amostras_de_hachura_abrem_desenham_e_nao_acusam_mais_hatch() {
             continue;
         }
         let Ok(a) = abrir(&fs::read(f.path()).unwrap()) else { continue };
-        for m in &a.avisos {
+        // Convertida (elipse no contorno) não é ficar de fora.
+        for m in a.avisos.iter().filter(|m| m.chave != "aviso.convertidos") {
             let tipos = m.vars.get("tipos").cloned().unwrap_or_default();
             assert!(!tipos.contains("HATCH"), "{nome}: {tipos}");
         }
@@ -836,14 +896,14 @@ fn minsert_expande_a_matriz_com_o_giro_do_insert() {
 fn tabela_e_cotas_de_arco_usam_o_bloco_anonimo() {
     let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testes/amostras");
     let a = abrir(&fs::read(raiz.join("acad_table_simple.dxf")).unwrap()).unwrap();
-    assert_eq!(chaves(&a.avisos), ["aviso.convertidos"]);
+    assert_eq!(chaves(&a.avisos), ["aviso.convertidos", "aviso.porBloco", "aviso.definicoesIgnoradas"]);
     assert!(a.doc.entidades().iter().any(|e| matches!(e.geometria, Geometria::Insercao { .. })), "a tabela virou INSERT do bloco dela");
 }
 
 #[test]
 fn ponto_e_polilinha_de_elipse_gravam_e_voltam_no_dxf_e_no_fcdz() {
     let d = Documento::de_partes_com_blocos(Vec::new(), 0, Vec::new(), vec![nova(Geometria::Ponto { p: p(1.0, 2.0) })]);
-    for f in [Formato::Dxf, Formato::Fcdz] {
+    for f in [Formato::Dxf, Formato::DxfR12, Formato::Fcdz] {
         assert_eq!(geometrias(&abrir(&gravar(&d, f).unwrap().bytes).unwrap().doc), geometrias(&d), "{f:?}");
     }
 }
@@ -867,7 +927,7 @@ fn multileader_vira_linha_ate_o_pouso_mais_o_dogleg_e_o_texto() {
 fn circuit_diagram_grava_todas_as_hachuras_no_dxf() {
     let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testes/amostras-terceiros/Circuit diagram_OXB_T.dxf");
     let a = abrir(&fs::read(raiz).unwrap()).unwrap();
-    let g = gravar(&a.doc, Formato::Dxf).unwrap();
+    let g = gravar(&a.doc, Formato::DxfR12).unwrap();
     let chaves: Vec<_> = g.avisos.iter().map(|m| m.chave.as_str()).collect();
     assert!(!chaves.contains(&"aviso.hachuraSoContorno"), "{:?}", g.avisos);
     assert!(chaves.contains(&"aviso.hachuraDecomposta"), "as 16 hachuras viraram triângulos");
@@ -878,7 +938,7 @@ fn hachura_solida_de_circulo_em_coordenada_grande_ainda_grava_no_dxf() {
     // Duas meias-voltas (bulge 1) de raio 2, longe da origem: a tolerância precisa seguir o tamanho da hachura.
     let dxf = "0\nSECTION\n2\nENTITIES\n0\nHATCH\n8\n0\n2\nSOLID\n70\n1\n91\n1\n92\n3\n72\n1\n73\n1\n93\n2\n10\n100000\n20\n200000\n42\n1\n10\n100004\n20\n200000\n42\n1\n97\n0\n75\n0\n76\n1\n78\n0\n0\nENDSEC\n0\nEOF\n";
     let d = abrir(dxf.as_bytes()).unwrap().doc;
-    let g = gravar(&d, Formato::Dxf).unwrap();
+    let g = gravar(&d, Formato::DxfR12).unwrap();
     assert!(g.avisos.iter().all(|m| m.chave != "aviso.hachuraSoContorno"), "{:?}", g.avisos);
     assert!(abrir(&g.bytes).unwrap().doc.entidades().len() > 10, "o círculo virou triângulos");
 }
@@ -903,13 +963,13 @@ fn a_unidade_do_desenho_faz_ida_e_volta_nos_dois_formatos() {
     use feathercad_io::{abrir, gravar, Formato};
     for u in Unidade::TODAS {
         let doc = Documento::default().com_unidade(Some(u));
-        for formato in [Formato::Dxf, Formato::Fcdz] {
+        for formato in [Formato::Dxf, Formato::DxfR12, Formato::Fcdz] {
             let volta = abrir(&gravar(&doc, formato).unwrap().bytes).unwrap().doc;
             assert_eq!(volta.unidade(), Some(u), "{formato:?} {u:?}");
         }
     }
     let sem = Documento::default();
-    for formato in [Formato::Dxf, Formato::Fcdz] {
+    for formato in [Formato::Dxf, Formato::DxfR12, Formato::Fcdz] {
         assert_eq!(abrir(&gravar(&sem, formato).unwrap().bytes).unwrap().doc.unidade(), None);
     }
 }
@@ -933,14 +993,14 @@ fn dxf_r12_avisa_que_a_espessura_de_linha_nao_e_gravada_e_o_fcdz_guarda() {
     let d = abrir(dxf.as_bytes()).unwrap().doc;
     let i = d.camadas().iter().position(|c| c.nome == "TRILHO").unwrap();
     assert_eq!(d.camadas()[i].espessura, Some(0.5));
-    let g = gravar(&d, Formato::Dxf).unwrap();
+    let g = gravar(&d, Formato::DxfR12).unwrap();
     assert!(g.avisos.iter().any(|m| m.chave == "aviso.espessuraNaoGravada" && m.vars.get("n").map(String::as_str) == Some("1")), "{:?}", g.avisos);
     let volta = abrir(&gravar(&d, Formato::Fcdz).unwrap().bytes).unwrap().doc;
     assert_eq!(volta.camadas()[i].espessura, Some(0.5), "o .fcdz guarda a espessura");
     // Sem espessura, sem aviso.
     let mut limpo = Documento::default();
     limpo.adicionar_linha(feathercad_core::geom::Ponto::novo(0.0, 0.0), feathercad_core::geom::Ponto::novo(1.0, 0.0));
-    assert!(!gravar(&limpo, Formato::Dxf).unwrap().avisos.iter().any(|m| m.chave == "aviso.espessuraNaoGravada"));
+    assert!(!gravar(&limpo, Formato::DxfR12).unwrap().avisos.iter().any(|m| m.chave == "aviso.espessuraNaoGravada"));
 }
 
 #[test]
@@ -953,8 +1013,8 @@ fn image_le_o_arquivo_do_imagedef_e_o_tamanho_inteiro_e_volta_pelo_fcdz() {
     assert_eq!(geometrias(&a.doc), std::slice::from_ref(&esperada));
     let fcdz = gravar(&a.doc, Formato::Fcdz).unwrap();
     assert_eq!(geometrias(&abrir(&fcdz.bytes).unwrap().doc), [esperada]);
-    // O DXF gravado é R12, que não tem IMAGE: avisa em vez de sumir calado.
-    let dxf = gravar(&a.doc, Formato::Dxf).unwrap();
+    // O DXF R12 não tem IMAGE: avisa em vez de sumir calado.
+    let dxf = gravar(&a.doc, Formato::DxfR12).unwrap();
     assert!(dxf.avisos.iter().any(|m| m.chave == "aviso.imagemNaoGravada"), "{:?}", dxf.avisos);
 }
 
@@ -982,7 +1042,7 @@ fn arco_horario_no_contorno_da_hachura_liga_as_retas_vizinhas() {
             }
         }
     }
-    assert!(do_arco >= 5, "{do_arco}");
+    assert!(do_arco >= 2, "{do_arco}");
 }
 
 #[test]
@@ -1010,4 +1070,132 @@ fn fcdz_recusa_coordenada_que_nao_e_numero() {
     let mut d = Documento::default();
     d.adicionar_linha(p(0.0, 0.0), p(f64::NAN, 1.0));
     assert!(gravar(&d, Formato::Fcdz).is_err());
+}
+
+// ---- DXF R2004 (22/12/2026) ----
+
+/// Um desenho com tudo o que o motor guarda: propriedades, camadas, grupo, papel, hachura com ilha e com padrão, imagem, bloco.
+fn desenho_completo(imagem: &str) -> Documento {
+    use feathercad_core::documento::{Espaco, LinhaDePadrao, Propriedades, TipoLinha, Unidade};
+    let z = |x: f64, y: f64, z: f64, bulge: f64| Vertice { p: Ponto::novo3d(x, y, z), bulge };
+    let props = Propriedades { espessura: Some(0.5), tipo_linha: Some(TipoLinha::Eixo), grupo: Some(1) };
+    let quadrado = |a: f64, b: f64, bulge: f64| vec![v(a, a, 0.0), v(b, a, bulge), v(b, b, 0.0), v(a, b, 0.0)];
+    let padrao = vec![LinhaDePadrao { angulo: 30.0, base: p(0.5, 0.25), dx: -1.5, dy: 2.0, tracos: vec![1.0, -0.5, 0.0, -0.5] }];
+    let hachura = |contornos, padrao, nome: &str| Geometria::Hachura { contornos, padrao, nome: nome.into() };
+    let formas = [
+        Geometria::Linha { a: Ponto::novo3d(1.0, 2.0, 3.0), b: p(4.0, 5.0) },
+        Geometria::Polilinha { vertices: vec![z(0.0, 0.0, 7.0, 0.5), z(9.0, 0.0, 7.0, 0.0)], fechada: true },
+        Geometria::Polilinha { vertices: vec![z(0.0, 0.0, 1.0, 0.0), z(9.0, 0.0, 2.0, 0.0)], fechada: false },
+        Geometria::Circulo { centro: Ponto::novo3d(1.0, 1.0, 4.0), raio: 2.0 },
+        Geometria::Face3D { p1: p(0.0, 0.0), p2: p(1.0, 0.0), p3: Ponto::novo3d(1.0, 1.0, 1.0), p4: p(0.0, 1.0) },
+        hachura(vec![quadrado(0.0, 9.0, 0.3), quadrado(3.0, 6.0, 0.0)], Vec::new(), "SOLID"),
+        hachura(vec![quadrado(0.0, 9.0, 0.0)], Vec::new(), "SOLID"),
+        hachura(vec![quadrado(0.0, 9.0, 0.0)], Vec::new(), ""),
+        hachura(vec![quadrado(0.0, 9.0, 0.0), quadrado(3.0, 6.0, 0.0)], padrao, "ANSI31"),
+        Geometria::Insercao { bloco: 0, ponto: p(5.0, 5.0), escala_x: 2.0, escala_y: -2.0, rotacao: 30.0 },
+        Geometria::Imagem { origem: p(1.0, 1.0), u: p(8.0, 0.0), v: p(0.0, 4.0), arquivo: imagem.into() },
+        Geometria::Texto { ponto: p(3.0, 4.0), altura: 2.0, rotacao: 45.0, conteudo: "Ø12 área 2^3".into(), h: AlinhaH::Centro, v: AlinhaV::Meio },
+    ];
+    let mut objetos: Vec<NovaEntidade> = formas.into_iter().map(nova).collect();
+    objetos[0] = NovaEntidade { camada: 1, cor: Some(0x12_34_56), props: props.clone(), ..objetos[0].clone() };
+    objetos[1].props = Propriedades { espessura: None, tipo_linha: None, grupo: Some(1) };
+    objetos[2].cor = Some(0);
+    objetos.push(NovaEntidade { espaco: Espaco::Layout("Layout 1".into()), props: Propriedades { grupo: Some(2), ..props.clone() }, ..nova(Geometria::Ponto { p: p(10.0, 10.0) }) });
+    let dentro = NovaEntidade { cor: Some(0xAB_CD_EF), props: Propriedades { grupo: None, ..props }, ..nova(Geometria::Arco { centro: p(0.0, 0.0), raio: 3.0, inicio: 10.0, fim: 200.0 }) };
+    let camadas = vec![
+        Camada::nova("0", 0xFF_FF_FF),
+        Camada { ligada: false, congelada: true, bloqueada: true, plotar: false, tipo_linha: TipoLinha::Oculta, espessura: Some(0.35), transparencia: 37, ..Camada::nova("Paredes ção", 0x01_02_03) },
+    ];
+    Documento::de_partes_com_blocos(camadas, 1, vec![Bloco { nome: "Porta é".into(), base: p(1.0, 2.0), entidades: vec![dentro] }], objetos).com_unidade(Some(Unidade::Metro))
+}
+
+#[test]
+fn dxf_guarda_tudo_o_que_o_motor_tem_e_nao_avisa_nada() {
+    // Um PNG de 16 × 8 pontos (só o cabeçalho, que é o que se lê).
+    let imagem = pasta_de_teste("dxf-completo").join("planta.png");
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    png.extend([0, 0, 0, 16, 0, 0, 0, 8, 8, 2, 0, 0, 0]);
+    fs::write(&imagem, png).unwrap();
+    let d = desenho_completo(imagem.to_str().unwrap());
+    let g = gravar(&d, Formato::Dxf).unwrap();
+    assert!(g.avisos.is_empty(), "{:?}", g.avisos);
+    let a = abrir(&g.bytes).unwrap();
+    assert!(a.avisos.is_empty(), "{:?}", a.avisos);
+    assert_mesmo_desenho(&a.doc, &d, "completo");
+    let texto = String::from_utf8(g.bytes).unwrap();
+    assert!(texto.contains("\nIMAGE\n") && texto.contains("\n13\n16\n23\n8\n"), "o tamanho em pontos é o do arquivo");
+    // Sem o arquivo da imagem o tamanho é estimado, e avisa.
+    let g = gravar(&desenho_completo("/nao/existe.png"), Formato::Dxf).unwrap();
+    assert_eq!(chaves(&g.avisos), ["aviso.imagemSemArquivo"]);
+    if let Some(saida) = std::env::var_os("DXF_COMPLETO") {
+        fs::write(saida, gravar(&d, Formato::Dxf).unwrap().bytes).unwrap();
+    }
+}
+
+#[test]
+fn handles_do_dxf_sao_unicos_e_todo_dono_existe() {
+    let texto = String::from_utf8(gravar(&desenho_completo("x.png"), Formato::Dxf).unwrap().bytes).unwrap();
+    let linhas: Vec<&str> = texto.lines().collect();
+    let (mut handles, mut ponteiros, mut semente) = (std::collections::BTreeSet::new(), Vec::new(), 0);
+    let (mut antes, mut tipo) = ("", "");
+    for par in linhas.chunks(2) {
+        let hex = || u64::from_str_radix(par[1], 16).unwrap();
+        match par[0] {
+            "0" => tipo = par[1],
+            "5" if antes == "$HANDSEED" => semente = hex(),
+            "5" | "105" => assert!(handles.insert(hex()), "handle {} repetido", par[1]),
+            // Na LAYER o 390 é o estilo de plotagem; o 340 do BLOCK_RECORD de um bloco comum é 0 (sem layout).
+            "330" | "340" | "350" | "360" | "390" => ponteiros.push((tipo, hex())),
+            _ => {}
+        }
+        antes = par[1];
+    }
+    for (tipo, h) in ponteiros {
+        assert!(h == 0 || handles.contains(&h), "{tipo} aponta para {h:X}, que não existe");
+    }
+    assert!(semente > *handles.last().unwrap(), "$HANDSEED passa do maior handle");
+}
+
+#[test]
+fn o_que_o_dxf_nao_guarda_vira_aviso() {
+    use feathercad_core::documento::Propriedades;
+    let grossa = |mm| NovaEntidade { props: Propriedades { espessura: Some(mm), ..Default::default() }, ..nova(Geometria::Ponto { p: p(0.0, 0.0) }) };
+    let agrupada = NovaEntidade { props: Propriedades { grupo: Some(3), ..Default::default() }, ..nova(Geometria::Ponto { p: p(0.0, 0.0) }) };
+    let curva_3d = nova(Geometria::Polilinha { vertices: vec![v(0.0, 0.0, 0.5), Vertice { p: Ponto::novo3d(1.0, 0.0, 1.0), bulge: 0.0 }], fechada: false });
+    let bloco = Bloco { nome: "B".into(), base: p(0.0, 0.0), entidades: vec![agrupada] };
+    let mut d = Documento::de_partes_com_blocos(Vec::new(), 0, vec![bloco], vec![grossa(0.25), grossa(0.77), curva_3d]);
+    d.layouts_mut()[0].nome = "Prancha".into();
+    let g = gravar(&d, Formato::Dxf).unwrap();
+    assert_eq!(chaves(&g.avisos), ["aviso.layoutNaoGravado", "aviso.grupoNaoGravado", "aviso.espessuraAproximada", "aviso.arco3dNaoGravado"]);
+    assert!(g.avisos.iter().all(|m| m.vars["n"] == "1"), "{:?}", g.avisos);
+    assert_eq!(abrir(&g.bytes).unwrap().doc.entidades()[1].props.espessura, Some(0.8));
+}
+
+/// O que se perderia ao regravar um DXF de fora por cima e não aparece em nenhuma entidade: definições, layouts, grupos.
+#[test]
+fn definicoes_layouts_e_grupos_do_arquivo_que_nao_ficam_viram_aviso() {
+    let arquivo = |tabelas: &str, objetos: &str| {
+        let t = |s: &str| s.split('|').filter(|t| !t.is_empty()).map(|t| t.replacen(' ', "\n", 1) + "\n").collect::<String>();
+        let dxf = t(&format!("0 SECTION|2 TABLES|{tabelas}|0 ENDSEC|0 SECTION|2 ENTITIES|0 LINE|5 a1|8 0|10 0|20 0|11 1|21 1|0 LINE|5 A2|8 0|10 0|20 0|11 1|21 1|0 ENDSEC|0 SECTION|2 OBJECTS|{objetos}|0 ENDSEC|0 EOF"));
+        abrir(dxf.as_bytes()).unwrap()
+    };
+    let fabrica = arquivo(
+        "0 STYLE|2 Standard|3 txt|0 STYLE|2 Annotative|0 DIMSTYLE|2 ISO-25|0 LTYPE|2 ByLayer|0 LTYPE|2 Continuous|0 LAYER|2 0|70 0|62 7|1001 AcCmTransparency|1071 33554559",
+        "0 DICTIONARY|5 C|0 MATERIAL|5 D|0 LAYOUT|2 none_device|100 AcDbLayout|1 Model|0 LAYOUT|100 AcDbLayout|1 Layout2|0 GROUP|70 1|71 1|340 A1|340 a2",
+    );
+    assert!(fabrica.avisos.is_empty(), "{:?}", fabrica.avisos);
+    assert_eq!(fabrica.doc.camadas()[0].transparencia, 50);
+    assert!(fabrica.doc.entidades().iter().all(|e| e.props.grupo == Some(1)), "o grupo é lido");
+    for (tabelas, objetos, chave) in [
+        ("0 STYLE|2 Standard|3 arial.ttf", "", "aviso.definicoesIgnoradas"),
+        ("0 DIMSTYLE|2 Obra", "", "aviso.definicoesIgnoradas"),
+        ("0 LTYPE|2 GAS", "", "aviso.definicoesIgnoradas"),
+        ("", "0 SORTENTSTABLE", "aviso.definicoesIgnoradas"),
+        ("", "0 LAYOUT|100 AcDbLayout|1 Prancha A1", "aviso.layoutIgnorado"),
+        ("", "0 LAYOUT|2 DWG To PDF.pc3|100 AcDbLayout|1 Layout1", "aviso.layoutIgnorado"),
+        ("", "0 GROUP|70 0|71 1|340 A1", "aviso.grupoIgnorado"),
+        ("0 LAYER|2 0|70 0|62 7|1001 AcAecLayerStandard|1000 x", "", "aviso.dadosExtras"),
+    ] {
+        assert_eq!(chaves(&arquivo(tabelas, objetos).avisos), [chave], "{tabelas} {objetos}");
+    }
 }

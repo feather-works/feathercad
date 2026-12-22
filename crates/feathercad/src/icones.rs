@@ -83,6 +83,7 @@ fn extra(id: &str) -> Option<&'static str> {
         "igualar_camada" => return corpo("igualar_propriedades"),
         "inserir" | "criar_bloco" | "editar_bloco" => return corpo("bloco"),
         "copiar_area" => return corpo("copiar"),
+        "saida_dxf_r12" => return corpo("dxf"),
         "folha_inserir" | "folha_carimbo" | "saida_folhas" => return corpo("folha"),
         "tornar_atual" => r#"<path d="M12 2L2 7l10 5 10-5-10-5z"/><polyline points="8 16 11 19 17 13"/>"#,
         "caixa3d" | "m3d_caixa3d" => r#"<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>"#,

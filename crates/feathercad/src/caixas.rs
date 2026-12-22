@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use feather_ui::dialogo::{self, Dialogo};
 use feather_ui::tema::*;
+use feathercad_io::Formato;
 use pelicano::{button, checkbox, column, pick_list, row, svg, text, text_input, Align, Element, Font, Length, Svg};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -64,7 +65,7 @@ pub enum Caixa {
     Unidade { trocar: bool },
     Confirmar { nome: String, depois: Depois },
     /// Gravar em DXF perde `lista`. Sem `destino`, é o Ctrl+S sobre o DXF original: gravar assim mesmo pede outro nome.
-    Perdas { id: u64, nome: String, lista: Vec<Mensagem>, destino: Option<PathBuf> },
+    Perdas { id: u64, nome: String, lista: Vec<Mensagem>, destino: Option<PathBuf>, formato: Formato },
     Hachura { padroes: Vec<String>, nomes: Vec<String>, padrao: String, escalas: Vec<(f64, String)>, rotulos: Vec<String>, escala: f64, previa: Option<Svg> },
     FolhaNova { folhas: Folhas, papel: String, escala: Option<f64>, rotulos: Vec<String>, campos: Value, cobrir: bool, com_selecao: bool },
     FolhaEscala { folhas: Folhas, rotulos: Vec<String>, indice: usize, escala: Option<f64>, rotulos_escala: Vec<String> },

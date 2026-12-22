@@ -464,7 +464,11 @@
       },
       "saida_dxf": {
         "rotulo": "Save DXF",
-        "dica": "Saves drawing in DXF format"
+        "dica": "Saves the drawing as DXF (R2004), which opens in any current CAD"
+      },
+      "saida_dxf_r12": {
+        "rotulo": "Save DXF R12",
+        "dica": "Saves as DXF R12, for old programs (keeps less)"
       },
       "saida_fcdz": {
         "rotulo": "Save FCDZ",
@@ -727,9 +731,9 @@
     "grupoNaoGravado": "{n} group(s) come apart in the DXF.",
     "layoutNaoGravado": "{n} paper layout(s) are left out of the DXF (name, size and viewports).",
     "hachuraSoContorno": "{n} hatch(es) with too much detail keep only the outline in the DXF.",
-    "grupoIgnorado": "{n} group(s) in the file are not read: the objects come in loose.",
+    "grupoIgnorado": "{n} group(s) in the file lose their name, or objects that already belong to another group.",
     "dadosExtras": "{n} object(s) carry extra data from another program, which is not read.",
-    "aparenciaIgnorada": "{n} object(s) have their own transparency or were hidden: they show as normal.",
+    "aparenciaIgnorada": "{n} object(s) show as normal, without the file's transparency, image clipping or brightness, hidden edge or \"hidden\" setting.",
     "plano3d": "{n} object(s) have elevation, 3D thickness or a tilted plane, which the app does not use.",
     "escalaDeLinha": "The file's dash scale ($LTSCALE) is not used.",
     "linhaTrocada": "{n} linetype(s) change to the closest one, or lose their own scale.",
@@ -737,7 +741,13 @@
     "textoSimplificado": "{n} text(s) come in without the file's font, width or slant.",
     "larguraIgnorada": "{n} polyline(s) have their own width, which the app does not show.",
     "convertidos": "{n} object(s) come in converted to lines, texts or blocks: {tipos}.",
-    "versaoNova": "The file is a DXF newer than R12, the only version FeatherCAD writes.",
+    "layoutIgnorado": "{n} layout(s) in the file lose their name and plot settings.",
+    "porBloco": "{n} object(s) take color, linetype or lineweight \"by block\" or \"default\": they now follow the layer.",
+    "hachuraSolta": "{n} hatch(es) detach from their boundary: changing the boundary no longer changes the hatch.",
+    "definicoesIgnoradas": "{n} definition(s) in the file are not kept (styles, data from other programs, draw order): {tipos}.",
+    "imagemSemArquivo": "{n} image(s) point to a file I could not read: their size in pixels in the DXF is an estimate.",
+    "espessuraAproximada": "{n} lineweight(s) change to the nearest one DXF accepts.",
+    "arco3dNaoGravado": "{n} polyline(s) with varying height have curves, which other programs show as straight.",
     "resumo": "The drawing opened with {n} notes about what did not come in the same. The list is in the command line.",
     "pdfGravado": "PDF saved: {caminho}",
     "entidadesIgnoradas": "{n} object(s) are left out of the drawing (not supported yet): {tipos}.",

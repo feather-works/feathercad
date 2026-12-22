@@ -158,6 +158,11 @@ fn editar_ou_criar(ag: &mut Agente, nome: &str, args: &Value) -> Res<Value> {
     }
 }
 
+/// `r12: true`: o `.dxf` sai na versão dos programas antigos.
+fn pede_r12(args: &Value) -> bool {
+    args.get("r12").and_then(Value::as_bool).unwrap_or(false)
+}
+
 /// Executa a ferramenta `nome`.
 pub fn chamar(ag: &mut Agente, fonte: &Fonte, nome: &str, args: &Value) -> Res<Conteudo> {
     match nome {
@@ -168,14 +173,14 @@ pub fn chamar(ag: &mut Agente, fonte: &Fonte, nome: &str, args: &Value) -> Res<C
         }
         "cad_novo" => ag.pode_trocar_o_desenho(args).and_then(|()| ag.novo(texto_de(args, "unidade")?)).map(|v| texto(&v)),
         "cad_abrir" => ag.pode_trocar_o_desenho(args).and_then(|()| ag.abrir(texto_de(args, "caminho")?)).map(|v| texto(&v)),
-        "cad_salvar" => ag.salvar(texto_opcional(args, "caminho"), args.get("sobrescrever").and_then(Value::as_bool).unwrap_or(false), args.get("verificar_checklist").and_then(Value::as_bool).unwrap_or(false), texto_opcional(args, "dominio")).map(|mut v| {
+        "cad_salvar" => ag.salvar(texto_opcional(args, "caminho"), args.get("sobrescrever").and_then(Value::as_bool).unwrap_or(false), args.get("verificar_checklist").and_then(Value::as_bool).unwrap_or(false), texto_opcional(args, "dominio"), pede_r12(args)).map(|mut v| {
             // o esquema promete `leiaute`; antes ele era aceito e ignorado, e texto sobre texto passava calado
             if args.get("leiaute").and_then(Value::as_bool).unwrap_or(false) {
                 v["leiaute"] = crate::leiaute::verificar_leiaute_com(&ag.doc, args.get("limite").and_then(Value::as_u64).map_or(40, |n| n as usize));
             }
             texto(&v)
         }),
-        "cad_converter" => converter(texto_de(args, "origem")?, texto_de(args, "destino")?, args.get("sobrescrever").and_then(Value::as_bool).unwrap_or(false)).map(|v| texto(&v)),
+        "cad_converter" => converter(texto_de(args, "origem")?, texto_de(args, "destino")?, args.get("sobrescrever").and_then(Value::as_bool).unwrap_or(false), pede_r12(args)).map(|v| texto(&v)),
         "cad_resumo" => Ok(texto(&resumo(ag))),
         "cad_projeto" => crate::receita::projeto(&ag.doc, args).map(|v| texto(&v)),
         "cad_exemplos" => crate::exemplos::exemplos(args).map(|v| texto(&v)),

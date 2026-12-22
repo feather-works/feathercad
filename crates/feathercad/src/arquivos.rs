@@ -184,16 +184,18 @@ pub fn com_extensao(caminho: &Path, extensao: &str) -> PathBuf {
 
 /// A caixa "Salvar como", com o formato atual na frente. Sem extensão conhecida, ganha a do formato.
 pub async fn escolher_para_salvar(atual: Option<PathBuf>, nome: String, padrao: Formato) -> Option<(PathBuf, Formato)> {
-    let filtros = [(Formato::Dxf, "DXF"), (Formato::Fcdz, "FeatherCAD (.fcdz)")];
+    let filtros = [(Formato::Dxf, "DXF"), (Formato::DxfR12, "DXF R12"), (Formato::Fcdz, "FeatherCAD (.fcdz)")];
     let mut caixa = rfd::AsyncFileDialog::new().set_file_name(nome);
-    for (f, n) in filtros.iter().filter(|(f, _)| *f == padrao).chain(filtros.iter().filter(|(f, _)| *f != padrao)) {
+    // A caixa não diz qual filtro ficou: com os dois DXF na lista, escolher o outro não valeria. Fica só o que se pediu.
+    for (f, n) in filtros.iter().filter(|(f, _)| *f == padrao).chain(filtros.iter().filter(|(f, _)| f.extensao() != padrao.extensao() && *f != Formato::DxfR12)) {
         caixa = caixa.add_filter(*n, &[f.extensao()]);
     }
     if let Some(p) = atual.as_deref().and_then(Path::parent).filter(|p| p.is_dir()) {
         caixa = caixa.set_directory(p);
     }
     let mut caminho = caixa.save_file().await?.path().to_path_buf();
-    let formato = formato_do_caminho(&caminho).unwrap_or(padrao);
+    // O DXF e o DXF R12 têm a mesma extensão: vale o que se pediu.
+    let formato = formato_do_caminho(&caminho).filter(|f| f.extensao() != padrao.extensao()).unwrap_or(padrao);
     if formato_do_caminho(&caminho).is_none() {
         caminho = com_extensao(&caminho, padrao.extensao());
     }
@@ -218,23 +220,15 @@ pub fn abrir(motor: &mut Motor, caminho: &Path) -> Result<Estado, String> {
     motor.estado()
 }
 
-/// Regravar este arquivo por cima (DXF R12) perderia algo: ele abriu com avisos ou é de versão mais nova.
+/// Regravar este DXF por cima perderia algo: ele abriu com avisos (tudo o que o app não guarda vira aviso).
 pub fn dxf_perderia(caminho: &Path, aberto: &Estado) -> bool {
-    formato_do_caminho(caminho) == Some(Formato::Dxf) && (!aberto.avisos_do_arquivo.is_empty() || dxf_mais_novo_que_r12(caminho))
-}
-
-/// O `$ACADVER` do cabeçalho não é o do R12 (`AC1009`), que é o único que o app grava. Sem cabeçalho = R12.
-pub fn dxf_mais_novo_que_r12(caminho: &Path) -> bool {
-    use std::io::Read;
-    let mut inicio = vec![0; 16 * 1024];
-    let n = std::fs::File::open(caminho).and_then(|mut f| f.read(&mut inicio)).unwrap_or(0);
-    feathercad_io::dxf_mais_novo_que_r12(&inicio[..n])
+    formato_do_caminho(caminho) == Some(Formato::Dxf) && !aberto.avisos_do_arquivo.is_empty()
 }
 
 /// Grava o desenho em `caminho`, sem perguntar o que o DXF perde.
 #[cfg(test)]
 pub fn gravar(motor: &mut Motor, caminho: &Path, formato: Formato) -> Result<Estado, String> {
-    let bytes = motor.gravar(formato.extensao())?;
+    let bytes = motor.gravar(formato.nome())?;
     escrever(motor, caminho, formato, &bytes)
 }
 
@@ -257,7 +251,7 @@ pub fn escrever(motor: &mut Motor, caminho: &Path, formato: Formato, bytes: &[u8
         let _ = std::fs::remove_file(&parcial);
         return Err(format!("Não consegui gravar \"{}\": {e}", caminho.display()));
     }
-    let e = motor.estado_de("documento_arquivo_definir", json!({ "caminho": caminho.to_string_lossy(), "formato": formato.extensao(), "salvo": true }))?;
+    let e = motor.estado_de("documento_arquivo_definir", json!({ "caminho": caminho.to_string_lossy(), "formato": formato.nome(), "salvo": true }))?;
     lembrar(caminho);
     Ok(e)
 }

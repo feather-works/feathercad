@@ -13,7 +13,10 @@ use feathercad_core::sessao::Mensagem;
 /// Os formatos de arquivo do app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Formato {
+    /// O DXF padrão (R2004).
     Dxf,
+    /// O DXF R12, para programas antigos.
+    DxfR12,
     Fcdz,
 }
 
@@ -21,9 +24,24 @@ impl Formato {
     /// A extensão (sem ponto) que o formato usa.
     pub fn extensao(self) -> &'static str {
         match self {
-            Formato::Dxf => "dxf",
+            Formato::Dxf | Formato::DxfR12 => "dxf",
             Formato::Fcdz => "fcdz",
         }
+    }
+
+    /// O nome do formato nos pedidos à ponte: a extensão, menos no R12, que divide a do DXF.
+    pub fn nome(self) -> &'static str {
+        if self == Formato::DxfR12 { "dxf-r12" } else { self.extensao() }
+    }
+
+    /// O inverso de `nome` (e aceita extensão).
+    pub fn de_nome(nome: &str) -> Option<Self> {
+        if nome == "dxf-r12" { Some(Formato::DxfR12) } else { Self::da_extensao(nome) }
+    }
+
+    /// É DXF, de qualquer versão.
+    pub fn eh_dxf(self) -> bool {
+        self != Formato::Fcdz
     }
 
     /// O formato de uma extensão (sem ponto, sem diferenciar maiúscula).
@@ -106,19 +124,11 @@ pub fn abrir(bytes: &[u8]) -> Result<Aberto, String> {
     }
 }
 
-/// O `$ACADVER` do cabeçalho não é o do R12 (`AC1009`), o único que se grava: regravar perderia o que o R12 não guarda.
-/// Basta o começo do arquivo; sem cabeçalho = R12.
-pub fn dxf_mais_novo_que_r12(inicio: &[u8]) -> bool {
-    let texto = String::from_utf8_lossy(&inicio[..inicio.len().min(16 * 1024)]);
-    let mut linhas = texto.lines().map(str::trim).skip_while(|l| *l != "$ACADVER");
-    linhas.nth(2).is_some_and(|v| v != "AC1009")
-}
-
 /// Grava no formato pedido.
 pub fn gravar(doc: &Documento, formato: Formato) -> Result<Gravado, String> {
     match formato {
-        Formato::Dxf => {
-            let (bytes, avisos) = dxf::escritor::gravar(doc);
+        Formato::Dxf | Formato::DxfR12 => {
+            let (bytes, avisos) = if formato == Formato::Dxf { dxf::escritor_2004::gravar(doc) } else { dxf::escritor::gravar(doc) };
             Ok(Gravado { bytes, avisos })
         }
         Formato::Fcdz => Ok(Gravado { bytes: fcdz::gravar(doc)?, avisos: Vec::new() }),

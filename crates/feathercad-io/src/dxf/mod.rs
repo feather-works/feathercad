@@ -2,11 +2,11 @@
 //!
 //! O leitor **não confia** na ordem das tags nem nas contagens (`70`), ignora o
 //! que não conhece (XDATA ≥ 1000, `102 {…}`, comentários `999`) e conta o que
-//! não sabe representar para avisar o usuário. O escritor grava R12 (AC1009);
-//! o R2000+ (handles, BLOCK_RECORD, LAYOUT) ainda não entrou porque não há como
-//! validá-lo contra o AutoCAD aqui — ver `feathercad/CLAUDE.md`.
+//! não sabe representar para avisar o usuário. O DXF gravado é o R2004
+//! (`escritor_2004`); o R12 (`escritor`) é a opção para programas antigos.
 
 pub mod escritor;
+pub mod escritor_2004;
 pub mod leitor;
 
 /// Um objeto do arquivo: o que começa numa tag `0` e vai até a próxima.
@@ -104,7 +104,13 @@ pub(crate) fn decodificar_percentual(texto: &str) -> String {
     saida
 }
 
-/// O texto de um `TEXT`/`MTEXT` como o usuário lê: `%%` e `\U+` decodificados.
+/// O conteúdo de um `TEXT`, numa linha só, como o DXF o escreve: `^` começa um código, então o do texto vai como `^ `.
+/// Os `%%` ficam: quem digita `%%c` quer o Ø.
+pub(crate) fn codificar_texto(texto: &str) -> String {
+    codificar_u(&texto.replace('^', "^ ").replace(['\n', '\r'], " "))
+}
+
+/// O texto de um `TEXT`/`MTEXT` como o usuário lê: `%%`, `^ ` e `\U+` decodificados.
 pub(crate) fn decodificar_texto(texto: &str) -> String {
-    decodificar_u(&decodificar_percentual(texto))
+    decodificar_u(&decodificar_percentual(&texto.replace("^ ", "^")))
 }

@@ -62,7 +62,7 @@ escala, espelhar, esticar, matriz, aparar, estender, concordância (fillet), des
 Decisão do usuário (07/10): **ler todos os DXF**; DWG fica para ver depois (o `acadrust` é ideia guardada, não compromisso).
 
 Estado: **lê** LINE, LWPOLYLINE, POLYLINE/VERTEX 2D, CIRCLE, ARC, POINT, TEXT, MTEXT, HATCH, INSERT/MINSERT/BLOCK, ATTRIB, ELLIPSE, SPLINE,
-SOLID/TRACE, 3DFACE, DIMENSION (pelo bloco `*D`), MULTILEADER, ACAD_TABLE. **Grava só R12** (LINE, ARC, CIRCLE, POINT, TEXT, POLYLINE, SOLID, INSERT, BLOCK).
+SOLID/TRACE, 3DFACE, DIMENSION (pelo bloco `*D`), MULTILEADER, ACAD_TABLE. **Grava R2004** (desde 22/12: também HATCH, IMAGE, LWPOLYLINE, 3DFACE, GROUP, cor verdadeira e espessura), com o R12 como opção.
 Tudo o mais cai em `ignorar()` (`leitor.rs`) e vira um aviso "N objetos de fora".
 
 **A ideia que resolve de vez: preservar o que não sabemos mostrar.** Hoje o desconhecido é jogado fora; passa a ser guardado como
@@ -80,9 +80,9 @@ sem entender o objeto. É o que faz "ler todos os DXF" ser verdade.
 | XDATA e dicionários (OBJECTS: GROUP, LAYOUT, MLEADERSTYLE, DIMSTYLE, STYLE, LTYPE complexo) | Ler os que têm efeito visível (DIMSTYLE, LTYPE com texto/forma, STYLE/fonte); o resto em `Bruto` |
 | DXF binário, `$DWGCODEPAGE` | Já na fila 3 |
 
-**Teste de aceite:** o corpus de 46 amostras do ezdxf e de terceiros abre, **regrava e relê com o mesmo número de objetos** (hoje só
-conferimos que "abre sem pânico"), e o `ezdxf.audit()` não acusa erro no que gravamos. Depois **gravador R2000+** (handles, `BLOCK_RECORD`,
-`LAYOUT`) com o aviso do que a versão antiga perde.
+**Teste de aceite:** o corpus de 46 amostras do ezdxf e de terceiros abre, **regrava e relê com o mesmo número de objetos** ✅ 22/12, com as
+mesmas propriedades), e o `ezdxf.audit()` não acusa erro no que gravamos (✅ 22/12, também no ODA File Converter). O gravador é R2004
+(`docs/DXF-REFERENCIA.md`, seção 7). Falta conferir no AutoCAD e ligar os layouts.
 
 **DWG** (adiado): quando voltar ao assunto, ver `acadrust` (pureza em Rust, licença, cobertura) como crate à parte `feathercad-dwg`. Não entra antes
 de o DXF fechar.

@@ -143,7 +143,7 @@ pub const ABAS: &[Aba] = &[
     Aba {
         id: "saida",
         paineis: &[
-            painel("exportar", &[a("saida_pdf", "exportar_pdf", "📄", false), a("saida_dxf", "salvar_dxf", "💾", true), a("saida_fcdz", "salvar_fcdz", "💾", true)]),
+            painel("exportar", &[a("saida_pdf", "exportar_pdf", "📄", false), a("saida_dxf", "salvar_dxf", "💾", true), a("saida_dxf_r12", "salvar_dxf_r12", "💾", true), a("saida_fcdz", "salvar_fcdz", "💾", true)]),
             painel("impressao", &[a("saida_folhas", "folha_inserir", "▭", false)]),
         ],
     },

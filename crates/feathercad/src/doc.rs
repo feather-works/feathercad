@@ -54,8 +54,8 @@ pub struct Doc {
     pub avisou_conflito: bool,
     /// Identifica a aba enquanto uma caixa está aberta (o índice muda se outra aba fecha nesse meio-tempo).
     pub id: u64,
-    /// Aberto de um DXF que não é R12 ou que perdeu algo na leitura: o Ctrl+S pergunta onde gravar em vez de
-    /// regravar por cima em R12 (o que o app não lê sumiria do arquivo original).
+    /// Aberto de um DXF que perdeu algo na leitura: o Ctrl+S pergunta onde gravar em vez de regravar por cima
+    /// (o que o app não lê sumiria do arquivo original).
     pub dxf_perderia: bool,
     /// O que a pessoa já aceitou perder ao gravar em DXF (chave do aviso → quantos): só pergunta de novo se aumentar.
     pub perdas_aceitas: BTreeMap<String, usize>,

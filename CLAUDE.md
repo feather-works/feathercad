@@ -54,9 +54,9 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   3 pontos impreciso em UTM; `1e308m` virava ponto infinito.
 - **Arquivos:** preto gravava como ACI 18 (vermelho); arco horário de HATCH com ângulo errado; layouts de papel não
   ativos sumiam sem aviso (agora avisam; ainda não são lidos); `.fcdz` com NaN não abria mais (recusa gravar);
-  emoji no DXF (par UTF-16) e CP1252 0x80–0x9F. `feathercad_io::dxf_mais_novo_que_r12` é a regra única (app e MCP).
+  emoji no DXF (par UTF-16) e CP1252 0x80–0x9F. (A regra `dxf_mais_novo_que_r12` saiu em 22/12: ver "DXF R2004".)
 - **MCP:** expressão do `cad_lote` com teto de aninhamento (200) e de tamanho (5000 peças); `cad_salvar` recusa
-  regravar em R12 um DXF que perderia objetos sem `sobrescrever`; tetos em `cad_tabela_estacas`/`cad_greide`
+  regravar um DXF que perderia objetos sem `sobrescrever`; tetos em `cad_tabela_estacas`/`cad_greide`
   (`linhas_no_passo`), `cad_via` (espaço dos dormentes), `cad_topografia`/`cad_tin` (10 mil níveis),
   `cad_alinhamento_ajustar` (20 voltas), `cad_malha_coordenadas` (50 mil cruzamentos); o proxy ao vivo não repassa
   `tools/call` sem `id`; pedido inválido recebe -32600; o lote de exemplo `eletrica` roda (teste cobre todos).
@@ -116,7 +116,7 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   que venceu os 300 s não roda mais depois.
 - **Interface pelicano:** Salvar pela pergunta "Alterações não salvas" grava a aba perguntada (`Doc::id`, não o
   índice); Descartar ao sair fecha a aba; o aviso "mudou no disco" volta a valer após salvar/recarregar; Ctrl+S sobre
-  DXF não-R12 (ou que perdeu algo ao abrir) mostra o que se perderia e só então vira "Salvar como" (`Doc::dxf_perderia`); arrastar a vista desenha no
+  DXF que perdeu algo ao abrir mostra o que se perderia e só então vira "Salvar como" (`Doc::dxf_perderia`); arrastar a vista desenha no
   máximo um quadro a cada 16 ms. O app Tauri não recebeu estes consertos da casca (vai ser apagado).
 
 ## Onde está cada coisa
@@ -144,7 +144,7 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   de comando, interruptores), `atalhos` (teclas do AutoCAD), `comandos`
   (apelidos por língua), `formato` (número na língua), `quadro` (binário).
 - `crates/feathercad-io` — `dxf::leitor` (cerca de 20 tipos de entidade; o que não lê vira
-  aviso), `dxf::escritor` (**R12/AC1009**), `fcdz` (ZIP + JSON), `aci`, `inicio`
+  aviso), `dxf::escritor_2004` (**R2004/AC1018, o padrão**), `dxf::escritor` (R12, para programas antigos), `fcdz` (ZIP + JSON), `aci`, `inicio`
   (recentes, pastas de projeto, listagem — tudo local). Testado contra as 46
   amostras de `testes/` (todas abrem; o que não é `LINE` é avisado).
 - **Distância digitada** (29/09/2026, `sessao.rs::ler_ponto`): com uma ferramenta que tem ponto
@@ -178,7 +178,7 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
 - **MCP: plano de 01/10 (04/10/2026, feito, testado, não commitado):** ver o topo de `docs/PLANO-MCP.md`. Em resumo: `cad_modelo ferrovia` (e modelos do
   usuário em `~/.config/feathercad/modelos/*.json`, que rodam como `cad_lote`), `cad_alinhamento/_ajustar`, `cad_superelevacao`, `cad_greide`, `cad_via`
   (trilho/dormente vêm de `biblioteca/ferrovia/*.fct`), `cad_nuvem_secoes|feicoes (trilhos, bordos)|qualidade`, `cad_tabela_estacas`, `cad_projetar`,
-  `.fct` com `camera`+`L3`/`P3`, `cad_pdf papel:"auto"`, `cad_verificar {leiaute}`. Falta HATCH no DXF (1.6) e `meio-fio`.
+  `.fct` com `camera`+`L3`/`P3`, `cad_pdf papel:"auto"`, `cad_verificar {leiaute}`. Falta `meio-fio` (HATCH no DXF: feito em 22/12).
 - **MCP guia a IA: `cad_projeto` (04/10/2026, `receita.rs`, feito e testado, não commitado):** funil pedido pelo usuário. Pedido SIMPLES (desenhar um círculo) vai direto
   às ferramentas; pedido de PROJETO começa por `cad_projeto {acao:iniciar}` → pergunta a disciplina (elétrica/civil/ferroviário) → `escolher {caminho:[…]}` até a
   RECEITA (perguntar antes, regras, fases e itens obrigatórios com a ferramenta de cada um) → `status {caminho}` confere cada item contra o desenho aberto
@@ -216,7 +216,7 @@ entrelinha 5/3 da altura; sem quebra automática pela largura `41`). `HATCH` = `
 nome}` (contorno de polilinha ou arestas linha/arco/elipse/spline-pelo-polígono-de-controle; `padrao` vazio = sólida).
 O quadro ganhou a seção de **preenchimentos** (`FCQ1`: contador após os textos, par-ímpar) — sólida vira área cheia,
 de padrão vira linhas recortadas pelo contorno (linha contínua, tracejado não; se as linhas ficam a < 3 px, vira
-preenchimento). O deslocamento do padrão no DXF está em coordenadas do **mundo**. **Limites:** o DXF R12 gravado hoje
+preenchimento). O deslocamento do padrão no DXF está em coordenadas do **mundo**. **Limites:** o DXF R12 (hoje só a opção para programas antigos)
 **não tem HATCH** — ela vira `SOLID`/`LINE` (ver abaixo) e só o `.fcdz` guarda a hachura de verdade; gradiente vira sólida da cor
 da entidade; ilha/detecção de contorno pelo desenho e criar hachura (comando) não existem. `serde_json` ganhou
 `float_roundtrip` (o `.fcdz` perdia a última casa dos decimais). **Bateria (29/09):** `corpus_de_amostras_abre_sem_panico` exige que **todos os 46 DXF** de `testes/` abram, gravem em
@@ -310,6 +310,26 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
   pegas de objetos diferentes no mesmo ponto andam juntas. A ativa é a `Ferramenta::Pega`: snap, Orto, coordenada e Esc são os da sessão.
 - Na área, desenhar com `fill_path`/`stroke_path`: `fill_quad` não segue o `push_transform` e sai deslocado pela altura da faixa.
 
+## DXF R2004 (22/12/2026)
+
+- **O padrão é o R2004 (AC1018)**, em `dxf/escritor_2004.rs`: a versão mais antiga que guarda tudo o que o motor tem (o
+  R2000 não tem cor verdadeira, `420`). A escolha está em `docs/DXF-REFERENCIA.md`, seção 7. O **R12** é `Formato::DxfR12`
+  (nome `dxf-r12` na ponte): Saída › Salvar DXF R12 no app, `r12: true` em `cad_salvar`/`cad_converter`. Um arquivo
+  salvo em R12 continua R12 no Ctrl+S enquanto está aberto; reaberto, o Ctrl+S grava R2004.
+- **A pergunta antes de regravar** depende só dos avisos: `dxf_perderia` = abriu com aviso. Ser de versão mais nova não é
+  perda. Por isso **tudo o que o leitor descarta tem de virar aviso** (`Perdas`): cor/linha "do bloco", hachura associativa,
+  estilos, layouts com nome ou impressora, objetos que não são de fábrica (`OBJETOS_DE_FABRICA`), recorte de imagem…
+  Quem fizer o leitor ignorar algo novo acrescenta o aviso junto.
+- **O leitor passou a guardar:** GROUP, elevação (`38` da LWPOLYLINE, `30` do HATCH), transparência da camada no XDATA
+  `AcCmTransparency`, `$CLAYER`, arco de contorno de hachura exato (por *bulge*) e `^ ` nos textos. `SOLID` vira hachura **sem
+  nome**, e é assim que volta a ser `SOLID`.
+- **Imagem:** o `IMAGEDEF` pede o tamanho em pontos; lê-se do cabeçalho do arquivo (PNG, JPEG, BMP, GIF). Sem o arquivo, é
+  estimado e avisa.
+- **Layouts:** saem `Model` e um papel A4 vazio de janelas, com tudo que é de papel nele. O ponto de ligação está comentado
+  em `escritor_2004::layouts`.
+- **Conferir:** `cargo run --release --example regravar_dxf -- <entrada> <saida.dxf> [r12]` e `scripts/conferir_dxf.py <pasta>`
+  (ezdxf num venv; usa o ODA File Converter se houver). **No AutoCAD ninguém abriu ainda.**
+
 ## Fila de trabalho
 
 1. ✅ (29/09) Esqueleto, casca, ferramenta Linha, Monitor (F12), fundo, zoom, página
@@ -317,10 +337,8 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
 2. **Perguntas em aberto ao usuário** (`docs/FUNCIONALIDADES.md`, fim): hachura na
    fase 1? linguagem de macro (só `.SCR` ou a da suíte)? georreferência? importar PDF
    pelo FeatherPDF?
-3. **DXF R2000+ na gravação** (handles, BLOCK_RECORD, LAYOUT): só depois de haver como
-   validar contra um leitor real (AutoCAD/ezdxf); hoje grava R12. O `README` decidiu
-   R2018 como padrão — **desvio provisório**. Leitura de `$DWGCODEPAGE` de verdade
-   (hoje UTF-8 ou Latin-1) e DXF binário também faltam.
+3. ✅ **DXF novo na gravação** (22/12: R2004, ver "DXF R2004"). Falta: abrir no AutoCAD de verdade; ligar os layouts
+   (`escritor_2004::layouts`); leitura de `$DWGCODEPAGE` (hoje UTF-8 ou Latin-1) e DXF binário.
 4. **Vários desenhos abertos** (uma aba por desenho): o motor tem um documento só; a
    aba Início já existe. Exige `Ponte` com N documentos.
 6. `.fcdz` com `.git/` embutido (`FORMATO.md`, decisão de quando commitar pendente).

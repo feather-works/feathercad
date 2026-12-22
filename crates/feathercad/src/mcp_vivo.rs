@@ -126,7 +126,7 @@ pub struct Resultado {
 
 impl Vivo {
     /// Atende o pedido sobre o desenho da tela e responde à thread do canal. `dxf_perderia` vai e volta com o
-    /// desenho: o `cad_salvar` da IA recusa regravar em R12 um DXF que perderia objetos, como o Ctrl+S.
+    /// desenho: o `cad_salvar` da IA recusa regravar um DXF que perderia objetos, como o Ctrl+S.
     pub fn atender(&mut self, motor: &mut Motor, pedido: &PedidoMcp, tema_claro: bool, dxf_perderia: &mut bool) -> Resultado {
         let msg = &pedido.0 .0;
         let mut r = Resultado { mudou_o_desenho: false, arquivo: None, incompleto: None, abrir: Vec::new() };
