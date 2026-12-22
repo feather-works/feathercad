@@ -285,8 +285,8 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
 - **Exportar PDF avisa antes** quantas imagens e textos com letra fora da fonte (sairia `?`) não aparecem (`pdf::perdas`).
 - As páginas do PDF saem comprimidas (`flate2`, que o `zip` já trazia), e o mouse procura o snap uma vez só.
 - **Texto denso** (`area::juntar_por_celula`): textos vizinhos da mesma cor viram uma forma só por célula de 256 px, porque o
-  pelicano rasteriza cada forma e guarda umas mil. Medido com 6.555 textos: quadro novo 263 → 142 ms, repintar 196 → 54 ms;
-  com 1.482: 87 → 37 e 66 → 15. O que sobra é o contorno das letras (`text_path`) e a chave por ponto, no pelicano.
+  pelicano rasteriza cada forma e guarda umas mil. Medido com 6.555 textos: quadro novo 430 → 231 ms, repintar 303 → 92 ms;
+  com 1.482: 130 → 60 e 98 → 24. O que sobra é o contorno das letras (`text_path`) e a chave por ponto, no pelicano.
 
 ## Fila de trabalho
 
