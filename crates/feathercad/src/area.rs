@@ -2,10 +2,11 @@
 //! prévia e a janela de seleção. **Só desenha o que o motor mandou**: o mouse vai cru ao app, que pergunta ao motor.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use pelicano::{
     Border, Captured, Color, CursorIcon, Event, FillRule, Font, LineCap, LineJoin, Modifiers, MouseButton, Path, PathBuilder, Point, Program, Rect, Renderer,
-    Size, Stroke, Theme, Transform,
+    Segment, Size, Stroke, Theme, Transform,
 };
 
 use crate::motor::{Cursor, Segmento};
@@ -150,7 +151,7 @@ impl Cena {
             r.stroke_path(p, &traco_na_gpu(*e), *c);
         }
         let mut prontos = self.textos_prontos.borrow_mut();
-        let textos = prontos.get_or_insert_with(|| self.textos.iter().filter_map(|t| contorno_do_texto(r, t)).collect());
+        let textos = prontos.get_or_insert_with(|| juntar_por_celula(self.textos.iter().filter_map(|t| contorno_do_texto(r, t))));
         for (c, p) in textos.iter().filter(|(_, p)| toca(area, p.bounds())) {
             r.fill_path(p, *c, FillRule::NonZero);
         }
@@ -267,6 +268,48 @@ fn contorno_do_texto(r: &mut Renderer, t: &Texto) -> Option<(Color, Path)> {
     let p = r.text_path(&t.conteudo, t.altura, Font::DEFAULT, Point::new(dx, dy), None)?;
     let giro = Transform::rotate(t.giro.to_degrees()).then(Transform::translate(t.x, t.y));
     Some((cor(t.cor), p.transform(giro)?))
+}
+
+/// Junta os contornos pequenos e vizinhos da mesma cor numa forma só. Cada forma vira uma textura na GPU, e o pelicano
+/// guarda umas mil: com milhares de textos na tela, todas eram refeitas a cada repintura (até ao mover o mouse).
+/// shortcut: entre textos pequenos de cores diferentes um sobre o outro, a cor que apareceu primeiro na célula fica
+/// embaixo; guardar a ordem exata quando alguém notar.
+fn juntar_por_celula(contornos: impl Iterator<Item = (Color, Path)>) -> Vec<(Color, Path)> {
+    const CELULA: f32 = 256.0;
+    /// O pelicano não pinta na GPU forma de mais de 4 milhões de pixels: o grupo fica bem abaixo disso, e o texto
+    /// comprido vai sozinho, como antes.
+    const MAIOR: f32 = 384.0;
+    let mut grupos: Vec<(Color, PathBuilder)> = Vec::new();
+    let mut onde: HashMap<(i32, i32, [u32; 3]), usize> = HashMap::new();
+    let mut prontos = Vec::new();
+    let fechar = |(c, g): (Color, PathBuilder)| Some((c, g.build()?));
+    for (c, p) in contornos {
+        let b = p.bounds();
+        if b.width.max(b.height) > MAIOR {
+            prontos.extend(grupos.drain(..).filter_map(fechar));
+            onde.clear(); // os textos seguintes continuam por cima deste
+            prontos.push((c, p));
+            continue;
+        }
+        let celula = |v: f32| (v / CELULA).floor() as i32;
+        let chave = (celula(b.x + b.width / 2.0), celula(b.y + b.height / 2.0), [c.r, c.g, c.b].map(f32::to_bits));
+        let i = *onde.entry(chave).or_insert_with(|| {
+            grupos.push((c, PathBuilder::new()));
+            grupos.len() - 1
+        });
+        let g = &mut grupos[i].1;
+        for s in p.segments() {
+            match s {
+                Segment::MoveTo(p) => g.move_to(p),
+                Segment::LineTo(p) => g.line_to(p),
+                Segment::QuadTo(c, p) => g.quadratic_to(c, p),
+                Segment::CubicTo(c1, c2, p) => g.bezier_to(c1, c2, p),
+                Segment::Close => g.close(),
+            };
+        }
+    }
+    prontos.extend(grupos.into_iter().filter_map(fechar));
+    prontos
 }
 
 /// O que a área avisa ao app (posições já relativas à área).
@@ -472,6 +515,16 @@ fn marca_de_snap(tipo: Option<&str>, x: f32, y: f32) -> Option<Path> {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn textos_vizinhos_da_mesma_cor_viram_uma_forma_sem_mudar_de_lugar_e_o_comprido_guarda_a_vez() {
+        let (a, b) = (Color::WHITE, Color::BLACK);
+        let caixa = |x: f32, w: f32| Path::rect(Rect { x, y: 10.0, width: w, height: 5.0 }).unwrap();
+        let v = juntar_por_celula([(a, caixa(10.0, 20.0)), (b, caixa(20.0, 20.0)), (a, caixa(100.0, 30.0)), (a, caixa(0.0, 900.0)), (a, caixa(50.0, 5.0)), (a, caixa(700.0, 5.0))].into_iter());
+        let v: Vec<_> = v.iter().map(|(c, p)| (*c, p.bounds().x, p.bounds().width, p.segments().count())).collect();
+        let n = caixa(0.0, 1.0).segments().count();
+        assert_eq!(v, [(a, 10.0, 120.0, 2 * n), (b, 20.0, 20.0, n), (a, 0.0, 900.0, n), (a, 50.0, 5.0, n), (a, 700.0, 5.0, n)]);
+    }
 
     #[test]
     fn texto_arrastado_para_dentro_da_area_e_pintado() {
