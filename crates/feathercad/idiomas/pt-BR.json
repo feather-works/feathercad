@@ -1388,6 +1388,9 @@
     }
   },
   "papel": {
+    "molduraPequena": "A moldura precisa de pelo menos 5 mm de cada lado.",
+    "molduraNova": "Outra moldura com o desenho nesta folha",
+    "molduraApagar": "Apagar a moldura escolhida (Delete)",
     "naoExiste": "Esse layout não existe mais.",
     "semEscala": "Escolha uma escala maior que zero.",
     "ultimo": "O desenho precisa de pelo menos um layout.",
@@ -1402,7 +1405,7 @@
     "deitada": "Deitada",
     "emPe": "Em pé",
     "travar": "Travar a escala e a posição do desenho",
-    "comoMover": "Para mover ou aproximar o desenho, dê dois cliques nele e use a roda do mouse.",
+    "comoMover": "Para mover ou aproximar o desenho, dê dois cliques nele e use a roda do mouse. Para mudar a moldura, clique na borda dela e puxe a borda ou um canto.",
     "apagar": "Apagar o layout",
     "aplicar": "Aplicar",
     "semNome": "Dê um nome ao layout.",

@@ -362,3 +362,54 @@ fn duplo_clique_entra_no_desenho_da_folha_a_roda_aproxima_e_a_janela_configura()
     let e = &a.doc().unwrap().estado;
     assert!(e.aba.is_none() && e.layouts.len() == 1);
 }
+
+#[test]
+fn a_moldura_se_escolhe_pela_borda_move_estica_e_apaga() {
+    use crate::area::EventoArea::{Apertar, Mover, Soltar};
+    use pelicano::{Key, Modifiers, MouseButton::Left, NamedKey};
+    let mut a = app();
+    linha(&mut a, "0");
+    let _ = a.update(Msg::Espaco("Layout 1".into()));
+    let puxar = |a: &mut App, de: (f64, f64), dx: f64, dy: f64| {
+        let d = a.doc_mut().unwrap();
+        let px = |x: f64, y: f64| {
+            let (x, y) = d.vista.para_tela(feathercad_core::geom::Ponto::novo(x, y));
+            Point::new(x as f32, y as f32)
+        };
+        let (p, q) = (px(de.0, de.1), px(de.0 + dx, de.1 + dy));
+        d.area(Mover(p));
+        d.area(Apertar(Left, p, p, false));
+        d.area(Mover(q));
+        d.area(Soltar(Left, q));
+        assert!(d.erro.is_none(), "{:?}", d.erro);
+    };
+    let caixas = |a: &mut App| {
+        let d = a.doc_mut().unwrap();
+        d.motor.ponte.documento_mut().layouts()[0].viewports.iter().map(|v| v.caixa()).map(|(a, b)| [a.x, a.y, b.x, b.y]).collect::<Vec<_>>()
+    };
+    let inicio = caixas(&mut a);
+    let [x0, y0, x1, y1] = inicio[0];
+    let borda = (a.doc_mut().unwrap().motor.ponte.documento_mut().layouts()[0].viewports[0].caixa().0.x, 60.0);
+    puxar(&mut a, borda, 0.0, 0.0);
+    assert!(a.doc().unwrap().moldura_escolhida() == Some(1) && caixas(&mut a) == inicio, "um clique só escolhe");
+    puxar(&mut a, borda, 10.0, 5.0);
+    let perto = |a: [f64; 4], b: [f64; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.1);
+    let q = caixas(&mut a)[0];
+    assert!(perto(q, [x0 + 10.0, y0 + 5.0, x1 + 10.0, y1 + 5.0]), "{q:?}");
+    let c = a.doc_mut().unwrap().motor.ponte.documento_mut().layouts()[0].viewports[0].caixa().1;
+    puxar(&mut a, (c.x, c.y), -60.0, -40.0);
+    let q = caixas(&mut a)[0];
+    assert!(perto(q, [x0 + 10.0, y0 + 5.0, x1 - 50.0, y1 - 35.0]), "{q:?}");
+    let _ = a.update(Msg::MolduraNova);
+    assert!(caixas(&mut a).len() == 2 && a.doc().unwrap().moldura_escolhida() == Some(2));
+    let _ = a.tecla(Key::Named(NamedKey::Escape), Modifiers::empty());
+    let _ = a.tecla(Key::Named(NamedKey::Delete), Modifiers::empty());
+    assert_eq!(caixas(&mut a).len(), 2, "sem escolhida o Delete não apaga moldura");
+    let _ = a.update(Msg::MolduraNova);
+    let _ = a.tecla(Key::Named(NamedKey::Delete), Modifiers::empty());
+    assert_eq!(caixas(&mut a).len(), 2);
+    for _ in 0..5 {
+        a.doc_mut().unwrap().pedir("desfazer", serde_json::Value::Null);
+    }
+    assert_eq!(caixas(&mut a), inicio);
+}

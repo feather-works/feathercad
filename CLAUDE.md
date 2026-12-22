@@ -135,7 +135,9 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
 - **Editar (passo 4)**: duplo clique dentro da moldura entra na viewport, fora dela sai (`viewport_duplo_clique`). Dentro, a
   roda e o botão do meio mexem no Modelo (`viewport_navegar`; devolve `null` quando quem anda é a folha: fora de uma viewport
   ou com ela travada). Navegação seguida é **um** passo de desfazer. Nome, papel, orientação, escala, trava e apagar ficam em
-  `Caixa::Layout` (`layout_configurar`/`layout_apagar`). Falta: criar, mover, redimensionar e apagar a moldura.
+  `Caixa::Layout` (`layout_configurar`/`layout_apagar`).
+- **Moldura**: clicar na borda escolhe (`NaTela::escolhida`, só da tela), puxar a borda move, puxar um canto muda o tamanho
+  (`viewport_moldura`), Delete apaga. O arrasto é da casca e só vai ao motor ao soltar; não usa snap nem orto.
 - **Desempenho**: a cena de cada viewport cobre o dobro da parte à vista e só se translada enquanto a escala e
   `versao_do_modelo()` são as mesmas.
 - **`.fcdz` formato 2** só quando há algo no papel (`papel_de_fabrica()` = não há; aí grava 1 e a versão anterior abre). A

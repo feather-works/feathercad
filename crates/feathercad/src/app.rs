@@ -97,8 +97,10 @@ pub enum Msg {
     NovoLayout,
     /// Abre a janela de configurar o layout da tela.
     ConfigurarLayout,
-    /// Entra na primeira viewport do layout, ou volta à folha.
+    /// Entra na viewport escolhida (ou na primeira), ou volta à folha.
     Viewport,
+    MolduraNova,
+    MolduraApagar,
     Fita(MsgProps),
     CamadaAtual(String),
     CamadaChave(&'static str),
@@ -754,6 +756,9 @@ impl App {
         let Some(d) = self.doc_mut() else { return Task::none() };
         if let Some(atalho) = Self::tecla_do_evento(&key, m) {
             let cancelar = matches!(key, Key::Named(NamedKey::Escape));
+            if cancelar && d.moldura_largar() || atalho == "Delete" && d.estado.selecionados == 0 && d.moldura_apagar() {
+                return Task::none();
+            }
             let r: Result<crate::motor::RespostaAtalho, String> = d.motor.json("atalho", json!({ "tecla": atalho }));
             return match r {
                 Ok(r) if r.tratado => {
@@ -1418,8 +1423,18 @@ impl App {
             Msg::Viewport => {
                 if let Some(d) = self.doc_mut() {
                     let primeira = d.estado.layouts.iter().find(|l| Some(&l.nome) == d.estado.aba.as_ref()).and_then(|l| l.viewports.first()).map(|v| v.id);
-                    let id = if d.estado.viewport_aberta.is_some() { None } else { primeira };
+                    let id = if d.estado.viewport_aberta.is_some() { None } else { d.moldura_escolhida().or(primeira) };
                     d.pedir("papel_acao", json!({ "acao": "viewport_entrar", "id": id }));
+                }
+            }
+            Msg::MolduraNova => {
+                if let Some(d) = self.doc_mut() {
+                    d.moldura_nova();
+                }
+            }
+            Msg::MolduraApagar => {
+                if let Some(d) = self.doc_mut() {
+                    d.moldura_apagar();
                 }
             }
             Msg::NovoLayout => {
@@ -1520,7 +1535,7 @@ impl App {
                     self.camada_fita(json!({ "acao": "propriedade", "indices": [i], "propriedade": prop, "valor": valor }));
                 }
             }
-            Msg::ConfigurarLayout | Msg::Viewport | Msg::NovoLayout => self.despachar_layout(&msg),
+            Msg::ConfigurarLayout | Msg::Viewport | Msg::MolduraNova | Msg::MolduraApagar | Msg::NovoLayout => self.despachar_layout(&msg),
             _ => {}
         }
         Task::none()

@@ -1388,6 +1388,9 @@
     }
   },
   "papel": {
+    "molduraPequena": "The frame needs at least 5 mm on each side.",
+    "molduraNova": "Another frame with the drawing on this sheet",
+    "molduraApagar": "Delete the selected frame (Delete)",
     "naoExiste": "That layout no longer exists.",
     "semEscala": "Choose a scale greater than zero.",
     "ultimo": "The drawing needs at least one layout.",
@@ -1402,7 +1405,7 @@
     "deitada": "Landscape",
     "emPe": "Portrait",
     "travar": "Lock the drawing's scale and position",
-    "comoMover": "To move or zoom the drawing, double-click it and use the mouse wheel.",
+    "comoMover": "To move or zoom the drawing, double-click it and use the mouse wheel. To change the frame, click its edge, then drag the edge or a corner.",
     "apagar": "Delete layout",
     "aplicar": "Apply",
     "semNome": "Give the layout a name.",

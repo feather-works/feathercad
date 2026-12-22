@@ -202,7 +202,9 @@ impl App {
                 nav(icone, chave, Msg::Viewport)
             }))
             .push_maybe(d.estado.aba.is_some().then(|| nav("configuracoes", "papel.configurar", Msg::ConfigurarLayout)))
-            .push_maybe(d.papel.escala_texto(d.estado.viewport_aberta).map(|e| tooltip(button(text(e).size(11)).padding([2u16, 6]).style(estilo_botao_pequeno(false)).on_press(Msg::ConfigurarLayout), t("papel.escala"), TooltipPosition::Bottom).padding([4, 6]).style(estilo_dica)))
+            .push_maybe((d.estado.aba.is_some() && d.estado.viewport_aberta.is_none()).then(|| nav("＋", "papel.molduraNova", Msg::MolduraNova)))
+            .push_maybe(d.moldura_escolhida().map(|_| nav("apagar", "papel.molduraApagar", Msg::MolduraApagar)))
+            .push_maybe(d.papel.escala_texto(d.estado.viewport_aberta.or(d.moldura_escolhida())).map(|e| tooltip(button(text(e).size(11)).padding([2u16, 6]).style(estilo_botao_pequeno(false)).on_press(Msg::ConfigurarLayout), t("papel.escala"), TooltipPosition::Bottom).padding([4, 6]).style(estilo_dica)))
             .push_maybe(d.estado.aba.is_none().then(|| nav("⟳", "navegacao.orbita", Msg::Vista(d.vista.rotacao_x + 15.0, d.vista.rotacao_z + 15.0))))
             .spacing(1),
         )

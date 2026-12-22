@@ -161,7 +161,7 @@ impl Caixa {
     pub fn layout(doc: &mut Doc) -> Option<Caixa> {
         let folhas = Self::folhas(doc).ok()?;
         let l = doc.estado.layouts.iter().find(|l| Some(&l.nome) == doc.estado.aba.as_ref())?;
-        let v = l.viewports.iter().find(|v| Some(v.id) == doc.estado.viewport_aberta).or(l.viewports.first());
+        let v = l.viewports.iter().find(|v| Some(v.id) == doc.estado.viewport_aberta.or(doc.moldura_escolhida())).or(l.viewports.first());
         let (mut papeis, mut escalas) = (folhas.papeis.clone(), folhas.escalas.clone());
         if !papeis.contains(&l.papel) {
             papeis.insert(0, l.papel.clone());

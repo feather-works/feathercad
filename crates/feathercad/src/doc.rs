@@ -322,6 +322,10 @@ impl Doc {
                     }
                 }
                 self.mouse = Some(p);
+                if self.moldura_levar(p) {
+                    self.cursor = None;
+                    return None;
+                }
                 // Arrastando a vista o snap não serve: não consulta o motor a cada evento.
                 if self.pan.is_none() {
                     self.mover_cursor();
@@ -371,6 +375,10 @@ impl Doc {
                     } else {
                         self.ultimo_clique = Some((Instant::now(), p));
                     }
+                    if !self.estado.janela_pendente && self.moldura_pegar(p) {
+                        self.ultimo_clique = None;
+                        return None;
+                    }
                 }
                 if !shift && self.estado.ferramenta == "nenhuma" {
                     if let Ok(e) = self.motor.mouse("arrasto_iniciar", &self.vista, p.x, p.y, false) {
@@ -415,6 +423,10 @@ impl Doc {
             return;
         }
         if botao != MouseButton::Left {
+            return;
+        }
+        if self.moldura_soltar(LIMIAR_DO_ARRASTO_PX) {
+            self.mover_cursor();
             return;
         }
         let andou = |a: Point| (p.x - a.x).hypot(p.y - a.y) >= LIMIAR_DO_ARRASTO_PX;

@@ -355,6 +355,61 @@ impl Documento {
         Ok(())
     }
 
+    /// Mexe nas viewports do layout na tela, num passo de desfazer.
+    fn mudar_viewports(&mut self, f: impl FnOnce(&mut Vec<Viewport>) -> Result<(), &'static str>) -> Result<(), &'static str> {
+        let mut novos = self.layouts.clone();
+        let aba = self.aba.as_deref();
+        f(&mut novos.iter_mut().find(|l| Some(l.nome.as_str()) == aba).ok_or("papel.naoExiste")?.viewports)?;
+        self.trocar_layouts(novos, Vec::new());
+        Ok(())
+    }
+
+    /// Mais uma viewport, no meio da folha e com metade do tamanho dela, mostrando o desenho todo.
+    pub fn viewport_nova(&mut self) -> Result<(), &'static str> {
+        let (_, max) = self.layout_da_aba().ok_or("papel.naoExiste")?.caixa();
+        let caixa = (Ponto::novo(max.x / 4.0, max.y / 4.0), Ponto::novo(max.x * 0.75, max.y * 0.75));
+        self.mudar_viewports(|vs| {
+            let id = vs.iter().map(|v| v.id).max().unwrap_or(0) + 1;
+            vs.push(Viewport::nova(id, caixa));
+            Ok(())
+        })
+    }
+
+    /// Muda a moldura de lugar ou de tamanho. Movida, o desenho vai junto; com outro tamanho e escala fixa, ele fica onde
+    /// está na folha e a moldura mostra mais ou menos dele.
+    pub fn viewport_moldura(&mut self, id: Id, (min, max): Caixa) -> Result<(), &'static str> {
+        let (w, h) = (max.x - min.x, max.y - min.y);
+        let cabe = |v: f64| (MENOR_MOLDURA..=MAIOR_MEDIDA).contains(&v);
+        if !(cabe(w) && cabe(h) && [min.x, min.y].iter().all(|v| v.abs() <= MAIOR_MEDIDA)) {
+            return Err("papel.molduraPequena");
+        }
+        let mm = self.milimetros_da_unidade();
+        self.mudar_viewports(|vs| {
+            let v = vs.iter_mut().find(|v| v.id == id).ok_or("papel.naoExiste")?;
+            let centro = Ponto::novo((min.x + max.x) / 2.0, (min.y + max.y) / 2.0);
+            let outro_tamanho = (w - v.largura_papel).abs() > 1e-6 || (h - v.altura_papel).abs() > 1e-6;
+            if outro_tamanho && !v.automatica() {
+                let k = v.escala_modelo / mm;
+                v.centro_modelo = Ponto::novo(v.centro_modelo.x + (centro.x - v.centro_papel.x) * k, v.centro_modelo.y + (centro.y - v.centro_papel.y) * k);
+            }
+            (v.centro_papel, v.largura_papel, v.altura_papel) = (centro, w, h);
+            Ok(())
+        })
+    }
+
+    /// Tira a moldura da folha; o desenho não muda.
+    pub fn viewport_apagar(&mut self, id: Id) -> Result<(), &'static str> {
+        self.mudar_viewports(|vs| {
+            let i = vs.iter().position(|v| v.id == id).ok_or("papel.naoExiste")?;
+            vs.remove(i);
+            Ok(())
+        })?;
+        if self.viewport_aberta == Some(id) {
+            self.viewport_entrar(None);
+        }
+        Ok(())
+    }
+
     /// A viewport do layout na tela que contém o ponto da folha (a de cima, se há mais de uma).
     pub fn viewport_em(&self, p: Ponto) -> Option<Id> {
         let dentro = |v: &&Viewport| {
@@ -468,6 +523,39 @@ mod testes {
         let v = d.viewport_aberta().unwrap().clone();
         assert_eq!(d.enquadramento(&v), (Ponto::novo(1005.0, 5.0), 100.0));
         assert!(!d.viewport_navegar(&tela, (0.0, 0.0), (5.0, 0.0), 1.0));
+    }
+
+    #[test]
+    fn moldura_nova_movida_esticada_e_apagada_desfaz_e_o_desenho_fica_onde_estava() {
+        let mut d = Documento::default().com_unidade(Some(Unidade::Metro));
+        d.adicionar_linha(Ponto::novo(1000.0, 5.0), Ponto::novo(1010.0, 5.0));
+        assert_eq!(d.viewport_nova(), Err("papel.naoExiste"), "no Modelo não há onde pôr");
+        d.abrir_aba(Some("Layout 1"));
+        let marca = d.marca_do_historico();
+        d.viewport_nova().unwrap();
+        assert_eq!(d.viewport_em(Ponto::novo(148.0, 100.0)), Some(2), "a nova fica por cima");
+        let caixa = |a: f64, b: f64, c: f64, e: f64| (Ponto::novo(a, b), Ponto::novo(c, e));
+        assert_eq!(d.viewport_moldura(2, caixa(10.0, 10.0, 12.0, 50.0)), Err("papel.molduraPequena"));
+        let fixa = AjusteDeLayout { nome: "Layout 1".into(), papel: "A4".into(), em_pe: false, viewport: Some(AjusteDeViewport { id: 2, escala: Some(100.0), bloqueada: false }) };
+        d.layout_configurar("Layout 1", &fixa).unwrap();
+        let na_tela = |d: &Documento| {
+            let v = d.layout_da_aba().unwrap().viewports.iter().find(|v| v.id == 2).unwrap();
+            d.vista_da_viewport(v, &papel()).para_tela(Ponto::novo(1005.0, 5.0))
+        };
+        let (min, max) = d.layout_da_aba().unwrap().viewports[1].caixa();
+        let antes = na_tela(&d);
+        d.viewport_moldura(2, (min, Ponto::novo(max.x + 40.0, max.y + 20.0))).unwrap();
+        let depois = na_tela(&d);
+        assert!((antes.0 - depois.0).abs() < 1e-6 && (antes.1 - depois.1).abs() < 1e-6, "esticar só mostra mais: {antes:?} {depois:?}");
+        d.viewport_moldura(2, (Ponto::novo(min.x + 10.0, min.y), Ponto::novo(max.x + 50.0, max.y + 20.0))).unwrap();
+        assert!((na_tela(&d).0 - antes.0 - 20.0).abs() < 1e-6, "mover leva o desenho: 10 mm a 2 px por mm");
+        d.viewport_entrar(Some(2));
+        d.viewport_apagar(2).unwrap();
+        assert!(d.viewport_aberta().is_none() && d.layouts()[0].viewports.len() == 1);
+        while d.marca_do_historico() != marca {
+            assert!(d.desfazer());
+        }
+        assert_eq!(d.layouts(), layouts_de_fabrica());
     }
 
     #[test]

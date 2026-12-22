@@ -56,12 +56,50 @@ impl Pronta {
     }
 }
 
+/// Quão perto da borda, em pixels, o mouse pega a moldura; e o canto, que tem um quadradinho.
+const ALCANCE_DA_BORDA: f32 = 5.0;
+const ALCANCE_DO_CANTO: f32 = 8.0;
+const COR_DA_ESCOLHIDA: &str = "#14746f";
+
+/// A moldura na mão do mouse. `canto`: qual ele puxa (direita?, baixo?); sem ele, move a moldura toda.
+#[derive(Debug, Clone, Copy)]
+struct Arrasto {
+    id: u64,
+    inicio: Point,
+    canto: Option<(bool, bool)>,
+    antes: Rect,
+    agora: Rect,
+}
+
+impl Arrasto {
+    fn levar(&mut self, p: Point) {
+        let (dx, dy, a) = (p.x - self.inicio.x, p.y - self.inicio.y, self.antes);
+        self.agora = match self.canto {
+            None => Rect { x: a.x + dx, y: a.y + dy, ..a },
+            Some((direita, baixo)) => {
+                // O canto oposto fica; passar por cima dele vira a moldura do avesso, e continua valendo.
+                let (fixo_x, movel_x) = if direita { (a.x, a.x + a.width + dx) } else { (a.x + a.width, a.x + dx) };
+                let (fixo_y, movel_y) = if baixo { (a.y, a.y + a.height + dy) } else { (a.y + a.height, a.y + dy) };
+                Rect { x: fixo_x.min(movel_x), y: fixo_y.min(movel_y), width: (fixo_x - movel_x).abs(), height: (fixo_y - movel_y).abs() }
+            }
+        };
+    }
+}
+
+/// Os cantos de uma moldura, com o lado de cada um (direita?, baixo?).
+fn cantos(q: Rect) -> [((bool, bool), Point); 4] {
+    [(false, false), (true, false), (true, true), (false, true)].map(|(d, b)| ((d, b), Point::new(q.x + if d { q.width } else { 0.0 }, q.y + if b { q.height } else { 0.0 })))
+}
+
 /// O layout pronto para pintar.
 pub struct NaTela {
     pub ver: Ver,
     prontas: HashMap<u64, Pronta>,
     /// A viewport em que se entrou.
     aberta: Option<u64>,
+    /// A moldura em que se clicou: mostra os cantos, e o Delete a apaga.
+    pub escolhida: Option<u64>,
+    arrasto: Option<Arrasto>,
 }
 
 /// O que a aba guarda do espaço do papel.
@@ -97,6 +135,7 @@ impl Doc {
     /// Modelo volta por onde se olhava.
     pub fn aba_mudou(&mut self, antes: Option<String>) {
         let vista = self.vista;
+        self.papel.na_tela = None; // a moldura escolhida era da outra folha
         if antes.is_none() {
             self.papel.vista_do_modelo = Some(vista);
         }
@@ -121,7 +160,8 @@ impl Doc {
             Ok(None) => return self.papel.na_tela = None,
             Err(e) => return self.erro = Some(e),
         };
-        let mut antes = self.papel.na_tela.take().map(|n| n.prontas).unwrap_or_default();
+        let (mut antes, escolhida, arrasto) = self.papel.na_tela.take().map(|n| (n.prontas, n.escolhida, n.arrasto)).unwrap_or_default();
+        let escolhida = escolhida.filter(|id| self.estado.viewport_aberta.is_none() && ver.viewports.iter().any(|v| v.id == *id));
         let tela = Rect { x: 0.0, y: 0.0, width: self.vista.largura as f32, height: self.vista.altura as f32 };
         let mut prontas = HashMap::new();
         for v in &ver.viewports {
@@ -145,7 +185,66 @@ impl Doc {
                 Err(e) => self.erro = Some(e),
             }
         }
-        self.papel.na_tela = Some(NaTela { ver, prontas, aberta: self.estado.viewport_aberta });
+        self.papel.na_tela = Some(NaTela { ver, prontas, aberta: self.estado.viewport_aberta, escolhida, arrasto: arrasto.filter(|_| escolhida.is_some()) });
+    }
+
+    /// Clique na folha: na borda de uma moldura escolhe e começa a puxar (`true`); fora, deixa a que estava escolhida.
+    pub fn moldura_pegar(&mut self, p: Point) -> bool {
+        let Some(n) = self.papel.na_tela.as_mut().filter(|n| n.aberta.is_none()) else { return false };
+        let achada = n.ver.viewports.iter().rev().find_map(|v| {
+            let q = rect(v.moldura);
+            let canto = cantos(q).into_iter().find(|(_, c)| n.escolhida == Some(v.id) && (p.x - c.x).abs() <= ALCANCE_DO_CANTO && (p.y - c.y).abs() <= ALCANCE_DO_CANTO).map(|(lado, _)| lado);
+            let dentro = |folga: f32| p.x >= q.x - folga && p.x <= q.x + q.width + folga && p.y >= q.y - folga && p.y <= q.y + q.height + folga;
+            (canto.is_some() || dentro(ALCANCE_DA_BORDA) && !dentro(-ALCANCE_DA_BORDA)).then_some(Arrasto { id: v.id, inicio: p, canto, antes: q, agora: q })
+        });
+        n.escolhida = achada.map(|a| a.id);
+        n.arrasto = achada;
+        achada.is_some()
+    }
+
+    /// O mouse andou com a moldura na mão: só ela se mexe na tela, até soltar.
+    pub fn moldura_levar(&mut self, p: Point) -> bool {
+        let a = self.papel.na_tela.as_mut().and_then(|n| n.arrasto.as_mut());
+        a.map(|a| a.levar(p)).is_some()
+    }
+
+    /// Soltou: a moldura fica onde está (`andou` = `false`: foi só um clique, para escolher).
+    pub fn moldura_soltar(&mut self, limiar: f32) -> bool {
+        let Some(a) = self.papel.na_tela.as_mut().and_then(|n| n.arrasto.take()) else { return false };
+        let d = (a.agora.x - a.antes.x).abs().max((a.agora.y - a.antes.y).abs()).max((a.agora.width - a.antes.width).abs()).max((a.agora.height - a.antes.height).abs());
+        if d >= limiar {
+            let mm = |x: f32, y: f32| self.vista.para_mundo(f64::from(x), f64::from(y));
+            let (min, max) = (mm(a.agora.x, a.agora.y + a.agora.height), mm(a.agora.x + a.agora.width, a.agora.y));
+            self.pedir("papel_acao", json!({ "acao": "viewport_moldura", "id": a.id, "min": [min.x, min.y], "max": [max.x, max.y] }));
+        }
+        true
+    }
+
+    /// Larga a moldura (Esc). `true` se havia uma escolhida.
+    pub fn moldura_largar(&mut self) -> bool {
+        self.papel.na_tela.as_mut().is_some_and(|n| {
+            n.arrasto = None;
+            n.escolhida.take().is_some()
+        })
+    }
+
+    pub fn moldura_escolhida(&self) -> Option<u64> {
+        self.papel.na_tela.as_ref()?.escolhida
+    }
+
+    /// Apaga a moldura escolhida. `false` se não há.
+    pub fn moldura_apagar(&mut self) -> bool {
+        let Some(id) = self.moldura_escolhida() else { return false };
+        self.pedir("papel_acao", json!({ "acao": "viewport_apagar", "id": id }));
+        true
+    }
+
+    /// Uma moldura nova, já escolhida para levar ao lugar.
+    pub fn moldura_nova(&mut self) {
+        self.pedir("papel_acao", json!({ "acao": "viewport_nova" }));
+        if let Some(n) = &mut self.papel.na_tela {
+            n.escolhida = n.ver.viewports.last().map(|v| v.id);
+        }
     }
 }
 
@@ -168,8 +267,21 @@ impl NaTela {
             }
             if let Some(p) = Path::rect(moldura) {
                 // A viewport em que se entrou tem a moldura grossa, como no AutoCAD.
-                let (cor, largura) = if self.aberta == Some(v.id) { ("#14746f", 3.0) } else { ("#9aa3ad", 1.0) };
+                let (cor, largura) = if self.aberta == Some(v.id) { (COR_DA_ESCOLHIDA, 3.0) } else { ("#9aa3ad", 1.0) };
                 r.stroke_path(&p, &Stroke::new(largura), Color::hex(cor).unwrap_or(Color::BLACK));
+            }
+        }
+        // Por cima de todas, a escolhida: onde o mouse a está levando, com os cantos de puxar.
+        if let Some(v) = self.ver.viewports.iter().find(|v| self.escolhida == Some(v.id)) {
+            let q = self.arrasto.map_or(rect(v.moldura), |a| a.agora);
+            let cor = Color::hex(COR_DA_ESCOLHIDA).unwrap_or(Color::BLACK);
+            if let Some(p) = Path::rect(q) {
+                r.stroke_path(&p, &Stroke::new(2.0), cor);
+            }
+            for (_, c) in cantos(q) {
+                if let Some(p) = Path::rect(Rect { x: c.x - 5.0, y: c.y - 5.0, width: 10.0, height: 10.0 }) {
+                    r.fill_path(&p, cor, pelicano::FillRule::NonZero);
+                }
             }
         }
         r.pop_clip();

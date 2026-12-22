@@ -2,6 +2,7 @@
 
 use feathercad_core::documento::{Espaco, Id, Unidade};
 use feathercad_core::folha::texto_da_escala;
+use feathercad_core::geom::Ponto;
 use feathercad_core::papel::{AjusteDeLayout, AjusteDeViewport, Caixa};
 use feathercad_core::quadro;
 use feathercad_core::vista::Vista;
@@ -31,6 +32,10 @@ enum Acao {
     LayoutApagar { nome: String },
     /// Entra na viewport `id`; sem ele, volta à folha.
     ViewportEntrar { id: Option<Id> },
+    ViewportNova,
+    /// A moldura nova: canto de baixo à esquerda e canto de cima à direita, em mm.
+    ViewportMoldura { id: Id, min: (f64, f64), max: (f64, f64) },
+    ViewportApagar { id: Id },
 }
 
 #[derive(Deserialize)]
@@ -131,7 +136,7 @@ impl Ponte {
                 automatica: v.automatica(),
                 bloqueada: v.bloqueada,
                 escala: vista.escala,
-                origem: vista.para_tela(feathercad_core::geom::Ponto::novo(0.0, 0.0)),
+                origem: vista.para_tela(Ponto::novo(0.0, 0.0)),
                 versao: self.doc.versao_do_modelo() + selecao,
             }
         });
@@ -160,6 +165,15 @@ impl Ponte {
                 self.doc.layout_apagar(&nome)?;
             }
             Acao::ViewportEntrar { id } => self.entrar_na_viewport(id),
+            Acao::ViewportNova => {
+                self.entrar_na_viewport(None);
+                self.doc.viewport_nova()?;
+            }
+            Acao::ViewportMoldura { id, min, max } => self.doc.viewport_moldura(id, (Ponto::novo(min.0, min.1), Ponto::novo(max.0, max.1)))?,
+            Acao::ViewportApagar { id } => {
+                self.largar_o_que_estava_fazendo();
+                self.doc.viewport_apagar(id)?;
+            }
         }
         self.estado()
     }
