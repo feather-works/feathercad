@@ -236,3 +236,34 @@ fn camadas_viram_camadas_do_pdf_e_a_sem_plotar_comeca_desligada() {
     assert!(contem(&pdf, format!("/OC /L{rascunho} BDC").as_bytes()), "camada sem Plotar entra no PDF...");
     assert!(!contem(&pdf, b"/OFF []"), "...mas começa desligada");
 }
+
+#[test]
+fn a_folha_automatica_cobre_blocos_e_textos_inteiros() {
+    use feathercad_core::documento::{AlinhaH, AlinhaV, Bloco, Camada, NovaEntidade};
+    let nova = |camada, geometria| NovaEntidade { camada, cor: None, geometria, props: Default::default(), espaco: Default::default() };
+    let ins = |bloco, x: f64| Geometria::Insercao { bloco, ponto: Ponto::novo(x, 0.0), escala_x: 2.0, escala_y: 2.0, rotacao: 90.0 };
+    let texto = |h, rotacao| Geometria::Texto { ponto: Ponto::novo(0.0, 0.0), altura: 10.0, rotacao, conteudo: "Planta baixa do térreo".into(), h, v: AlinhaV::Base };
+    let folha = |camadas: Vec<Camada>, blocos: Vec<Bloco>, pecas| {
+        let d = Documento::de_partes_com_blocos(camadas, 0, blocos, pecas);
+        folhas(&d)[0]
+    };
+    let zero = || vec![Camada::nova("0", 0xFF_FF_FF)];
+    // Um círculo de raio 100 dentro de um bloco dentro de outro (escala 2 em cada): a folha vai até 400.
+    let blocos = vec![
+        Bloco { nome: "A".into(), base: Ponto::novo(0.0, 0.0), entidades: vec![nova(0, Geometria::Circulo { centro: Ponto::novo(0.0, 0.0), raio: 100.0 })] },
+        Bloco { nome: "B".into(), base: Ponto::novo(0.0, 0.0), entidades: vec![nova(0, ins(0, 0.0)), nova(0, texto(AlinhaH::Direita, 0.0))] },
+    ];
+    let (min, max) = folha(zero(), blocos, vec![nova(0, ins(1, 0.0))]);
+    assert!(min.x <= -400.0 && min.y <= -400.0 && max.x >= 400.0 && max.y >= 400.0, "{min:?} {max:?}");
+    assert!(max.x < 440.0, "sem exagero: {max:?}");
+    // Texto à direita e girado: ocupa para trás e para cima.
+    let (min, max) = folha(zero(), Vec::new(), vec![nova(0, texto(AlinhaH::Direita, 0.0))]);
+    assert!(min.x < -100.0 && max.x < 10.0, "{min:?} {max:?}");
+    let (_, max) = folha(zero(), Vec::new(), vec![nova(0, texto(AlinhaH::Esquerda, 90.0))]);
+    assert!(max.y > 100.0 && max.x < 10.0, "{max:?}");
+    // O que está em camada desligada não estica a folha.
+    let camadas = vec![Camada::nova("0", 0xFF_FF_FF), Camada { ligada: false, ..Camada::nova("X", 0xFF_FF_FF) }];
+    let longe = Geometria::Circulo { centro: Ponto::novo(9000.0, 0.0), raio: 1.0 };
+    let (_, max) = folha(camadas, Vec::new(), vec![nova(0, Geometria::Circulo { centro: Ponto::novo(0.0, 0.0), raio: 1.0 }), nova(1, longe)]);
+    assert!(max.x < 2.0, "{max:?}");
+}

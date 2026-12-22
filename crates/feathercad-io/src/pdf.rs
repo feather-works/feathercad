@@ -10,8 +10,8 @@
 //! No modo papel as cores claras (feitas para o fundo escuro da tela) viram preto, e os preenchimentos escuros
 //! clareiam, para o texto continuar legível no papel.
 
-use feathercad_core::documento::{Documento, Geometria};
-use feathercad_core::geom::Ponto;
+use feathercad_core::documento::{AlinhaH, AlinhaV, Documento, Geometria, PROFUNDIDADE_MAXIMA};
+use feathercad_core::geom::{Ponto, Transf};
 use feathercad_core::quadro;
 use feathercad_core::vista::Vista;
 
@@ -150,22 +150,49 @@ fn caixa_de(pontos: impl Iterator<Item = Ponto>) -> Caixa {
     (min, max)
 }
 
-/// A caixa do desenho todo, com 2 % de folga (`None` se está vazio).
-fn caixa_do_desenho(doc: &Documento) -> Option<Caixa> {
-    let mut pts: Vec<Ponto> = Vec::new();
-    for e in doc.entidades() {
-        match &e.geometria {
-            Geometria::Linha { a, b } => pts.extend([*a, *b]),
-            Geometria::Polilinha { vertices, .. } => pts.extend(vertices.iter().map(|v| v.p)),
-            Geometria::Circulo { centro, raio } | Geometria::Arco { centro, raio, .. } => pts.extend([Ponto::novo(centro.x - raio, centro.y - raio), Ponto::novo(centro.x + raio, centro.y + raio)]),
-            Geometria::Texto { ponto, altura, conteudo, .. } => pts.extend([*ponto, Ponto::novo(ponto.x + altura * 0.6 * conteudo.chars().count() as f64, ponto.y + altura)]),
-            Geometria::Ponto { p } => pts.push(*p),
-            Geometria::Insercao { ponto, .. } => pts.push(*ponto),
-            Geometria::Hachura { contornos, .. } => pts.extend(contornos.iter().flatten().map(|v| v.p)),
-            Geometria::Face3D { p1, p2, p3, p4 } => pts.extend([*p1, *p2, *p3, *p4]),
-            Geometria::Imagem { origem, u, v, .. } => pts.extend(feathercad_core::documento::cantos_da_imagem(*origem, *u, *v)),
+/// Passa por tudo o que se vê, também dentro dos blocos (cada inserção conta), com a transformação que leva ao desenho.
+fn para_cada_visivel(doc: &Documento, f: &mut dyn FnMut(&Geometria, &Transf)) {
+    fn descer(doc: &Documento, g: &Geometria, t: &Transf, profundidade: u8, f: &mut dyn FnMut(&Geometria, &Transf)) {
+        let Geometria::Insercao { bloco, ponto, escala_x, escala_y, rotacao } = g else { return f(g, t) };
+        let (Some(b), true) = (doc.blocos().get(*bloco), profundidade < PROFUNDIDADE_MAXIMA) else { return };
+        let dentro = t.depois_de(&Transf::de_insercao(b.base, *ponto, *escala_x, *escala_y, *rotacao));
+        for n in b.entidades.iter().filter(|n| doc.camadas().get(n.camada).is_some_and(|c| c.visivel())) {
+            descer(doc, &n.geometria, &dentro, profundidade + 1, f);
         }
     }
+    for e in doc.entidades().iter().filter(|e| doc.visivel(e)) {
+        descer(doc, &e.geometria, &Transf::mover(0.0, 0.0), 0, f);
+    }
+}
+
+/// Os cantos de um texto como o PDF o escreve (largura da Helvetica, alinhamento e giro), com folga para acento e perna.
+fn cantos_do_texto(g: &Geometria, t: &Transf) -> Option<[Ponto; 4]> {
+    let Geometria::Texto { ponto, altura, rotacao, conteudo, h, v } = g else { return None };
+    let (p, altura) = (t.aplicar(*ponto), altura * t.escala_media());
+    let (seno, cosseno) = (rotacao + t.rotacao_graus()).to_radians().sin_cos();
+    let largura = largura_do_conteudo(conteudo, altura);
+    let x = match h {
+        AlinhaH::Esquerda => 0.0,
+        AlinhaH::Centro => -largura / 2.0,
+        AlinhaH::Direita => -largura,
+    };
+    let y = match v {
+        AlinhaV::Base => 0.0,
+        AlinhaV::Baixo => altura * 0.2,
+        AlinhaV::Meio => -altura / 2.0,
+        AlinhaV::Topo => -altura,
+    };
+    let (baixo, cima) = (y - altura * 0.3, y + altura * 1.3);
+    Some([(x, baixo), (x + largura, baixo), (x + largura, cima), (x, cima)].map(|(x, y)| Ponto::novo(p.x + x * cosseno - y * seno, p.y + x * seno + y * cosseno)))
+}
+
+/// A caixa do que se vê no desenho (blocos e textos inteiros), com 2 % de folga (`None` se está vazio).
+fn caixa_do_desenho(doc: &Documento) -> Option<Caixa> {
+    let mut pts: Vec<Ponto> = Vec::new();
+    para_cada_visivel(doc, &mut |g, t| match cantos_do_texto(g, t) {
+        Some(cantos) => pts.extend(cantos),
+        None => g.para_cada_ponto_de_caixa(&mut |p| pts.push(t.aplicar(p))),
+    });
     if pts.is_empty() {
         return None;
     }

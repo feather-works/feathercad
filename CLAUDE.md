@@ -261,6 +261,7 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
   gravação, layout, grupo, camada sem plotar/transparente. O Z de círculo, arco e bloco e a linha contínua própria agora
   ficam. `o_dxf_do_proprio_app_reabre_e_regrava_sem_aviso` impede alarme falso. **Não avisa:** estilos de cota (DIMSTYLE) e
   layouts/viewports do arquivo lido.
+- **Folha automática do PDF** (sem folha no desenho): caixa do que se vê, com blocos e textos inteiros (`pdf::caixa_do_desenho`).
 
 ## Fila de trabalho
 
