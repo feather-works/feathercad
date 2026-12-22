@@ -1119,7 +1119,13 @@
       "fps": {
         "rotulo": "Medidor de FPS",
         "dica": "Mostra no topo da área de desenho os quadros por segundo e o tempo de cada etapa (motor, cursor, pintura). Ctrl+Shift+F também liga e desliga. Os números: seg = segmentos de reta desenhados no quadro; txt = textos."
-      }
+      },
+      "opiniao": "Opinião",
+      "opiniaoDica": "Conte o que ajuda e o que atrapalha. Abre um rascunho de e-mail ou do GitHub para você conferir e enviar; nada do desenho vai junto.",
+      "enviarOpiniao": "Enviar opinião…",
+      "copiada": "Texto copiado.",
+      "semEmail": "Nenhum programa de e-mail abriu. Use Copiar texto e mande para {contato}.",
+      "semNavegador": "Não consegui abrir o navegador."
     },
     "cota": {
       "rotulo": "Tamanho da cota",

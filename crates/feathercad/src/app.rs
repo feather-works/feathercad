@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use feather_ui::janelas::Janelas;
 use feather_ui::monitor::{self, Monitor, Nivel};
+use feather_ui::opiniao::{self, Opiniao};
 use feather_ui::tema::*;
 use feathercad_io::Formato;
 use pelicano::{Event, Image, Key, Modifiers, NamedKey, Point, ResizeDirection, Size, Subscription, Task, Theme, WindowCmd, WindowId};
@@ -90,6 +91,9 @@ pub enum Msg {
     Fita(MsgProps),
     CamadaAtual(String),
     CamadaChave(&'static str),
+    Opiniao(opiniao::Msg),
+    /// O abridor do sistema terminou: o endereço, se nada abriu.
+    EnderecoAberto(Option<String>),
 }
 
 impl From<EventoArea> for Msg {
@@ -111,6 +115,8 @@ pub struct App {
     pub camadas: Option<Camadas>,
     pub props: Option<Propriedades>,
     pub configuracoes: Option<Configuracoes>,
+    /// O "Enviar opinião" aberto.
+    pub opiniao: Option<Opiniao>,
     pub menu: Option<(Point, Vec<ItemDeMenu>)>,
     pub snap_modos_aberto: bool,
     pub comando: String,
@@ -140,8 +146,13 @@ pub struct App {
 
 impl App {
     pub fn novo(arquivos: Vec<String>) -> (App, Task<Msg>) {
-        let config = Config::carregar();
+        let mut config = Config::carregar();
         crate::idioma::escolher(config.idioma.as_deref());
+        crate::idioma::ligar_feather_ui();
+        // Quem abriu um arquivo veio trabalhar: a pergunta espera uma abertura na página inicial. Sem conseguir gravar a
+        // conta, não pergunta: perguntaria de novo a cada abertura.
+        let perguntar = arquivos.is_empty() && opiniao::ao_abrir(&mut config.aberturas);
+        let gravou = arquivos.is_empty() && config.gravar().is_ok();
         let claro = config.claro();
         definir_tema(!claro, config.acento);
         let vazio = Doc::novo(crate::idioma::para_o_motor(&config.apelidos), &config, t("app.semTitulo"), claro);
@@ -159,6 +170,7 @@ impl App {
             camadas: None,
             props: None,
             configuracoes: None,
+            opiniao: (perguntar && gravou).then(nova_opiniao),
             menu: None,
             snap_modos_aberto: false,
             comando: String::new(),
@@ -596,6 +608,13 @@ impl App {
     }
 
     fn tecla(&mut self, key: Key, m: Modifiers) -> Task<Msg> {
+        // Com a opinião aberta, nenhuma tecla mexe no desenho de trás. A pergunta de salvar fica por cima dela.
+        if self.opiniao.is_some() && self.caixa.is_none() {
+            if matches!(key, Key::Named(NamedKey::Escape)) {
+                self.opiniao = None;
+            }
+            return Task::none();
+        }
         if let Some(t) = self.tecla_da_janela(&key, m) {
             return t;
         }
@@ -779,9 +798,41 @@ impl App {
             }
             configuracoes::Pedido::Testar => return Task::perform(async { configuracoes::testar_mcp() }, |r| Msg::Config(MsgConfig::Testado(r))),
             configuracoes::Pedido::Monitor => return self.janelas.alternar(Janela::Monitor, Size::new(980.0, 640.0), true),
+            configuracoes::Pedido::Opiniao => {
+                self.configuracoes = None;
+                self.opiniao = Some(nova_opiniao());
+            }
             configuracoes::Pedido::Nada => {}
         }
         Task::none()
+    }
+
+    fn opiniao(&mut self, m: opiniao::Msg) -> Task<Msg> {
+        let Some(o) = &mut self.opiniao else { return Task::none() };
+        match o.atualizar(m) {
+            opiniao::Acao::Nada => {}
+            opiniao::Acao::Fechar => self.opiniao = None,
+            opiniao::Acao::Copiar(texto) => {
+                self.avisar(t("config.sobre.copiada"), false);
+                return Task::write_clipboard(texto);
+            }
+            opiniao::Acao::Abrir(url) => {
+                return Task::perform(
+                    async move {
+                        let u = url.clone();
+                        let abriu = tokio::task::spawn_blocking(move || arquivos::abrir_endereco(&u)).await.unwrap_or(false);
+                        (!abriu).then_some(url)
+                    },
+                    Msg::EnderecoAberto,
+                );
+            }
+        }
+        Task::none()
+    }
+
+    fn endereco_nao_abriu(&mut self, url: &str) {
+        let texto = if url.starts_with("mailto:") { tv("config.sobre.semEmail", &[("contato", opiniao::CONTATO)]) } else { t("config.sobre.semNavegador") };
+        self.avisar(texto, true);
     }
 
     fn caixa(&mut self, m: MsgCaixa) -> Task<Msg> {
@@ -860,7 +911,7 @@ impl App {
                 self.inicio.recarregar();
             }
             MsgInicio::Miniatura(c, s) => {
-                self.inicio.miniaturas.insert(c, s.and_then(|s| pelicano::Svg::from_bytes(s.as_bytes())));
+                self.inicio.miniaturas.entry(c).or_default().1 = s.and_then(|s| pelicano::Svg::from_bytes(s.as_bytes()));
             }
         }
         Task::none()
@@ -912,6 +963,10 @@ impl App {
     }
 }
 
+fn nova_opiniao() -> Opiniao {
+    Opiniao::nova("FeatherCAD", env!("CARGO_PKG_VERSION"), "feathercad")
+}
+
 pub fn interruptor_ligado(d: &Doc, nome: &str) -> bool {
     match nome {
         "snap" => d.estado.snap,
@@ -929,14 +984,17 @@ impl pelicano::App for App {
     }
 
     fn update(&mut self, msg: Msg) -> Task<Msg> {
+        let em_desenho = self.ativa.is_some();
         let tarefa = self.despachar(msg);
+        // Fechar a última aba também volta à página inicial: as miniaturas do que foi salvo são refeitas.
+        let miniaturas = if em_desenho && self.ativa.is_none() { self.pedir_miniaturas() } else { Task::none() };
         self.recolher_erros();
         if let (Some(p), Some(i)) = (self.props.as_mut(), self.ativa) {
             p.recarregar(&mut self.docs[i]);
         }
         self.recarregar_fita();
         let imagens = self.carregar_imagens();
-        Task::batch([tarefa, imagens])
+        Task::batch([tarefa, miniaturas, imagens])
     }
 
     fn subscription(&self) -> Subscription<Msg> {
@@ -1086,10 +1144,7 @@ impl App {
         match msg {
             Msg::Aba(i) => self.ativar(Some(i)),
             Msg::FecharAba(i) => self.pedir_fechar_aba(i),
-            Msg::Inicio => {
-                self.ativar(None);
-                return self.pedir_miniaturas();
-            }
+            Msg::Inicio => self.ativar(None),
             Msg::Caixa(m) => return self.caixa(m),
             Msg::Camadas(m) => {
                 let mods = self.mods;
@@ -1107,6 +1162,8 @@ impl App {
                 }
             }
             Msg::Config(m) => return self.configuracoes(m),
+            Msg::Opiniao(m) => return self.opiniao(m),
+            Msg::EnderecoAberto(Some(url)) => self.endereco_nao_abriu(&url),
             Msg::Pagina(m) => return self.inicio_msg(m),
             Msg::Mcp(p) => return self.mcp(p),
             Msg::Monitor(e) => return self.monitor.atualizar(e),
@@ -1180,5 +1237,59 @@ impl App {
             _ => {}
         }
         Task::none()
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    fn tecla(app: &mut App, k: Key) {
+        let _ = pelicano::App::update(app, Msg::Tecla(k, Modifiers::empty()));
+    }
+
+    #[test]
+    fn opiniao_sai_do_sobre_segura_as_teclas_e_esc_fecha() {
+        arquivos::pasta_de_teste();
+        let (mut app, _) = App::novo(Vec::new());
+        assert!(app.opiniao.is_none(), "a pergunta não é da 1ª abertura");
+        let _ = pelicano::App::update(&mut app, Msg::Caixa(MsgCaixa::Unidade("mm")));
+        let _ = pelicano::App::update(&mut app, Msg::PedirNovo);
+        let _ = pelicano::App::update(&mut app, Msg::Caixa(MsgCaixa::Unidade("mm")));
+        assert!(app.ativa.is_some());
+        let _ = pelicano::App::update(&mut app, Msg::Config(MsgConfig::Opiniao));
+        assert!(app.opiniao.is_some() && app.configuracoes.is_none());
+        tecla(&mut app, Key::Character("L".into()));
+        assert!(app.comando.is_empty(), "a letra não cai na linha de comando de trás");
+        let _ = pelicano::App::update(&mut app, Msg::EnderecoAberto(Some("mailto:x".into())));
+        assert!(app.avisos.last().is_some_and(|(s, erro, _)| *erro && s.contains(opiniao::CONTATO)));
+        tecla(&mut app, Key::Named(NamedKey::Escape));
+        assert!(app.opiniao.is_none());
+    }
+
+    #[test]
+    fn miniatura_e_refeita_quando_o_arquivo_muda_e_ao_fechar_a_ultima_aba() {
+        let caminho = arquivos::pasta_de_teste().join("miniatura").join("m.fcdz");
+        std::fs::create_dir_all(caminho.parent().unwrap()).unwrap();
+        let (mut app, _) = App::novo(Vec::new());
+        app.config.visao_inicio = "grade".into();
+        app.inicio.secao_projetos = true;
+        app.inicio.onde = caminho.parent().map(|p| p.to_string_lossy().into_owned());
+        let c = caminho.to_string_lossy().into_owned();
+        let mut d = app.doc_novo();
+        d.pedir("documento_novo", json!({ "unidade": "mm" }));
+        arquivos::gravar(&mut d.motor, &caminho, Formato::Fcdz).unwrap();
+        app.inicio.recarregar();
+        assert_eq!(app.inicio.faltando(), std::slice::from_ref(&c));
+        assert!(app.inicio.faltando().is_empty(), "já pedida");
+        // O arquivo mudou depois da miniatura, com um desenho aberto; fechar a aba volta à página inicial.
+        app.acrescentar(d);
+        let depois = std::time::SystemTime::now() + Duration::from_secs(5);
+        std::fs::File::options().append(true).open(&caminho).unwrap().set_modified(depois).unwrap();
+        let antes = app.inicio.miniaturas[&c].0;
+        app.docs[0].estado.sujo = false;
+        let _ = pelicano::App::update(&mut app, Msg::FecharAba(0));
+        assert!(app.ativa.is_none());
+        assert_ne!(app.inicio.miniaturas[&c].0, antes, "pedida de novo");
     }
 }

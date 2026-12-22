@@ -60,8 +60,22 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   (`linhas_no_passo`), `cad_via` (espaço dos dormentes), `cad_topografia`/`cad_tin` (10 mil níveis),
   `cad_alinhamento_ajustar` (20 voltas), `cad_malha_coordenadas` (50 mil cruzamentos); o proxy ao vivo não repassa
   `tools/call` sem `id`; pedido inválido recebe -32600; o lote de exemplo `eletrica` roda (teste cobre todos).
-- **Ficou de fora:** extrusão negativa (230 < 0) fora de círculo/arco; HATCH com spline + objetos associados;
-  miniatura da página inicial não atualiza após salvar.
+- **Ficou de fora:** extrusão negativa (230 < 0) fora de círculo/arco; HATCH com spline + objetos associados.
+
+## Opinião, miniaturas e arrasto (21/12/2026)
+
+- **Enviar opinião** (`feather_ui::opiniao`, v0.3.19; `App::opiniao`): Configurações ▸ Sobre, e sozinha uma vez, na 10ª
+  abertura sem arquivo (`Config::aberturas`; não pergunta se a conta não ficou gravada). Nada do desenho vai junto e o
+  app não acessa a rede: `arquivos::abrir_endereco` entrega o rascunho ao programa de e-mail ou ao navegador. Com ela
+  aberta, `App::tecla` só deixa passar o Esc. Os textos em inglês ficam em `featherUi` no `en-US.json` (chave = o texto
+  em português; um teste confere todos).
+- **Miniaturas:** cada uma guarda a data do arquivo de quando foi pedida (`Inicio::faltando`); arquivo salvo depois pede
+  outra, e a velha fica na tela até a nova chegar. `App::update` pede ao voltar à página inicial, inclusive ao fechar a
+  última aba.
+- **Arrastar objetos:** `Doc::arrastados` monta a cena do que está preso ao cursor uma vez e, a cada movimento, só muda o
+  `desvio` com que ela é pintada; refaz se a vista, o desenho, a seleção ou o tema mudam, e sempre com a vista girada.
+  Por isso `quadro::montar_deslocado` não recorta pela janela.
+  Medido em release, por movimento do mouse: 50 mil linhas + 5 mil textos, 63 ms → 1,2 ms; 2 mil + 200, 0,75 → 0,02 ms.
 
 ## Auditoria de 19/11/2026 (corrigido)
 

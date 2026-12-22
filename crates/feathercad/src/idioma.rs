@@ -25,6 +25,11 @@ pub fn escolher(codigo: Option<&str>) {
     }
 }
 
+/// Os textos que vêm da `feather-ui` (a chave é o próprio texto em português): `featherUi` no arquivo da língua.
+pub fn ligar_feather_ui() {
+    feather_ui::idioma::definir_tradutor(|pt| atual().1["featherUi"][pt].as_str());
+}
+
 pub fn codigo() -> &'static str {
     &atual().0
 }
@@ -121,6 +126,17 @@ mod testes {
         assert_eq!(super::t("nao.existe"), "nao.existe");
         let m = super::para_o_motor(&Default::default());
         assert!(m["comandos"]["linha"].is_array(), "a tabela de comandos vai ao motor");
+    }
+
+    #[test]
+    fn a_opiniao_esta_traduzida() {
+        for (codigo, texto) in super::TEXTOS.iter().filter(|(c, _)| *c != super::REFERENCIA) {
+            let v: serde_json::Value = serde_json::from_str(texto).unwrap();
+            for t in feather_ui::opiniao::TEXTOS {
+                let traduzido = v["featherUi"][*t].as_str().unwrap_or_else(|| panic!("{codigo}: falta \"{t}\""));
+                assert_eq!(t.contains("{}"), traduzido.contains("{}"), "{codigo}: {t}");
+            }
+        }
     }
 
     #[test]

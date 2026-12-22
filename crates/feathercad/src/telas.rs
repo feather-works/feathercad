@@ -40,6 +40,9 @@ impl App {
         if let Some(c) = &self.caixa {
             return c.view(Msg::Caixa, janela, altura);
         }
+        if let Some(o) = &self.opiniao {
+            return o.dialogo(Msg::Opiniao).altura_janela(altura).sobre(janela);
+        }
         if let Some(c) = &self.camadas {
             return c.view(Msg::Camadas, janela, altura);
         }
@@ -120,7 +123,7 @@ impl App {
         let area = program(Area {
             cena: &d.cena,
             imagens: &self.imagens,
-            arrastados: d.arrastados.as_ref(),
+            arrastados: d.arrastados.as_ref().map(|a| (&a.cena, a.desvio)),
             cursor: d.cursor.as_ref(),
             cores: Cores::do_tema(self.claro),
             tamanho: d.tamanho(),
@@ -196,10 +199,15 @@ impl App {
         }));
         let blocos = row(d.estado.blocos.iter().map(|b| button(text(b.clone()).size(12)).padding([1u16, 12]).style(estilo_botao_secundario).on_press(Msg::Digitando(b.clone())).into())).spacing(6);
         let prompt = texto_com(&d.estado.prompt.chave, &d.estado.prompt.vars);
+        let mut campo = text_input(t("comando.placeholder"), &self.comando).id(ID_COMANDO).size(12).font(Font::MONO);
+        // O foco pode ter ficado aqui: com a opinião aberta, o que se digita não vira comando.
+        if self.opiniao.is_none() {
+            campo = campo.on_input(Msg::Digitando).on_submit(Msg::Enviar);
+        }
         let entrada = row![
             text("❯").size(13).color(COR_AZUL_ACENTO()),
             text(prompt).size(12).font(Font::MONO).color(COR_TEXTO_MUTED()),
-            text_input(t("comando.placeholder"), &self.comando).id(ID_COMANDO).size(12).font(Font::MONO).on_input(Msg::Digitando).on_submit(Msg::Enviar),
+            campo,
         ]
         .spacing(8)
         .align(Align::Center);

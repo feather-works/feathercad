@@ -30,6 +30,8 @@ pub struct Config {
     /// Página inicial: `lista` ou `grade` (miniaturas).
     pub visao_inicio: String,
     pub fps: bool,
+    /// Quantas vezes o app abriu sem arquivo (`feather_ui::opiniao::ao_abrir`).
+    pub aberturas: u32,
 }
 
 impl Default for Config {
@@ -47,6 +49,7 @@ impl Default for Config {
             apelidos: BTreeMap::new(),
             visao_inicio: "lista".into(),
             fps: false,
+            aberturas: 0,
         }
     }
 }
@@ -86,6 +89,6 @@ mod testes {
     fn json_velho_ou_parcial_vira_padrao_no_que_falta() {
         let c: super::Config = serde_json::from_str(r#"{"fundo":"grade"}"#).unwrap();
         assert_eq!(c.fundo, "grade");
-        assert_eq!(c.orto_angulo, 90.0);
+        assert_eq!((c.orto_angulo, c.aberturas), (90.0, 0));
     }
 }

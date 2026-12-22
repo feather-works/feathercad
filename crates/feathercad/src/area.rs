@@ -287,7 +287,8 @@ pub struct Area<'a> {
     pub cena: &'a Cena,
     /// As imagens já carregadas, pelo caminho (`None` = não carregou).
     pub imagens: &'a std::collections::HashMap<String, Option<pelicano::Image>>,
-    pub arrastados: Option<&'a Cena>,
+    /// Os objetos presos ao cursor e quanto andaram desde que a cena deles foi montada.
+    pub arrastados: Option<(&'a Cena, Point)>,
     pub cursor: Option<&'a Cursor>,
     pub cores: Cores,
     /// O tamanho com que o app pediu o quadro: diferente do da área = avisar.
@@ -320,8 +321,10 @@ where
             r.pop_transform();
         }
         self.cena.pintar(r);
-        if let Some(a) = self.arrastados {
-            a.pintar(r);
+        if let Some((cena, desvio)) = self.arrastados {
+            r.push_transform(Transform::translate(desvio.x, desvio.y));
+            cena.pintar(r);
+            r.pop_transform();
         }
         if let Some(c) = self.cursor {
             self.pintar_cursor(r, c);
