@@ -242,3 +242,62 @@ fn segurar_ctrl_inverte_o_snap_e_shift_o_orto_ate_soltar() {
     }).collect();
     assert_eq!(inclinada, [false, false, true], "com Shift reta, sem Shift livre");
 }
+
+#[test]
+fn pega_por_dois_cliques_ou_arrastando_e_o_objeto_inteiro_ainda_arrasta() {
+    use crate::area::EventoArea::{Apertar, Mover, Soltar};
+    use pelicano::MouseButton::Left;
+    let mut a = app();
+    linha(&mut a, "0"); // de 0;0 a 4;0: na tela (1 px por unidade, origem no meio) é curta; aproxima
+    let d = a.doc_mut().unwrap();
+    d.vista.escala = 50.0;
+    d.invalidar();
+    let tela = |d: &Doc, x: f64, y: f64| {
+        let (x, y) = d.vista.para_tela(feathercad_core::geom::Ponto::novo(x, y));
+        Point::new(x as f32, y as f32)
+    };
+    let botao = |d: &mut Doc, desce: bool, p: Point| {
+        d.area(Mover(p));
+        d.area(if desce { Apertar(Left, p, p, false) } else { Soltar(Left, p) });
+    };
+    let clicar = |d: &mut Doc, p: Point| {
+        botao(d, true, p);
+        botao(d, false, p);
+    };
+    let pontas = |d: &mut Doc| match &d.motor.ponte.documento_mut().entidades()[0].geometria {
+        feathercad_core::documento::Geometria::Linha { a, b } => [a.x, a.y, b.x, b.y].map(|v| (v * 1e3).round() / 1e3),
+        g => panic!("{g:?}"),
+    };
+    let t = |d: &Doc, x, y| tela(d, x, y);
+    let p = t(d, 1.0, 0.0);
+    clicar(d, p);
+    assert_eq!((d.estado.selecionados, d.pegas.len()), (1, 3));
+    // Dois cliques.
+    let p = t(d, 4.0, 0.0);
+    d.area(Mover(p));
+    assert!(d.cursor.as_ref().unwrap().pega.is_some());
+    clicar(d, p);
+    assert!(d.estado.ferramenta == "pega" && d.pegas.iter().filter(|p| p.ativa).count() == 1);
+    let p = t(d, 4.0, 2.0);
+    d.area(Mover(p));
+    assert!(!d.cursor.as_ref().unwrap().previa.is_empty());
+    clicar(d, p);
+    assert_eq!((pontas(d), d.estado.ferramenta.as_str(), d.estado.selecionados), ([0.0, 0.0, 4.0, 2.0], "nenhuma", 1));
+    // Apertar, arrastar e soltar.
+    let (de, para) = (t(d, 0.0, 0.0), t(d, 0.0, -1.0));
+    botao(d, true, de);
+    botao(d, false, para);
+    assert_eq!(pontas(d), [0.0, -1.0, 4.0, 2.0]);
+    // Longe das pegas, arrastar leva o objeto inteiro.
+    let (de, para) = (t(d, 1.0, -0.25), t(d, 2.0, -0.25));
+    botao(d, true, de);
+    assert!(d.estado.arrastando && d.pegas.is_empty());
+    botao(d, false, para);
+    assert_eq!(pontas(d), [1.0, -1.0, 5.0, 2.0]);
+    // Com a janela de seleção aberta, o clique numa pega fecha a janela.
+    let (de, para) = (t(d, 6.0, 3.0), t(d, 1.0, -1.0));
+    clicar(d, de);
+    assert!(d.estado.janela_pendente);
+    d.area(Mover(para));
+    assert!(d.cursor.as_ref().unwrap().pega.is_none());
+}

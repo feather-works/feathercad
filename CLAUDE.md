@@ -304,6 +304,12 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
 - **Hachura:** `Plano3D::de_lacos` media o ângulo do padrão a partir do primeiro lado do contorno; no plano do desenho agora é
   o do mundo, como no DXF. Girar ou espelhar uma hachura não gira mais o padrão duas vezes.
 
+## Pegas (22/12/2026)
+
+- `pegas.rs`: quadradinhos da seleção sem comando (até 100 objetos e 2 mil pegas). Dois cliques, ou apertar, arrastar e soltar;
+  pegas de objetos diferentes no mesmo ponto andam juntas. A ativa é a `Ferramenta::Pega`: snap, Orto, coordenada e Esc são os da sessão.
+- Na área, desenhar com `fill_path`/`stroke_path`: `fill_quad` não segue o `push_transform` e sai deslocado pela altura da faixa.
+
 ## Fila de trabalho
 
 1. ✅ (29/09) Esqueleto, casca, ferramenta Linha, Monitor (F12), fundo, zoom, página
@@ -322,4 +328,4 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
    do AutoCAD (sem itens ainda: modelos por unidade, etc.).
 8. Mais entidades no motor (círculo, arco, polilinha, texto…) — cada uma leva junto a
    leitura/gravação de DXF, o apelido do AutoCAD (`docs/ATALHOS.md`) e a linha na Ribbon.
-9. ✅ Edição básica (ver acima). Falta: estender, deslocar, pegas, seleção por arrasto, polar e rastreio, cotas, camadas (painel).
+9. ✅ Edição básica (ver acima). Falta: seleção por arrasto, polar e rastreio, cotas, camadas (painel).

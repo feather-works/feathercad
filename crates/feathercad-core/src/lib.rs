@@ -23,6 +23,7 @@ pub mod geom;
 pub mod menu_contexto;
 pub mod nuvem;
 pub mod padroes;
+pub mod pegas;
 pub mod quadro;
 pub mod regiao;
 pub mod propriedades;

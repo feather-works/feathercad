@@ -87,7 +87,7 @@ pub enum Etapa {
 }
 
 /// No máximo tantos objetos aparecem na prévia (mover 5 mil objetos não pode travar o cursor).
-const PREVIA_MAXIMA: usize = 300;
+pub(crate) const PREVIA_MAXIMA: usize = 300;
 
 /// O que um clique (ou janela) faz com a seleção que já existe.
 #[derive(Clone, Copy, PartialEq)]
@@ -214,6 +214,7 @@ impl Sessao {
             Ferramenta::Retangulo { canto } => *canto,
             Ferramenta::Elipse { pontos } => pontos.last().copied(),
             Ferramenta::Editar { etapa: Etapa::Nome(b), .. } => Some(*b),
+            Ferramenta::Pega { alvos } => alvos.first().map(|a| a.ponto),
             outra => self.base_da_anotacao(outra),
         }
     }
@@ -254,6 +255,7 @@ impl Sessao {
             },
             Ferramenta::Hachura => return Mensagem::nova(if self.hachura_solida { "hachura.pontoSolida" } else { "hachura.pontoPadrao" }),
             Ferramenta::Contar => "contar.clique",
+            Ferramenta::Pega { alvos } => return self.prompt_da_pega(alvos),
             outra => return self.prompt_da_anotacao(outra),
         };
         Mensagem::nova(chave)
@@ -298,6 +300,7 @@ impl Sessao {
                 .and_then(|e| self.deslocada(doc, &e.geometria, cursor))
                 .into_iter()
                 .collect(),
+            Ferramenta::Pega { alvos } => self.previa_da_pega(doc, alvos, cursor),
             Ferramenta::Retangulo { canto: Some(c) } => vec![retangulo(*c, cursor)],
             Ferramenta::Elipse { pontos } => match pontos.as_slice() {
                 [c] => vec![Geometria::Linha { a: *c, b: cursor }],
@@ -501,6 +504,7 @@ impl Sessao {
         match self.ferramenta.clone() {
             Ferramenta::Nenhuma => self.selecionar_por_clique(doc, ponto, tolerancia, if aditivo { Modo::Alternar } else { Modo::Trocar }, false),
             Ferramenta::Editar { cmd, etapa } => self.clique_em_etapa(doc, cmd, etapa, ponto, tolerancia, aditivo),
+            Ferramenta::Pega { .. } => self.soltar_pega(doc, ponto),
             Ferramenta::Aparar => self.clique_aparar(doc, ponto, tolerancia),
             Ferramenta::Estender => self.clique_estender(doc, ponto, tolerancia),
             Ferramenta::Concordancia { primeira } => self.clique_concordancia(doc, primeira, ponto, tolerancia),
@@ -679,6 +683,7 @@ impl Sessao {
         let ferramenta = self.ferramenta.clone();
         match ferramenta {
             Ferramenta::Editar { cmd, etapa } => self.digitar_em_etapa(doc, cmd, etapa, texto),
+            Ferramenta::Pega { .. } => self.digitar_na_pega(doc, texto),
             Ferramenta::Aparar | Ferramenta::Estender | Ferramenta::Retangulo { .. } | Ferramenta::Elipse { .. } | Ferramenta::Concordancia { .. } | Ferramenta::Deslocar { .. } | Ferramenta::Hachura => self.digitar_em_ferramenta(doc, &ferramenta, texto),
             outra => return self.digitar_de_anotacao(doc, &outra, texto),
         }
@@ -718,7 +723,7 @@ impl Sessao {
     }
 
     /// Coordenada digitada vira clique; nome de comando troca de comando; o resto é erro.
-    fn digitar_ponto_ou_comando(&mut self, doc: &mut Documento, texto: &str) {
+    pub(crate) fn digitar_ponto_ou_comando(&mut self, doc: &mut Documento, texto: &str) {
         if let Some(p) = self.ler_ponto(texto) {
             self.clique_de_edicao(doc, p, 0.0, false);
         } else if let Some(c) = self.comandos.resolver(texto) {

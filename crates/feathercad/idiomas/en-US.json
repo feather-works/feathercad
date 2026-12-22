@@ -833,6 +833,10 @@
     "naoCabe": "The distance does not fit this object.",
     "negativa": "The distance cannot be negative."
   },
+  "pega": {
+    "destino": "GRIP Click the new location of the point (or type it; Esc lets go):",
+    "raio": "GRIP Click how far the circle goes (or type the radius; Esc lets go):"
+  },
   "explodir": {
     "feito": "{n} object(s) exploded.",
     "fora": "{n} object(s) left as they were: only blocks, dimensions, polylines and line hatches (up to 20 thousand lines) can be exploded."

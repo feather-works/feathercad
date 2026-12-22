@@ -93,6 +93,16 @@ pub struct Cursor {
     pub marca: bool,
     pub snap: Option<String>,
     pub janela: Option<String>,
+    /// A pega sob o mouse.
+    pub pega: Option<(f32, f32)>,
+}
+
+/// Uma pega (grip) da seleção, em pixels da área.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Pega {
+    pub x: f32,
+    pub y: f32,
+    pub ativa: bool,
 }
 
 /// Uma linha do menu do botão direito, como o motor a monta.
@@ -144,6 +154,10 @@ impl Motor {
 
     pub fn cursor(&mut self, v: &Vista, x: f32, y: f32) -> Option<Cursor> {
         self.json("cursor_mover", json!({ "vista": v, "x": x, "y": y })).ok()
+    }
+
+    pub fn pegas(&mut self, v: &Vista) -> Vec<Pega> {
+        self.json("pegas", json!({ "vista": v })).unwrap_or_default()
     }
 
     pub fn mouse(&mut self, comando: &str, v: &Vista, x: f32, y: f32, aditivo: bool) -> Result<Estado, String> {

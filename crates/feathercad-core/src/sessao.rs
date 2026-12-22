@@ -124,6 +124,8 @@ pub enum Ferramenta {
     Caixa3D { pontos: Vec<Ponto> },
     /// Definir plano de elevação Z atual.
     Elevacao,
+    /// Pegas ativas (no mesmo ponto, uma por objeto), esperando o destino.
+    Pega { alvos: Vec<crate::pegas::Pega> },
 }
 
 impl Ferramenta {
@@ -159,6 +161,7 @@ impl Ferramenta {
             Ferramenta::Face3D { .. } => "3dface",
             Ferramenta::Caixa3D { .. } => "caixa3d",
             Ferramenta::Elevacao => "elevacao",
+            Ferramenta::Pega { .. } => "pega",
         }
     }
 }
@@ -873,6 +876,10 @@ impl Sessao {
     /// `U`/Ctrl+Z com pontos marcados que ainda não estão no desenho: tira só o último, em vez de desfazer o objeto
     /// pronto de antes. `false` se não há ponto assim (aí vale o desfazer do desenho).
     fn desfazer_ponto(&mut self) -> bool {
+        if matches!(self.ferramenta, Ferramenta::Pega { .. }) {
+            self.ferramenta = Ferramenta::Nenhuma;
+            return true;
+        }
         match &mut self.ferramenta {
             // Na Linha só o primeiro ponto está solto: os outros já são trechos do desenho.
             Ferramenta::Linha { pontos } if pontos.len() == 1 => pontos.pop().is_some(),

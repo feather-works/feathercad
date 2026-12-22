@@ -140,6 +140,7 @@ impl App {
             imagens: &self.imagens,
             arrastados: d.arrastados.as_ref().map(|a| (&a.cena, a.desvio)),
             cursor: d.cursor.as_ref(),
+            pegas: &d.pegas,
             cores: Cores::do_tema(self.claro),
             tamanho: d.tamanho(),
             textos: [t("entrada.distancia"), t("entrada.angulo")],

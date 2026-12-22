@@ -9,7 +9,7 @@ use pelicano::{MouseButton, Point, Size};
 use serde_json::{json, Value};
 
 use crate::area::{Cena, EventoArea};
-use crate::motor::{Cursor, Estado, ItemDeMenu, Motor};
+use crate::motor::{Cursor, Estado, ItemDeMenu, Motor, Pega};
 use crate::quadro;
 
 pub const FATOR_DO_ZOOM: f32 = 1.25;
@@ -29,6 +29,8 @@ pub struct Doc {
     feito_com: Option<(Vista, String, bool)>,
     pub arrastados: Option<Arrastados>,
     pub cursor: Option<Cursor>,
+    /// Os quadradinhos da seleção, na vista da cena.
+    pub pegas: Vec<Pega>,
     pub mouse: Option<Point>,
     pub zoom: String,
     pan: Option<Point>,
@@ -36,6 +38,8 @@ pub struct Doc {
     ultimo_clique_da_roda: Option<Instant>,
     /// Sem comando ativo, apertar sobre um objeto o "pega" (grab): arrastar move, soltar sem andar é um clique.
     pegou: Option<Point>,
+    /// O botão desceu sobre uma pega: se andar até soltar, solta a pega ali; senão ela espera o 2º clique.
+    puxando: Option<Point>,
     /// O botão desceu no vazio e abriu a janela de seleção: se andar até soltar, a janela fecha ali.
     janela_por_arrasto: Option<(Point, bool)>,
     /// Nome de "Sem título N" (o arquivo, quando houver, vem do estado).
@@ -107,12 +111,14 @@ impl Doc {
             feito_com: None,
             arrastados: None,
             cursor: None,
+            pegas: Vec::new(),
             mouse: None,
             zoom: String::new(),
             pan: None,
             orbita: None,
             ultimo_clique_da_roda: None,
             pegou: None,
+            puxando: None,
             janela_por_arrasto: None,
             sem_titulo,
             claro,
@@ -179,6 +185,7 @@ impl Doc {
             Ok(None) => {}
             Err(e) => self.erro = Some(e),
         }
+        self.pegas = if self.estado.selecionados > 0 { self.motor.pegas(&self.vista) } else { Vec::new() };
         self.ms_quadro = inicio.elapsed().as_secs_f32() * 1000.0;
     }
 
@@ -312,6 +319,11 @@ impl Doc {
             MouseButton::Left => {
                 if !shift && self.estado.ferramenta == "nenhuma" {
                     if let Ok(e) = self.motor.mouse("arrasto_iniciar", &self.vista, p.x, p.y, false) {
+                        if e.ferramenta == "pega" {
+                            self.puxando = Some(p);
+                            self.aplicar(e);
+                            return None;
+                        }
                         if e.arrastando {
                             self.pegou = Some(p);
                             self.aplicar(e);
@@ -358,6 +370,11 @@ impl Doc {
                 self.resultado(r);
             }
         }
+        // O Esc no meio larga a pega: aí o soltar não é clique nenhum.
+        if self.puxando.take().is_some_and(andou) && self.estado.ferramenta == "pega" {
+            let r = self.motor.mouse("clique", &self.vista, p.x, p.y, false);
+            self.resultado(r);
+        }
         if let Some(inicio) = self.pegou.take() {
             let r = if andou(inicio) {
                 self.motor.mouse("arrasto_fim", &self.vista, p.x, p.y, false)
@@ -402,7 +419,7 @@ mod testes {
         // A tela mostra x de -400 a 400: o texto e a hachura começam fora dela.
         let ent = "0\nLINE\n8\n0\n10\n0\n20\n0\n11\n100\n21\n50\n0\nTEXT\n8\n0\n10\n900\n20\n0\n40\n20\n1\nlonge\n\
 0\nHATCH\n8\n0\n2\nSOLID\n70\n1\n91\n1\n92\n2\n72\n0\n73\n1\n93\n3\n10\n900\n20\n0\n10\n950\n20\n0\n10\n950\n20\n50\n";
-        let inicio = Point::new(450.0, 275.0);
+        let inicio = Point::new(425.0, 287.5); // na linha, longe das pegas
         let mut d = arrastando(ent, inicio);
         assert!(d.pegou.is_some());
         let ler = |d: &mut Doc, p: Point| quadro::ler(&d.motor.quadro_arrasto(&d.vista, p.x, p.y, false).unwrap()).unwrap().unwrap();

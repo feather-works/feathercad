@@ -9,10 +9,12 @@ use pelicano::{
     Segment, Size, Stroke, Theme, Transform,
 };
 
-use crate::motor::{Cursor, Segmento};
+use crate::motor::{Cursor, Pega, Segmento};
 use crate::quadro::{Imagem, Quadro, Texto};
 
 const TAMANHO_DA_MIRA: f32 = 10.0;
+/// Metade do lado da pega; a de sob o mouse e a ativa são um pouco maiores (não é só a cor que as distingue).
+const MEIA_PEGA: f32 = 4.0;
 
 /// As cores da área no tema (as do antigo `base.ts`).
 #[derive(Clone, Copy)]
@@ -28,6 +30,10 @@ pub struct Cores {
     pub janela_dentro: Color,
     pub janela_toca: Color,
     pub caixa: Color,
+    pub pega: Color,
+    pub pega_sob: Color,
+    pub pega_ativa: Color,
+    pub pega_borda: Color,
 }
 
 impl Cores {
@@ -46,6 +52,10 @@ impl Cores {
                 janela_dentro: h("#1a6fd1"),
                 janela_toca: h("#1f9d3a"),
                 caixa: Color::WHITE,
+                pega: h("#1a6fd1"),
+                pega_sob: h("#f08a24"),
+                pega_ativa: h("#d11f2d"),
+                pega_borda: h("#0b2545"),
             }
         } else {
             Cores {
@@ -60,6 +70,10 @@ impl Cores {
                 janela_dentro: h("#4d9cf0"),
                 janela_toca: h("#5fd07e"),
                 caixa: h("#0d1520"),
+                pega: h("#2b7de9"),
+                pega_sob: h("#ffb454"),
+                pega_ativa: h("#ff4d4d"),
+                pega_borda: h("#e6f1ff"),
             }
         }
     }
@@ -339,6 +353,7 @@ pub struct Area<'a> {
     /// Os objetos presos ao cursor e quanto andaram desde que a cena deles foi montada.
     pub arrastados: Option<(&'a Cena, Point)>,
     pub cursor: Option<&'a Cursor>,
+    pub pegas: &'a [Pega],
     pub cores: Cores,
     /// O tamanho com que o app pediu o quadro: diferente do da área = avisar.
     pub tamanho: Size,
@@ -375,6 +390,7 @@ where
             cena.pintar(r, Rect { x: -desvio.x, y: -desvio.y, ..b });
             r.pop_transform();
         }
+        self.pintar_pegas(r);
         if let Some(c) = self.cursor {
             self.pintar_cursor(r, c);
         }
@@ -424,6 +440,28 @@ impl Area<'_> {
     fn linha(r: &mut Renderer, s: &Segmento, c: Color, tracejada: bool) {
         let traco = if tracejada { Stroke::new(1.0).dash(vec![5.0, 4.0]) } else { Stroke::new(1.0) };
         r.stroke_path(&Path::line(Point::new(s.x1, s.y1), Point::new(s.x2, s.y2)), &traco, c);
+    }
+
+    fn pintar_pegas(&self, r: &mut Renderer) {
+        let k = &self.cores;
+        let sob = self.cursor.and_then(|c| c.pega);
+        let quadrado = |r: &mut Renderer, x: f32, y: f32, meia: f32, cor: Color| {
+            // Caminho, não `fill_quad`: ele não segue o deslocamento da área.
+            let b = Rect { x: x.round() - meia + 0.5, y: y.round() - meia + 0.5, width: 2.0 * meia, height: 2.0 * meia };
+            if let Some(p) = Path::rect(b) {
+                r.fill_path(&p, cor, FillRule::NonZero);
+                r.stroke_path(&p, &Stroke::new(1.0), k.pega_borda);
+            }
+        };
+        for p in self.pegas.iter().filter(|p| !p.ativa) {
+            quadrado(r, p.x, p.y, MEIA_PEGA, k.pega);
+        }
+        for p in self.pegas.iter().filter(|p| p.ativa) {
+            quadrado(r, p.x, p.y, MEIA_PEGA + 1.0, k.pega_ativa);
+        }
+        if let Some((x, y)) = sob {
+            quadrado(r, x, y, MEIA_PEGA + 1.0, k.pega_sob);
+        }
     }
 
     fn pintar_cursor(&self, r: &mut Renderer, c: &Cursor) {

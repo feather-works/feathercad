@@ -99,6 +99,9 @@ soma e Shift tira.
 **Explodir** (`X`, `EXPLODIR`, `EXPLODE`): bloco e cota viram as peças (um nível por vez), polilinha vira linhas e arcos, hachura
 de padrão vira linhas. Texto, hachura sólida, imagem e formas simples ficam, com aviso.
 
+**Pegas** (objeto selecionado, sem comando): clique no quadradinho e no destino, ou arraste. Ponta e vértice esticam, meio da linha
+e centro movem, quadrante do círculo muda o raio (dá para digitar). Shift inverte o Orto, Ctrl inverte o snap, Esc larga.
+
 ### A – C
 `A` ARC (arco) · `AA` AREA (área e perímetro) · `ADC` ADCENTER (blocos, refexs,
 hachuras) · `AL` ALINHAR · `AP` CARRAPLIC (carregar aplicativo) · `AR` MATRIZ ·

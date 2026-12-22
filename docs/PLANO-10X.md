@@ -46,7 +46,7 @@ escala, espelhar, esticar, matriz, aparar, estender, concordância (fillet), des
 
 | Falta / fraco | Ação |
 |---|---|
-| **Pegas (grips)** nos vértices/pontos médios | Hoje só há *grab* (arrastar o objeto inteiro) e janela por arrasto, ambos prontos desde 29/09. A pega edita um vértice: esticar/mover/girar/escalar/espelhar. O motor já tem `esticar` e `Transf`; falta a pega escolher o vértice. |
+| **Pegas (grips)** nos vértices/pontos médios (✅ 22/12/2026: esticar, mover e raio; falta girar/escalar/espelhar pela pega) | Antes só havia *grab* (arrastar o objeto inteiro) e janela por arrasto, ambos prontos desde 29/09. A pega edita um vértice: esticar/mover/girar/escalar/espelhar. O motor já tem `esticar` e `Transf`; falta a pega escolher o vértice. |
 | **Rastreio polar e de objeto** | Já existem: Orto com passo de ângulo, `@d<a`, `<a` travando direção e snap de 9 tipos. Falta a **linha-guia de rastreio** que aparece ao passar perto do ângulo/de um ponto de snap (polar tracking e object snap tracking). |
 | **Chanfro, quebrar, unir, ~~explodir~~ (✅ 22/12/2026), alongar (LENGTHEN)** | Cada um é uma função de geometria pura em `edicao.rs`; ganha teste, atalho (`ATALHOS.md`) e linha na Ribbon. |
 | **Spline, MTEXT, XLINE, polígono, donut** | Spline e MTEXT primeiro (o leitor de DXF já lê as duas e hoje simplifica). Spline vira `Geometria::Spline` com avaliação em Rust. |

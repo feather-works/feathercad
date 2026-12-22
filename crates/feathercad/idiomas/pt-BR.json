@@ -833,6 +833,10 @@
     "naoCabe": "A distância não cabe neste objeto.",
     "negativa": "A distância não pode ser negativa."
   },
+  "pega": {
+    "destino": "PEGA Clique no novo lugar do ponto (ou digite; Esc larga):",
+    "raio": "PEGA Clique até onde vai o círculo (ou digite o raio; Esc larga):"
+  },
   "explodir": {
     "feito": "{n} objeto(s) explodido(s).",
     "fora": "{n} objeto(s) ficaram como estavam: só bloco, cota, polilinha e hachura de linhas (até 20 mil) se explodem."

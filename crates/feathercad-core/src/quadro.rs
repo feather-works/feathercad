@@ -898,14 +898,14 @@ mod lod {
         let mut laco = vec![Ponto::novo(0.0, 0.0), Ponto::novo(4.0, 3.0), Ponto::novo(0.0, 6.0)];
         let linha = LinhaDePadrao { angulo: 0.0, base: Ponto::novo(0.0, 0.0), dx: 0.3, dy: 1.0, tracos: vec![0.5, -0.5] };
         for _ in 0..2 {
-            let t = tracos_do_padrao(&[laco.clone()], &[linha.clone()]).unwrap();
+            let t = tracos_do_padrao(&[laco.clone()], std::slice::from_ref(&linha)).unwrap();
             assert!(t.len() > 5 && t.iter().all(|(a, b)| (a.y - b.y).abs() < 1e-9), "{t:?}");
             laco.reverse();
         }
         // De cabeça para baixo (dy negativo) os traços são os mesmos, espelhados.
         let espelhado: Vec<Ponto> = laco.iter().map(|p| Ponto::novo(p.x, -p.y)).collect();
         let soma = |t: Vec<(Ponto, Ponto)>| t.iter().map(|(a, b)| (a.x + b.x) * a.y.abs()).sum::<f64>();
-        let (antes, depois) = (tracos_do_padrao(&[laco], &[linha.clone()]).unwrap(), tracos_do_padrao(&[espelhado], &[LinhaDePadrao { dy: -1.0, ..linha }]).unwrap());
+        let (antes, depois) = (tracos_do_padrao(&[laco], std::slice::from_ref(&linha)).unwrap(), tracos_do_padrao(&[espelhado], &[LinhaDePadrao { dy: -1.0, ..linha }]).unwrap());
         assert!((soma(antes) - soma(depois)).abs() < 1e-9);
     }
 

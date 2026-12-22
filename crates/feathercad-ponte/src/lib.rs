@@ -31,9 +31,13 @@ const HISTORICO_NO_ESTADO: usize = 50;
 const ALCANCE_OSNAP_PX: f64 = 12.0;
 /// Quão perto do objeto, em pixels, o clique o escolhe.
 const ALCANCE_DA_ESCOLHA_PX: f64 = 6.0;
+/// Quão perto do meio da pega, em pixels (na horizontal e na vertical), o mouse a alcança.
+const ALCANCE_DA_PEGA_PX: f64 = 6.0;
+/// Trecho de polilinha menor que isto na tela fica sem a pega do meio.
+const TRECHO_COM_PEGA_PX: f64 = 40.0;
 
 /// Os nomes de comando que a ponte atende.
-pub const COMANDOS_DA_PONTE: [&str; 54] = [
+pub const COMANDOS_DA_PONTE: [&str; 55] = [
     "estado",
     "comandos",
     "comandos_da_ponte",
@@ -86,6 +90,7 @@ pub const COMANDOS_DA_PONTE: [&str; 54] = [
     "documento_arquivo",
     "quadro",
     "quadro_arrasto",
+    "pegas",
     "layout_criar",
     "layout_alternar",
 ];
@@ -387,6 +392,14 @@ struct Segmento {
     y2: f64,
 }
 
+/// Uma pega na tela, em pixels.
+#[derive(Serialize)]
+struct PegaNaTela {
+    x: f64,
+    y: f64,
+    ativa: bool,
+}
+
 #[derive(Serialize)]
 struct RespostaCursor {
     x: f64,
@@ -405,6 +418,8 @@ struct RespostaCursor {
     snap: Option<&'static str>,
     /// Com a janela de seleção aberta: `dentro` (só o que cabe inteiro, azul) ou `toca` (basta tocar, verde).
     janela: Option<&'static str>,
+    /// A pega sob o mouse (em pixels): o clique a ativa.
+    pega: Option<(f64, f64)>,
 }
 
 /// O pedido de uma ação sobre camadas (o gerenciador).
@@ -528,6 +543,7 @@ impl Ponte {
             "quadro" => self.quadro(corpo),
             "quadro_arrasto" => self.quadro_arrasto(corpo),
             "cursor_mover" => self.cursor_mover(corpo),
+            "pegas" => self.pegas(corpo),
             "vista_inicial" | "vista_deslocar" | "vista_zoom" | "vista_zoom_centro" | "vista_ajustar" => self.vista(comando, corpo),
             "vista_texto" => self.vista_texto(corpo),
             "estado" => self.estado(),
@@ -597,6 +613,7 @@ impl Ponte {
             "documento_arquivo" => json(&self.arquivo),
             "quadro" => self.quadro(corpo),
             "quadro_arrasto" => self.quadro_arrasto(corpo),
+            "pegas" => self.pegas(corpo),
             "layout_criar" => self.layout_criar(corpo),
             "layout_alternar" => self.layout_alternar(corpo),
             _ => Err(format!("comando desconhecido na ponte: `{comando}`")),
@@ -890,9 +907,36 @@ impl Ponte {
         json(&serde_json::json!({ "estado": estado, "itens": itens }))
     }
 
-    /// Mouse apertado sobre um objeto: começa o "grab" (arrastar para mover). `arrastando` no estado diz se pegou.
+    /// As pegas da seleção que aparecem na tela.
+    fn pegas(&self, corpo: &[u8]) -> Result<Vec<u8>, String> {
+        let v = ler::<PedidoVista>("pegas", corpo)?.vista;
+        let ativa = if self.sessao.escolhendo_objeto() { None } else { self.sessao.base() };
+        let na_tela = |(x, y): (f64, f64)| x > -ALCANCE_DA_PEGA_PX && y > -ALCANCE_DA_PEGA_PX && x < v.largura + ALCANCE_DA_PEGA_PX && y < v.altura + ALCANCE_DA_PEGA_PX;
+        let pegas = self.sessao.pegas(&self.doc, v.pixels_em_unidades(TRECHO_COM_PEGA_PX));
+        json(&pegas.iter().map(|p| (v.para_tela(p.ponto), ativa == Some(p.ponto))).filter(|(t, _)| na_tela(*t)).map(|((x, y), ativa)| PegaNaTela { x, y, ativa }).collect::<Vec<_>>())
+    }
+
+    /// A pega mais perto do mouse, se ele está em cima de uma e ela pode ser ativada.
+    fn pega_sob(&self, v: &Vista, x: f64, y: f64) -> Option<Ponto> {
+        if !self.sessao.escolhendo_objeto() || self.sessao.janela_pendente() {
+            return None;
+        }
+        let longe = |p: Ponto| {
+            let (px, py) = v.para_tela(p);
+            (px - x).abs().max((py - y).abs())
+        };
+        let pegas = self.sessao.pegas(&self.doc, v.pixels_em_unidades(TRECHO_COM_PEGA_PX));
+        pegas.iter().map(|p| (longe(p.ponto), p.ponto)).filter(|(d, _)| *d <= ALCANCE_DA_PEGA_PX).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, p)| p)
+    }
+
+    /// Mouse apertado sobre uma pega: ela fica ativa (`ferramenta` = `pega`) e o próximo clique é o destino. Sobre um
+    /// objeto: começa o "grab" (arrastar para mover). `arrastando` no estado diz se pegou.
     fn arrasto_iniciar(&mut self, corpo: &[u8]) -> Result<Vec<u8>, String> {
         let m: PedidoMouse = ler("arrasto_iniciar", corpo)?;
+        if let Some(p) = self.pega_sob(&m.vista, m.x, m.y) {
+            self.sessao.pegar(&self.doc, p, m.vista.pixels_em_unidades(TRECHO_COM_PEGA_PX));
+            return self.estado();
+        }
         let r = self.resolver_mouse(&m.vista, m.x, m.y);
         let tolerancia = m.vista.pixels_em_unidades(ALCANCE_DA_ESCOLHA_PX);
         let base = self.resolver_com_snap(&m.vista, m.x, m.y).ponto;
@@ -929,6 +973,7 @@ impl Ponte {
             marca: r.marca,
             snap: r.tipo.map(feathercad_core::snap::TipoSnap::nome),
             janela: self.sessao.tipo_da_janela(r.ponto).map(|cruzando| if cruzando { "toca" } else { "dentro" }),
+            pega: self.pega_sob(&m.vista, m.x, m.y).map(|p| m.vista.para_tela(p)),
         })
     }
 
