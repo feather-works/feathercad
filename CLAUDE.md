@@ -197,7 +197,7 @@ nome}` (contorno de polilinha ou arestas linha/arco/elipse/spline-pelo-polígono
 O quadro ganhou a seção de **preenchimentos** (`FCQ1`: contador após os textos, par-ímpar) — sólida vira área cheia,
 de padrão vira linhas recortadas pelo contorno (linha contínua, tracejado não; se as linhas ficam a < 3 px, vira
 preenchimento). O deslocamento do padrão no DXF está em coordenadas do **mundo**. **Limites:** o DXF R12 gravado hoje
-**não tem HATCH** — avisa `aviso.hachuraNaoGravada` e a hachura só sobrevive no `.fcdz`; gradiente vira sólida da cor
+**não tem HATCH** — ela vira `SOLID`/`LINE` (ver abaixo) e só o `.fcdz` guarda a hachura de verdade; gradiente vira sólida da cor
 da entidade; ilha/detecção de contorno pelo desenho e criar hachura (comando) não existem. `serde_json` ganhou
 `float_roundtrip` (o `.fcdz` perdia a última casa dos decimais). **Bateria (29/09):** `corpus_de_amostras_abre_sem_panico` exige que **todos os 46 DXF** de `testes/` abram, gravem em
 DXF e `.fcdz` e reabram; relatório por arquivo: `cargo test --manifest-path crates/feathercad-io/Cargo.toml bateria
@@ -207,8 +207,8 @@ SOLID/TRACE (viram `Hachura` sólida, cantos na ordem 1-2-4-3), 3DFACE (contorno
 LARGE_RADIAL_DIMENSION (INSERT do bloco anônimo). MULTILEADER (linhas até o pouso + dogleg + texto; sem ponta de seta). Ainda de fora (aviso): WIPEOUT,
 RAY/XLINE (linhas infinitas), 3DSOLID, MESH. **DXF R12 gravado:** elipse/spline saem como POLYLINE; hachura de padrão
 sai como `LINE`s (traço contínuo) e sólida sem ilha como triângulos `SOLID` (`geom::triangular`, corte de orelhas) —
-avisa `aviso.hachuraDecomposta`; sólida **com ilha** (ou padrão com > 20 mil traços) não sai: `aviso.hachuraNaoGravada`
-(falta triangular com furo). O `.fcdz` guarda a hachura de verdade. Não há `.dwg` (formato fechado).
+avisa `aviso.hachuraDecomposta`; sólida com ilha sai em trapézios `SOLID` (`geom::faixas_cheias`), e a que passa do
+teto (ou padrão com > 20 mil traços) sai só com o contorno: `aviso.hachuraSoContorno`. O `.fcdz` guarda a hachura de verdade. Não há `.dwg` (formato fechado).
 **Falta d) reiniciar o app.** O texto abaixo é o plano original.
 
 **Perguntas ainda sem resposta do usuário** (`docs/FUNCIONALIDADES.md`, fim): hachura na fase 1? linguagem de

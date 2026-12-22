@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use feathercad_core::documento::{AlinhaH, AlinhaV, Documento, Espaco, Geometria, TipoLinha};
-use feathercad_core::geom::{triangular, Ponto, Vertice};
+use feathercad_core::geom::{faixas_cheias, triangular, Ponto, Vertice};
 use feathercad_core::quadro::{lacos_da_hachura, tracos_do_padrao};
 use feathercad_core::sessao::Mensagem;
 
@@ -170,16 +170,16 @@ fn texto(doc: &Documento, e: &Peca, g: &Geometria, s: &mut String, aproximadas: 
     }
 }
 
-/// O que aconteceu com uma hachura ao gravar: o R12 não tem `HATCH`.
+/// O que aconteceu com uma entidade ao gravar: o R12 não tem `HATCH` nem `IMAGE`.
 #[derive(Clone, Copy, PartialEq)]
-enum Hachurada {
-    /// Não era hachura.
-    Nao,
-    /// Gravada como `SOLID` (área cheia, em triângulos) ou `LINE` (padrão).
+enum Destino {
+    /// Entrou como é.
+    Igual,
+    /// Hachura gravada como `SOLID` (área cheia, em pedaços) ou `LINE` (padrão).
     Decomposta,
-    /// Não deu: área cheia com ilha, ou traços demais.
-    Perdida,
-    /// Imagem: o R12 não tem `IMAGE`, fica de fora.
+    /// Hachura com detalhe demais: só o contorno.
+    SoContorno,
+    /// Imagem: fica de fora.
     Imagem,
 }
 
@@ -188,23 +188,38 @@ enum Hachurada {
 struct Contas {
     aproximadas: usize,
     decompostas: usize,
-    perdidas: usize,
+    so_contorno: usize,
     imagens: usize,
 }
 
 impl Contas {
-    fn somar(&mut self, h: Hachurada) {
-        match h {
-            Hachurada::Nao => {}
-            Hachurada::Decomposta => self.decompostas += 1,
-            Hachurada::Perdida => self.perdidas += 1,
-            Hachurada::Imagem => self.imagens += 1,
+    fn somar(&mut self, d: Destino) {
+        match d {
+            Destino::Igual => {}
+            Destino::Decomposta => self.decompostas += 1,
+            Destino::SoContorno => self.so_contorno += 1,
+            Destino::Imagem => self.imagens += 1,
         }
     }
 }
 
-/// Uma hachura como entidades que o R12 conhece: triângulos `SOLID` (cheia) ou `LINE` (padrão).
-fn hachura(doc: &Documento, e: &Peca, contornos: &[Vec<Vertice>], padrao: &[feathercad_core::documento::LinhaDePadrao], s: &mut String, aproximadas: &mut usize) -> Hachurada {
+/// Um `SOLID`: os cantos na ordem do DXF (1, 2, 4, 3, em "Z"); com três, o último se repete.
+fn solido(doc: &Documento, e: &Peca, cantos: [Ponto; 4], s: &mut String, aproximadas: &mut usize) {
+    cabeca(doc, e, "SOLID", s, aproximadas);
+    for (i, p) in cantos.into_iter().enumerate() {
+        ponto3d(s, 10 + i as i32, p);
+    }
+}
+
+/// Uma hachura como entidades que o R12 conhece: `SOLID` (cheia) ou `LINE` (padrão).
+fn hachura(doc: &Documento, e: &Peca, contornos: &[Vec<Vertice>], padrao: &[feathercad_core::documento::LinhaDePadrao], s: &mut String, aproximadas: &mut usize) -> Destino {
+    // Um triângulo ou quadrilátero cheio É um `SOLID` (o próprio app os lê como hachura): vai e volta sem perda.
+    if let ([laco], true) = (contornos, padrao.is_empty()) {
+        if matches!(laco.len(), 3 | 4) && laco.iter().all(|v| v.bulge == 0.0) {
+            solido(doc, e, [laco[0].p, laco[1].p, laco[laco.len() - 1].p, laco[2].p], s, aproximadas);
+            return Destino::Igual;
+        }
+    }
     let (mut min, mut max) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
     for v in contornos.iter().flatten() {
         min = (min.0.min(v.p.x), min.1.min(v.p.y));
@@ -214,35 +229,41 @@ fn hachura(doc: &Documento, e: &Peca, contornos: &[Vec<Vertice>], padrao: &[feat
     let tamanho = (max.0 - min.0).max(max.1 - min.1).max(0.0);
     let lacos = lacos_da_hachura(contornos, (tamanho / 2000.0).max(1e-9));
     if padrao.is_empty() {
-        let [laco] = lacos.as_slice() else { return Hachurada::Perdida };
-        let Some(triangulos) = triangular(laco) else { return Hachurada::Perdida };
-        for [a, b, c] in triangulos {
-            cabeca(doc, e, "SOLID", s, aproximadas);
-            for (i, p) in [a, b, c, c].into_iter().enumerate() {
-                ponto3(s, 10 + i as i32, p.x, p.y);
+        let triangulos = match lacos.as_slice() {
+            [laco] => triangular(laco),
+            _ => None,
+        };
+        let pedacos = triangulos.map(|t| t.into_iter().map(|[a, b, c]| [a, b, c, c]).collect()).or_else(|| faixas_cheias(&lacos));
+        if let Some(pedacos) = pedacos.filter(|p: &Vec<_>| !p.is_empty()) {
+            for cantos in pedacos {
+                solido(doc, e, cantos, s, aproximadas);
             }
+            return Destino::Decomposta;
         }
-    } else {
-        let Some(tracos) = tracos_do_padrao(&lacos, padrao) else { return Hachurada::Perdida };
+    } else if let Some(tracos) = tracos_do_padrao(&lacos, padrao).filter(|t| !t.is_empty()) {
         for (a, b) in tracos {
             cabeca(doc, e, "LINE", s, aproximadas);
             ponto3(s, 10, a.x, a.y);
             ponto3(s, 11, b.x, b.y);
         }
+        return Destino::Decomposta;
     }
-    Hachurada::Decomposta
+    for laco in contornos.iter().filter(|l| l.len() >= 2) {
+        polilinha(doc, e, laco, true, s, aproximadas);
+    }
+    Destino::SoContorno
 }
 
 /// Uma entidade (qualquer geometria), do desenho ou de dentro de um bloco.
-fn peca(doc: &Documento, e: &Peca, g: &Geometria, s: &mut String, aproximadas: &mut usize) -> Hachurada {
+fn peca(doc: &Documento, e: &Peca, g: &Geometria, s: &mut String, aproximadas: &mut usize) -> Destino {
     if let Geometria::Hachura { contornos, padrao, .. } = g {
         return hachura(doc, e, contornos, padrao, s, aproximadas);
     }
     if let Geometria::Imagem { .. } = g {
-        return Hachurada::Imagem;
+        return Destino::Imagem;
     }
     forma(doc, e, g, s, aproximadas);
-    Hachurada::Nao
+    Destino::Igual
 }
 
 /// As entidades que não são hachura.
@@ -339,8 +360,8 @@ pub fn gravar(doc: &Documento) -> (Vec<u8>, Vec<Mensagem>) {
     if c.decompostas > 0 {
         avisos.push(Mensagem::nova("aviso.hachuraDecomposta").com("n", &c.decompostas.to_string()));
     }
-    if c.perdidas > 0 {
-        avisos.push(Mensagem::nova("aviso.hachuraNaoGravada").com("n", &c.perdidas.to_string()));
+    if c.so_contorno > 0 {
+        avisos.push(Mensagem::nova("aviso.hachuraSoContorno").com("n", &c.so_contorno.to_string()));
     }
     if c.imagens > 0 {
         avisos.push(Mensagem::nova("aviso.imagemNaoGravada").com("n", &c.imagens.to_string()));

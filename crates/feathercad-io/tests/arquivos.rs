@@ -603,9 +603,28 @@ fn dxf_r12_grava_hachura_de_padrao_como_linhas_e_solida_como_triangulos_e_avisa_
     let volta = abrir(&g.bytes).unwrap().doc;
     assert_eq!(volta.entidades().len(), 3, "5 vértices → 3 triângulos");
     assert!(volta.entidades().iter().all(|e| matches!(&e.geometria, Geometria::Hachura { padrao, .. } if padrao.is_empty())));
-    // Sólida com ilha: não dá para gravar.
+    // Sólida com ilha: o buraco continua aberto (quadrado 10×10 menos o círculo de raio 1).
     let g = gravar(&abrir(dxf_hachura(true).as_bytes()).unwrap().doc, Formato::Dxf).unwrap();
-    assert!(g.avisos.iter().any(|m| m.chave == "aviso.hachuraNaoGravada"), "{:?}", g.avisos);
+    assert!(g.avisos.iter().any(|m| m.chave == "aviso.hachuraDecomposta"), "{:?}", g.avisos);
+    let volta = abrir(&g.bytes).unwrap().doc;
+    assert!((area_cheia(&volta) - (100.0 - std::f64::consts::PI)).abs() < 0.01, "{}", area_cheia(&volta));
+}
+
+/// A área das hachuras cheias sem ilha (os `SOLID` lidos).
+fn area_cheia(d: &Documento) -> f64 {
+    d.entidades().iter().filter_map(|e| match &e.geometria {
+        Geometria::Hachura { contornos, .. } => Some(contornos[0].iter().zip(contornos[0].iter().cycle().skip(1)).map(|(a, b)| a.p.x * b.p.y - b.p.x * a.p.y).sum::<f64>().abs() / 2.0),
+        _ => None,
+    }).sum()
+}
+
+#[test]
+fn hachura_detalhada_demais_deixa_o_contorno_no_dxf() {
+    let dxf = dxf_hachura(false).replace("46\n2\n", "46\n0.00001\n");
+    let g = gravar(&abrir(dxf.as_bytes()).unwrap().doc, Formato::Dxf).unwrap();
+    assert!(g.avisos.iter().any(|m| m.chave == "aviso.hachuraSoContorno"), "{:?}", g.avisos);
+    let volta = abrir(&g.bytes).unwrap().doc;
+    assert_eq!(volta.entidades().iter().filter(|e| matches!(e.geometria, Geometria::Polilinha { fechada: true, .. })).count(), 2, "o quadrado e a ilha");
 }
 
 #[test]
@@ -755,7 +774,7 @@ fn circuit_diagram_grava_todas_as_hachuras_no_dxf() {
     let a = abrir(&fs::read(raiz).unwrap()).unwrap();
     let g = gravar(&a.doc, Formato::Dxf).unwrap();
     let chaves: Vec<_> = g.avisos.iter().map(|m| m.chave.as_str()).collect();
-    assert!(!chaves.contains(&"aviso.hachuraNaoGravada"), "{:?}", g.avisos);
+    assert!(!chaves.contains(&"aviso.hachuraSoContorno"), "{:?}", g.avisos);
     assert!(chaves.contains(&"aviso.hachuraDecomposta"), "as 16 hachuras viraram triângulos");
 }
 
@@ -765,7 +784,7 @@ fn hachura_solida_de_circulo_em_coordenada_grande_ainda_grava_no_dxf() {
     let dxf = "0\nSECTION\n2\nENTITIES\n0\nHATCH\n8\n0\n2\nSOLID\n70\n1\n91\n1\n92\n3\n72\n1\n73\n1\n93\n2\n10\n100000\n20\n200000\n42\n1\n10\n100004\n20\n200000\n42\n1\n97\n0\n75\n0\n76\n1\n78\n0\n0\nENDSEC\n0\nEOF\n";
     let d = abrir(dxf.as_bytes()).unwrap().doc;
     let g = gravar(&d, Formato::Dxf).unwrap();
-    assert!(g.avisos.iter().all(|m| m.chave != "aviso.hachuraNaoGravada"), "{:?}", g.avisos);
+    assert!(g.avisos.iter().all(|m| m.chave != "aviso.hachuraSoContorno"), "{:?}", g.avisos);
     assert!(abrir(&g.bytes).unwrap().doc.entidades().len() > 10, "o círculo virou triângulos");
 }
 

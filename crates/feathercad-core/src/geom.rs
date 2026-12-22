@@ -297,6 +297,63 @@ pub fn triangular(laco: &[Ponto]) -> Option<Vec<[Ponto; 3]>> {
     Some(fora)
 }
 
+/// Uma área cheia par-ímpar (com ilhas, laços soltos ou que se cruzam) cortada em faixas horizontais: um trapézio por vão,
+/// cantos em "Z" (embaixo: esquerda, direita; em cima: esquerda, direita), como o `SOLID` do DXF. `None` se passa do teto.
+pub fn faixas_cheias(lacos: &[Vec<Ponto>]) -> Option<Vec<[Ponto; 4]>> {
+    const ARESTAS: usize = 8000;
+    const PEDACOS: usize = 100_000;
+    // Só as arestas que sobem ou descem, de baixo para cima; em ordem de Y para comparar só as vizinhas.
+    let mut arestas: Vec<(Ponto, Ponto)> = lacos
+        .iter()
+        .flat_map(|l| (0..l.len()).map(move |i| (l[i], l[(i + 1) % l.len()])))
+        .filter(|(a, b)| a.y != b.y)
+        .map(|(a, b)| if a.y < b.y { (a, b) } else { (b, a) })
+        .collect();
+    if arestas.len() > ARESTAS {
+        return None;
+    }
+    arestas.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+    let x_em = |(a, b): (Ponto, Ponto), y: f64| if y <= a.y { a.x } else if y >= b.y { b.x } else { a.x + (b.x - a.x) * ((y - a.y) / (b.y - a.y)) };
+    let mut ys: Vec<f64> = arestas.iter().flat_map(|(a, b)| [a.y, b.y]).collect();
+    for (i, &p) in arestas.iter().enumerate() {
+        for &q in arestas[i + 1..].iter().take_while(|q| q.0.y < p.1.y) {
+            let (y0, y1) = (q.0.y, p.1.y.min(q.1.y));
+            // A distância entre as duas troca de sinal: elas se cruzam no meio.
+            let (d0, d1) = (x_em(p, y0) - x_em(q, y0), x_em(p, y1) - x_em(q, y1));
+            if d0 * d1 < 0.0 {
+                ys.push(y0 + (y1 - y0) * (d0 / (d0 - d1)));
+            }
+        }
+        if ys.len() > PEDACOS {
+            return None; // contornos que se cruzam demais: sem isto a lista crescia com o quadrado das arestas
+        }
+    }
+    ys.sort_by(f64::total_cmp);
+    ys.dedup();
+    let mut pedacos = Vec::new();
+    let (mut ativas, mut proxima): (Vec<(Ponto, Ponto)>, usize) = (Vec::new(), 0);
+    for w in ys.windows(2) {
+        let (y0, y1) = (w[0], w[1]);
+        let meio = y0 + (y1 - y0) / 2.0;
+        while arestas.get(proxima).is_some_and(|a| a.0.y <= y0) {
+            ativas.push(arestas[proxima]);
+            proxima += 1;
+        }
+        ativas.retain(|a| a.1.y > y0);
+        ativas.sort_by(|a, b| x_em(*a, meio).total_cmp(&x_em(*b, meio)));
+        for par in ativas.chunks_exact(2) {
+            let cantos = [(par[0], y0), (par[1], y0), (par[0], y1), (par[1], y1)].map(|(a, y)| Ponto::novo(x_em(a, y), y));
+            if cantos[0].x < cantos[1].x || cantos[2].x < cantos[3].x {
+                pedacos.push(cantos);
+            }
+        }
+        if pedacos.len() > PEDACOS {
+            return None;
+        }
+    }
+    Some(pedacos)
+}
+
 #[cfg(test)]
 mod testes_triangular {
     use super::*;
@@ -310,6 +367,24 @@ mod testes_triangular {
         let area: f64 = t.iter().map(|[a, b, c]| ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)).abs() / 2.0).sum();
         assert!((area - 3.0).abs() < 1e-9, "{area}");
         assert!(triangular(&[p(0.0, 0.0), p(1.0, 1.0), p(2.0, 2.0)]).is_none());
+    }
+
+    #[test]
+    fn faixas_cheias_respeitam_ilha_laco_solto_e_cruzamento() {
+        let quadrado = |x: f64, y: f64, l: f64| vec![Ponto::novo(x, y), Ponto::novo(x + l, y), Ponto::novo(x + l, y + l), Ponto::novo(x, y + l)];
+        let area = |v: &[[Ponto; 4]]| v.iter().map(|[a, b, c, d]| ((b.x - a.x) + (d.x - c.x)) / 2.0 * (c.y - a.y)).sum::<f64>();
+        let com = |lacos: &[Vec<Ponto>]| faixas_cheias(lacos).unwrap();
+        // Ilha, ilha dentro da ilha e um laço solto, em coordenada UTM.
+        let (ox, oy) = (650_000.0, 9_120_000.0);
+        let v = com(&[quadrado(ox, oy, 10.0), quadrado(ox + 2.0, oy + 2.0, 6.0), quadrado(ox + 4.0, oy + 4.0, 2.0), quadrado(ox + 20.0, oy, 3.0)]);
+        assert!((area(&v) - (100.0 - 36.0 + 4.0 + 9.0)).abs() < 1e-6, "{}", area(&v));
+        let dentro = |x: f64, y: f64| v.iter().any(|[a, b, c, _]| y >= a.y && y <= c.y && x >= a.x && x <= b.x);
+        assert!(dentro(ox + 1.0, oy + 5.0) && !dentro(ox + 3.0, oy + 5.0) && dentro(ox + 5.0, oy + 5.0));
+        // Gravata: o cruzamento no meio corta a faixa. Dois quadrados sobrepostos: a parte comum fica vazia (par-ímpar).
+        let gravata = vec![Ponto::novo(0.0, 0.0), Ponto::novo(2.0, 2.0), Ponto::novo(2.0, 0.0), Ponto::novo(0.0, 2.0)];
+        assert!((area(&com(&[gravata])) - 2.0).abs() < 1e-9);
+        assert!((area(&com(&[quadrado(0.0, 0.0, 2.0), quadrado(1.0, 1.0, 2.0)])) - 6.0).abs() < 1e-9);
+        assert!(com(&[]).is_empty());
     }
 }
 

@@ -716,13 +716,13 @@
     "folha": "Não consegui mexer na folha: {motivo}"
   },
   "aviso": {
+    "hachuraSoContorno": "{n} hachura(s) com detalhe demais ficam só com o contorno no DXF.",
     "versaoNova": "O arquivo é de um DXF mais novo que o R12, a única versão que o FeatherCAD grava.",
     "resumo": "O desenho abriu com {n} avisos sobre o que não entrou igual. A lista está na linha de comando.",
     "pdfGravado": "PDF gravado: {caminho}",
     "entidadesIgnoradas": "{n} objeto(s) ficaram de fora do desenho (ainda não suportados): {tipos}.",
     "dentroDeBlocos": "{n} objeto(s) dentro de blocos ficaram de fora (ainda não suportados): {tipos}.",
     "imagemNaoGravada": "{n} imagem(ns) ficam de fora do DXF.",
-    "hachuraNaoGravada": "{n} hachura(s) ficam de fora do DXF (área com ilha, ou detalhe demais).",
     "espacoPapelIgnorado": "{n} objeto(s) do espaço do papel foram ignorados.",
     "corAproximada": "{n} cor(es) trocam pela mais próxima da tabela do DXF.",
     "espessuraNaoGravada": "{n} espessura(s) de linha (de camada ou de objeto) ficam de fora do DXF.",

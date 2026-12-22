@@ -716,13 +716,13 @@
     "folha": "Could not change the sheet: {motivo}"
   },
   "aviso": {
+    "hachuraSoContorno": "{n} hatch(es) with too much detail keep only the outline in the DXF.",
     "versaoNova": "The file is a DXF newer than R12, the only version FeatherCAD writes.",
     "resumo": "The drawing opened with {n} notes about what did not come in the same. The list is in the command line.",
     "pdfGravado": "PDF saved: {caminho}",
     "entidadesIgnoradas": "{n} object(s) were left out of the drawing (not supported yet): {tipos}.",
     "dentroDeBlocos": "{n} object(s) inside blocks were left out (not supported yet): {tipos}.",
     "imagemNaoGravada": "{n} image(s) are left out of the DXF.",
-    "hachuraNaoGravada": "{n} hatch(es) are left out of the DXF (area with an island, or too much detail).",
     "espacoPapelIgnorado": "{n} paper space object(s) were ignored.",
     "corAproximada": "{n} color(s) change to the closest one in the DXF table.",
     "espessuraNaoGravada": "{n} lineweight(s) (layer or object) are left out of the DXF.",
