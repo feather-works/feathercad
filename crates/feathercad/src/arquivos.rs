@@ -253,7 +253,7 @@ pub fn pasta_de_teste() -> PathBuf {
     static PASTA: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     PASTA
         .get_or_init(|| {
-            let pasta = std::env::temp_dir().join("feathercad_testes");
+            let pasta = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/target/testes"));
             let _ = std::fs::remove_dir_all(&pasta); // o que sobrou da rodada anterior
             std::fs::create_dir_all(&pasta).unwrap();
             std::env::set_var("XDG_DATA_HOME", &pasta);

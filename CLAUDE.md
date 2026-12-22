@@ -74,8 +74,13 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   última aba.
 - **Arrastar objetos:** `Doc::arrastados` monta a cena do que está preso ao cursor uma vez e, a cada movimento, só muda o
   `desvio` com que ela é pintada; refaz se a vista, o desenho, a seleção ou o tema mudam, e sempre com a vista girada.
-  Por isso `quadro::montar_deslocado` não recorta pela janela.
+  Por isso `quadro::montar_deslocado` não recorta pela janela; `Cena::pintar` pula os textos fora dela.
   Medido em release, por movimento do mouse: 50 mil linhas + 5 mil textos, 63 ms → 1,2 ms; 2 mil + 200, 0,75 → 0,02 ms.
+- `config.json` estragado vira `config.json.ruim` em vez de ser regravado por cima ao abrir.
+- **Visto e não corrigido:** o snap percorre todas as entidades a cada movimento (`snap::achar`; 200 mil = 4 a 10 ms);
+  imagem arrastada só mostra o contorno (`Cena::pintar` não desenha `imagens`); a folga de recorte de polilinha com arco
+  ignora o trecho que fecha e bulge maior que 1 (`segmentos_da`), a barriga pode sumir na beira da tela; em janela de
+  800×480 o aviso fica em parte atrás do diálogo.
 
 ## Auditoria de 19/11/2026 (corrigido)
 

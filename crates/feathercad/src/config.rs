@@ -61,7 +61,17 @@ fn arquivo() -> Option<PathBuf> {
 impl Config {
     /// Arquivo ausente ou ilegível = o padrão (um JSON estragado não impede o app de abrir).
     pub fn carregar() -> Config {
-        arquivo().and_then(|a| std::fs::read(a).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        arquivo().and_then(|a| Self::ler(&a)).unwrap_or_default()
+    }
+
+    /// O JSON estragado sai da frente como `config.json.ruim`: o app grava ao abrir, e os apelidos de quem errou uma
+    /// vírgula editando à mão se perderiam.
+    fn ler(a: &std::path::Path) -> Option<Config> {
+        let c = serde_json::from_slice(&std::fs::read(a).ok()?).ok();
+        if c.is_none() {
+            let _ = std::fs::rename(a, a.with_extension("json.ruim"));
+        }
+        c
     }
 
     pub fn gravar(&self) -> Result<(), String> {
@@ -90,5 +100,13 @@ mod testes {
         let c: super::Config = serde_json::from_str(r#"{"fundo":"grade"}"#).unwrap();
         assert_eq!(c.fundo, "grade");
         assert_eq!((c.orto_angulo, c.aberturas), (90.0, 0));
+    }
+
+    #[test]
+    fn json_estragado_fica_guardado_ao_lado() {
+        let a = crate::arquivos::pasta_de_teste().join("estragado.json");
+        std::fs::write(&a, "{\"apelidos\": {\"L\": \"linha\",}}").unwrap();
+        assert!(super::Config::ler(&a).is_none());
+        assert!(!a.exists() && std::fs::read_to_string(a.with_extension("json.ruim")).unwrap().contains("linha"));
     }
 }
