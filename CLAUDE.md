@@ -140,6 +140,7 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   (`viewport_moldura`), Delete apaga. O arrasto é da casca e só vai ao motor ao soltar; não usa snap nem orto.
 - **Desempenho**: a cena de cada viewport cobre o dobro da parte à vista e só se translada enquanto a escala e
   `versao_do_modelo()` são as mesmas.
+  Medido (50 mil objetos, duas molduras, compilação de teste): zoom na folha 30 ms, zoom dentro 15 ms, o resto < 1 ms.
 - **`.fcdz` formato 2** só quando há algo no papel (`papel_de_fabrica()` = não há; aí grava 1 e a versão anterior abre). A
   versão anterior **recusa** o 2 com aviso: ela ignoraria o que não conhece e misturaria o papel no desenho. Formato 1 lido:
   o que foi desenhado com a aba aberta vem para o Modelo, onde aparecia (`aviso.papelNoModelo`).
