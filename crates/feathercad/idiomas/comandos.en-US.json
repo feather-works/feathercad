@@ -150,6 +150,10 @@
       "GROUP",
       "G"
     ],
+    "explodir": [
+      "EXPLODE",
+      "X"
+    ],
     "3dface": [
       "3DFACE",
       "FACE3D",

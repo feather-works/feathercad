@@ -48,7 +48,7 @@ escala, espelhar, esticar, matriz, aparar, estender, concordância (fillet), des
 |---|---|
 | **Pegas (grips)** nos vértices/pontos médios | Hoje só há *grab* (arrastar o objeto inteiro) e janela por arrasto, ambos prontos desde 29/09. A pega edita um vértice: esticar/mover/girar/escalar/espelhar. O motor já tem `esticar` e `Transf`; falta a pega escolher o vértice. |
 | **Rastreio polar e de objeto** | Já existem: Orto com passo de ângulo, `@d<a`, `<a` travando direção e snap de 9 tipos. Falta a **linha-guia de rastreio** que aparece ao passar perto do ângulo/de um ponto de snap (polar tracking e object snap tracking). |
-| **Chanfro, quebrar, unir, explodir, alongar (LENGTHEN)** | Cada um é uma função de geometria pura em `edicao.rs`; ganha teste, atalho (`ATALHOS.md`) e linha na Ribbon. |
+| **Chanfro, quebrar, unir, ~~explodir~~ (✅ 22/12/2026), alongar (LENGTHEN)** | Cada um é uma função de geometria pura em `edicao.rs`; ganha teste, atalho (`ATALHOS.md`) e linha na Ribbon. |
 | **Spline, MTEXT, XLINE, polígono, donut** | Spline e MTEXT primeiro (o leitor de DXF já lê as duas e hoje simplifica). Spline vira `Geometria::Spline` com avaliação em Rust. |
 | **Elipse de verdade** | Hoje é polilinha; trocar por `Geometria::Elipse` evita perda no DXF e melhora aparar/estender. |
 | **Cotas angular, ordenada, contínua, em linha de base** | Reaproveitar a base da cota linear. |
@@ -143,7 +143,7 @@ hachura, bloco, grupo, igualar propriedades/camada, medir, contar iguais (MCP), 
 
 | Grupo | Faltam |
 |---|---|
-| **Modificar** | chanfro, quebrar, unir, explodir, alongar (LENGTHEN), alinhar (ALIGN), PEDIT (juntar/afinar/bulge), matriz polar e por trajeto, overkill, dividir/medir (DIVIDE/MEASURE), escala de texto, ajustar texto, ordem de desenho (trazer/enviar), alterar espaço |
+| **Modificar** | chanfro, quebrar, unir, alongar (LENGTHEN), alinhar (ALIGN), PEDIT (juntar/afinar/bulge), matriz polar e por trajeto, overkill, dividir/medir (DIVIDE/MEASURE), escala de texto, ajustar texto, ordem de desenho (trazer/enviar), alterar espaço |
 | **Desenhar** | polígono, spline, MTEXT (entrada), XLINE/RAY, donut, MLINE, contorno (BOUNDARY), região, elipse real, hachura com gradiente, cobertura (WIPEOUT), nuvem de revisão |
 | **Anotar** | cota angular, ordenada, contínua, linha de base, estilo de cota, estilos de texto e de chamada, campos, quebra de cota |
 | **Blocos** | editor de bloco, atributos (ATTDEF/ATTEDIT), blocos dinâmicos, XREF, WBLOCK |

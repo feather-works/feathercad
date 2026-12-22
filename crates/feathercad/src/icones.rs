@@ -38,6 +38,7 @@ fn corpo(id: &str) -> Option<&'static str> {
         "estender" => r#"<path d="M19 4v16M4 12h11M12 9l3 3-3 3"/>"#,
         "concordancia" => r#"<path d="M4 20h8a6 6 0 0 0 6-6V4"/>"#,
         "matriz" => r#"<rect x="4" y="4" width="4" height="4"/><rect x="10" y="4" width="4" height="4"/><rect x="16" y="4" width="4" height="4"/><rect x="4" y="10" width="4" height="4"/><rect x="10" y="10" width="4" height="4"/><rect x="16" y="10" width="4" height="4"/><rect x="4" y="16" width="4" height="4"/><rect x="10" y="16" width="4" height="4"/><rect x="16" y="16" width="4" height="4"/>"#,
+        "explodir" => r#"<rect x="8.5" y="8.5" width="7" height="7"/><path d="M6 6L2.5 2.5M2.5 6V2.5H6M18 6l3.5-3.5M18 2.5h3.5V6M6 18l-3.5 3.5M2.5 18v3.5H6M18 18l3.5 3.5M21.5 18v3.5H18"/>"#,
         "texto" => r#"<path d="M6 20L12 4l6 16M8.5 14h7"/>"#,
         "cota" => r#"<path d="M4 12h16M4 6v12M20 6v12M4 12l3-2.5v5z" fill="currentColor"/><path d="M20 12l-3-2.5v5z" fill="currentColor"/>"#,
         "cota_alinhada" => r#"<path d="M5 19L19 5M5 13v6h6M13 5h6v6"/>"#,
@@ -108,7 +109,7 @@ pub fn icone<'a, M: 'a>(id: &str, tamanho: f32, reserva: &str) -> Element<'a, M>
 mod testes {
     #[test]
     fn todos_os_icones_sao_svg_validos() {
-        for id in ["novo", "abrir", "salvar", "exportar", "pdf", "dxf", "fcdz", "desfazer", "refazer", "configuracoes", "tema", "colar", "copiar", "recortar", "apagar", "linha", "polilinha", "circulo", "arco", "retangulo", "elipse", "hachura", "hachura_padrao", "mover", "esticar", "girar", "espelhar", "escala", "aparar", "deslocar", "estender", "concordancia", "matriz", "texto", "cota", "cota_alinhada", "cota_raio", "cota_diametro", "chamada", "tabela", "medir", "contar", "igualar_propriedades", "camadas", "bloco", "agrupar", "enquadrar", "zoom_mais", "zoom_menos", "propriedades", "monitor", "unidades", "limpar", "mcp", "ia", "impressao", "sobre", "folha", "param_coincidente", "param_colinear", "param_concentrico", "param_paralelo", "param_perpendicular", "param_tangente", "param_horizontal", "param_vertical"] {
+        for id in ["novo", "abrir", "salvar", "exportar", "pdf", "dxf", "fcdz", "desfazer", "refazer", "configuracoes", "tema", "colar", "copiar", "recortar", "apagar", "linha", "polilinha", "circulo", "arco", "retangulo", "elipse", "hachura", "hachura_padrao", "mover", "esticar", "girar", "espelhar", "escala", "aparar", "deslocar", "estender", "concordancia", "matriz", "explodir", "texto", "cota", "cota_alinhada", "cota_raio", "cota_diametro", "chamada", "tabela", "medir", "contar", "igualar_propriedades", "camadas", "bloco", "agrupar", "enquadrar", "zoom_mais", "zoom_menos", "propriedades", "monitor", "unidades", "limpar", "mcp", "ia", "impressao", "sobre", "folha", "param_coincidente", "param_colinear", "param_concentrico", "param_paralelo", "param_perpendicular", "param_tangente", "param_horizontal", "param_vertical"] {
             let b = super::corpo(id).unwrap();
             let x = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor">{b}</svg>"#);
             assert!(pelicano::Svg::from_bytes(x.as_bytes()).is_some(), "{id}");

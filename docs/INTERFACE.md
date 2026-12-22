@@ -50,7 +50,7 @@ A lista de sub-abas é aberta: entra aba nova sem mexer nas outras (§5).
 - **Desenhar:** Linha, Polilinha, Círculo, Arco; abaixo retângulo, elipse,
   hachura.
 - **Modificar:** Mover, Girar, Aparar, Copiar, Espelhar, Concordância
-  (fillet), Esticar, Escala, Matriz (array).
+  (fillet), Esticar, Escala, Matriz (array), Apagar, Explodir.
 - **Anotação:** Texto, Cota, Linear, Chamada (leader), Tabela.
 - **Camadas:** Propriedades de camada; lista da camada ativa; ligar/desligar,
   congelar, bloquear; "tornar atual" (pelo objeto), "igualar camada".

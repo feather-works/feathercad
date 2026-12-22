@@ -206,6 +206,10 @@
         "rotulo": "Deslocar",
         "dica": "Cópia paralela à distância dada (O)"
       },
+      "explodir": {
+        "rotulo": "Explodir",
+        "dica": "Desfaz bloco, cota, polilinha e hachura nas suas peças (X)"
+      },
       "concordancia": {
         "rotulo": "Concordância",
         "dica": "Concorda duas linhas com um raio (CONC)"
@@ -829,6 +833,10 @@
     "naoCabe": "A distância não cabe neste objeto.",
     "negativa": "A distância não pode ser negativa."
   },
+  "explodir": {
+    "feito": "{n} objeto(s) explodido(s).",
+    "fora": "{n} objeto(s) ficaram como estavam: só bloco, cota, polilinha e hachura de linhas (até 20 mil) se explodem."
+  },
   "concordancia": {
     "primeira": "CONCORDÂNCIA Clique na primeira linha (raio atual {raio}; digite um número para mudar):",
     "segunda": "Clique na segunda linha:",
@@ -1261,6 +1269,7 @@
       "colar": "Colar",
       "criar_bloco": "Criar bloco",
       "agrupar": "Agrupar",
+      "explodir": "Explodir",
       "apagar": "Apagar",
       "desfazer": "Desfazer",
       "refazer": "Refazer",

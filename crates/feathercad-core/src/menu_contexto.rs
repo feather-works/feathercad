@@ -94,6 +94,7 @@ impl Sessao {
             separar(&mut v);
             v.push(ItemDeMenu::novo("criar_bloco"));
             v.push(ItemDeMenu::novo("agrupar"));
+            v.push(ItemDeMenu::novo("explodir"));
             separar(&mut v);
             v.push(ItemDeMenu::novo("apagar").atalho("Del"));
             separar(&mut v);

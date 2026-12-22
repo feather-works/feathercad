@@ -294,6 +294,16 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
   pelicano rasteriza cada forma e guarda umas mil. Medido com 6.555 textos: quadro novo 430 → 231 ms, repintar 303 → 92 ms;
   com 1.482: 130 → 60 e 98 → 24. O que sobra é o contorno das letras (`text_path`) e a chave por ponto, no pelicano.
 
+## Explodir (22/12/2026)
+
+- `explodir.rs`: um nível por vez. Peça na camada `0` volta à `0` com cor por camada (como no AutoCAD); a da cota (`*D`)
+  fica na camada e na cor da cota. O motor junta PorCamada e PorBloco em `cor: None`, então PorBloco também vira por camada.
+- Escala desigual: círculo, arco e bulge viram polilinha (não há elipse no motor); bloco girado lá dentro ficaria inclinado,
+  o que uma inserção não guarda, e desce mais um nível. Texto sai como o quadro o mostra (não espelha).
+- Não explodem, com aviso: texto, hachura sólida ou de mais de 20 mil traços, imagem e formas simples.
+- **Hachura:** `Plano3D::de_lacos` media o ângulo do padrão a partir do primeiro lado do contorno; no plano do desenho agora é
+  o do mundo, como no DXF. Girar ou espelhar uma hachura não gira mais o padrão duas vezes.
+
 ## Fila de trabalho
 
 1. ✅ (29/09) Esqueleto, casca, ferramenta Linha, Monitor (F12), fundo, zoom, página

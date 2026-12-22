@@ -206,6 +206,10 @@
         "rotulo": "Offset",
         "dica": "Parallel copy at the given distance (O)"
       },
+      "explodir": {
+        "rotulo": "Explode",
+        "dica": "Breaks blocks, dimensions, polylines and hatches into their parts (X)"
+      },
       "concordancia": {
         "rotulo": "Fillet",
         "dica": "Fillets two lines with a radius (F)"
@@ -829,6 +833,10 @@
     "naoCabe": "The distance does not fit this object.",
     "negativa": "The distance cannot be negative."
   },
+  "explodir": {
+    "feito": "{n} object(s) exploded.",
+    "fora": "{n} object(s) left as they were: only blocks, dimensions, polylines and line hatches (up to 20 thousand lines) can be exploded."
+  },
   "concordancia": {
     "primeira": "FILLET Click the first line (current radius {raio}; type a number to change it):",
     "segunda": "Click the second line:",
@@ -1261,6 +1269,7 @@
       "colar": "Paste",
       "criar_bloco": "Create block",
       "agrupar": "Group",
+      "explodir": "Explode",
       "apagar": "Erase",
       "desfazer": "Undo",
       "refazer": "Redo",

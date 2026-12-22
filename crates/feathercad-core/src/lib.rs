@@ -15,6 +15,7 @@ pub mod geodesia;
 pub mod edicao_sessao;
 pub mod edicao;
 pub mod estender;
+pub mod explodir;
 pub mod formato;
 pub mod folha;
 pub mod fundo;

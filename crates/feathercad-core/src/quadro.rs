@@ -486,6 +486,11 @@ impl Plano3D {
             (0.0, 0.0, 1.0)
         };
 
+        // Deitada (o desenho 2D): o ângulo e o deslocamento do padrão são os do desenho, não os do primeiro lado do contorno.
+        if n_unit.2.abs() > 1.0 - 1e-9 {
+            return Self { p0, e1: (1.0, 0.0, 0.0), e2: (0.0, 1.0, 0.0) };
+        }
+
         // Projetar o vetor p1 - p0 sobre o plano perpendicular a n_unit para formar e1
         let dot = dx * n_unit.0 + dy * n_unit.1 + dz * n_unit.2;
         let v1_x = dx - dot * n_unit.0;
@@ -584,7 +589,9 @@ fn linhas_do_padrao(lacos: &[Vec<Ponto>], l: &LinhaDePadrao, maximo: f64) -> Opt
                 fora.push((ponto(par[0]), ponto(par[1])));
             } else {
                 // A fase da linha `k` anda `k · (deslocamento ao longo da linha)`, como no `.pat` do AutoCAD.
-                let fase = k * (l.dx * cosseno + l.dy * seno);
+                // Padrão espelhado: a linha `k` daqui é a `-k` dele.
+                let lado = (l.dy * cosseno - l.dx * seno).signum();
+                let fase = k * lado * (l.dx * cosseno + l.dy * seno);
                 if !cortar_em_tracos(par[0], par[1], &l.tracos, fase, passo, &mut |a, b| fora.push((ponto(a), ponto(b)))) || fora.len() as f64 > TRACOS_MAXIMOS_DE_UMA_FAMILIA {
                     return None;
                 }
@@ -883,6 +890,23 @@ mod lod {
         // perto: 10 unidades em 1000 px → cada corda tem 10 px, nenhuma some
         let perto = montar(&d, &Vista { centro: Ponto::novo(5.0, 0.0), escala: 100.0, largura: 1000.0, altura: 800.0, rotacao_x: 0.0, rotacao_z: 0.0 }, None, None, false);
         assert!(segmentos_do_quadro(&perto) >= 1000, "{}", segmentos_do_quadro(&perto));
+    }
+
+    #[test]
+    fn o_angulo_da_hachura_e_o_do_desenho_e_o_espelho_leva_a_fase_dos_tracos() {
+        // Contorno que começa por um lado inclinado, nos dois sentidos: a linha a 0° continua deitada.
+        let mut laco = vec![Ponto::novo(0.0, 0.0), Ponto::novo(4.0, 3.0), Ponto::novo(0.0, 6.0)];
+        let linha = LinhaDePadrao { angulo: 0.0, base: Ponto::novo(0.0, 0.0), dx: 0.3, dy: 1.0, tracos: vec![0.5, -0.5] };
+        for _ in 0..2 {
+            let t = tracos_do_padrao(&[laco.clone()], &[linha.clone()]).unwrap();
+            assert!(t.len() > 5 && t.iter().all(|(a, b)| (a.y - b.y).abs() < 1e-9), "{t:?}");
+            laco.reverse();
+        }
+        // De cabeça para baixo (dy negativo) os traços são os mesmos, espelhados.
+        let espelhado: Vec<Ponto> = laco.iter().map(|p| Ponto::novo(p.x, -p.y)).collect();
+        let soma = |t: Vec<(Ponto, Ponto)>| t.iter().map(|(a, b)| (a.x + b.x) * a.y.abs()).sum::<f64>();
+        let (antes, depois) = (tracos_do_padrao(&[laco], &[linha.clone()]).unwrap(), tracos_do_padrao(&[espelhado], &[LinhaDePadrao { dy: -1.0, ..linha }]).unwrap());
+        assert!((soma(antes) - soma(depois)).abs() < 1e-9);
     }
 
     #[test]

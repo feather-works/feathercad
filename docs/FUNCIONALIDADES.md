@@ -28,7 +28,7 @@ compensa.
 | --- | --- | --- |
 | Mover, copiar, girar, escala, espelhar, apagar | **F1** | o mínimo para desenhar |
 | Aparar, estender, concordância, chanfro | **F1** | dependem de interseção robusta (`feathercad-core::geom`) |
-| Deslocamento (`O`), esticar (`S`), alongar, quebrar, unir, explodir | **F1/F2** | deslocamento e esticar já em F1 |
+| Deslocamento (`O`), esticar (`S`), alongar, quebrar, unir, explodir | **F1/F2** | deslocamento e esticar já em F1; explodir ✅ 22/12/2026 (`explodir.rs`) |
 | `BLEND` (spline tangente entre extremidades) | **F3** | depende de spline |
 | Matrizes retangular/polar/caminho **associativas** | **F2** | matriz simples (copiar N vezes) em F1; a associativa (parâmetros vivos) exige entidade-derivada no documento, F2 |
 | `OVERKILL` (fundir colineares, apagar duplicadas) | **F2** | algoritmo puro no Rust; ótimo para limpar DXF de terceiros |

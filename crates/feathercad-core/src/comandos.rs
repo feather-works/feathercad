@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 /// Os comandos que o motor conhece (o nome interno, em minúsculas).
-pub const CONHECIDOS: [&str; 58] = [
+pub const CONHECIDOS: [&str; 59] = [
     "linha",
     "polilinha",
     "circulo",
@@ -50,6 +50,7 @@ pub const CONHECIDOS: [&str; 58] = [
     "igualar_camada",
     "criar_bloco",
     "agrupar",
+    "explodir",
     "3dface",
     "caixa3d",
     "elevacao",

@@ -89,6 +89,7 @@ pub const ABAS: &[Aba] = &[
                     p("concordancia", "concordancia", "⌒"),
                     p("matriz", "matriz", "⁙"),
                     p("apagar", "apagar", "✕"),
+                    p("explodir", "explodir", "✸"),
                 ],
             ),
             painel(

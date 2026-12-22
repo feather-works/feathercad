@@ -33,6 +33,8 @@ pub enum CmdEdicao {
     CriarBloco,
     /// Agrupar (ou desagrupar).
     Agrupar,
+    /// Desfazer bloco, cota, polilinha e hachura nas suas peças.
+    Explodir,
 }
 
 impl CmdEdicao {
@@ -52,11 +54,12 @@ impl CmdEdicao {
             CmdEdicao::IgualarCamada => "igualar_camada",
             CmdEdicao::CriarBloco => "criar_bloco",
             CmdEdicao::Agrupar => "agrupar",
+            CmdEdicao::Explodir => "explodir",
         }
     }
 
     fn de_nome(nome: &str) -> Option<Self> {
-        [Self::Apagar, Self::Mover, Self::Copiar, Self::Girar, Self::Escala, Self::Espelhar, Self::Esticar, Self::Matriz, Self::CopiarArea, Self::Recortar, Self::IgualarCamada, Self::CriarBloco, Self::Agrupar]
+        [Self::Apagar, Self::Mover, Self::Copiar, Self::Girar, Self::Escala, Self::Espelhar, Self::Esticar, Self::Matriz, Self::CopiarArea, Self::Recortar, Self::IgualarCamada, Self::CriarBloco, Self::Agrupar, Self::Explodir]
             .into_iter()
             .find(|c| c.nome() == nome)
     }
@@ -362,6 +365,7 @@ impl Sessao {
         }
         let etapa = match cmd {
             CmdEdicao::Apagar => return self.apagar(doc),
+            CmdEdicao::Explodir => return self.explodir_selecao(doc),
             CmdEdicao::Espelhar => Etapa::Espelho1,
             CmdEdicao::Matriz => Etapa::Matriz,
             CmdEdicao::CopiarArea | CmdEdicao::Recortar | CmdEdicao::Agrupar | CmdEdicao::IgualarCamada => match self.depois_da_selecao_de_anotacao(doc, cmd) {
