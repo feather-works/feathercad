@@ -173,6 +173,15 @@ pub async fn escolher_para_abrir(pasta: Option<PathBuf>) -> Option<PathBuf> {
     caixa.pick_file().await.map(|f| f.path().to_path_buf())
 }
 
+/// O nome digitado sem extensão ganha a do formato. A caixa do sistema só confirmou o nome que a pessoa viu: se com a
+/// extensão ele cai num arquivo que já existe, leva um número em vez de gravar por cima.
+pub fn com_extensao(caminho: &Path, extensao: &str) -> PathBuf {
+    let nome = caminho.file_name().unwrap_or_default().to_string_lossy();
+    let livre = |p: &PathBuf| !p.exists();
+    let primeiro = caminho.with_file_name(format!("{nome}.{extensao}"));
+    std::iter::once(primeiro).chain((2..).map(|n| caminho.with_file_name(format!("{nome} ({n}).{extensao}")))).find(livre).unwrap_or_default()
+}
+
 /// A caixa "Salvar como", com o formato atual na frente. Sem extensão conhecida, ganha a do formato.
 pub async fn escolher_para_salvar(atual: Option<PathBuf>, nome: String, padrao: Formato) -> Option<(PathBuf, Formato)> {
     let filtros = [(Formato::Dxf, "DXF"), (Formato::Fcdz, "FeatherCAD (.fcdz)")];
@@ -186,7 +195,7 @@ pub async fn escolher_para_salvar(atual: Option<PathBuf>, nome: String, padrao: 
     let mut caminho = caixa.save_file().await?.path().to_path_buf();
     let formato = formato_do_caminho(&caminho).unwrap_or(padrao);
     if formato_do_caminho(&caminho).is_none() {
-        caminho.set_extension(padrao.extensao());
+        caminho = com_extensao(&caminho, padrao.extensao());
     }
     Some((caminho, formato))
 }
@@ -272,6 +281,16 @@ pub fn pasta_de_teste() -> PathBuf {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn extensao_acrescentada_nao_cai_em_cima_de_outro_arquivo() {
+        let pasta = pasta_de_teste().join("extensao");
+        std::fs::create_dir_all(&pasta).unwrap();
+        assert_eq!(com_extensao(&pasta.join("casa.v2"), "dxf"), pasta.join("casa.v2.dxf"), "o ponto do nome fica");
+        std::fs::write(pasta.join("casa.dxf"), b"outro").unwrap();
+        std::fs::write(pasta.join("casa (2).dxf"), b"outro").unwrap();
+        assert_eq!(com_extensao(&pasta.join("casa"), "dxf"), pasta.join("casa (3).dxf"));
+    }
 
     #[test]
     fn grava_e_reabre_dxf_e_fcdz() {

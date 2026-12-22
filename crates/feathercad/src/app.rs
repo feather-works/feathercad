@@ -1333,8 +1333,8 @@ impl App {
             Msg::Destino(id, None) => self.destino_cancelado(id),
             Msg::PdfDestino(destino) => {
                 if let (Some(mut c), Some(bytes)) = (destino, self.pdf.take()) {
-                    if c.extension().is_none() {
-                        c.set_extension("pdf");
+                    if !c.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+                        c = arquivos::com_extensao(&c, "pdf");
                     }
                     match std::fs::write(&c, bytes) {
                         Ok(()) => self.avisar(tv("aviso.pdfGravado", &[("caminho", &c.display().to_string())]), false),

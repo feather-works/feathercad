@@ -206,7 +206,7 @@ struct Analisador {
 }
 
 /// Teto de aninhamento (parênteses, colchetes, ternários, `-`/`!` seguidos) e de tamanho da expressão.
-const MAX_PROFUNDIDADE: usize = 200;
+const MAX_PROFUNDIDADE: usize = 100;
 const MAX_PECAS: usize = 5_000;
 
 /// Os níveis de precedência binária, do que amarra menos ao que amarra mais.
