@@ -1159,6 +1159,7 @@
     "titulo": "Export PDF",
     "corpo": "Pick the paper, the orientation and which sheets go into the PDF. Each sheet becomes a page.",
     "papel": "Paper",
+    "papelDaFolha": "Sheet's own paper",
     "orientacao": "Orientation",
     "orientacoes": {
       "automatica": "Automatic",

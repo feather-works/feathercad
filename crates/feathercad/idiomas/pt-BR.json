@@ -1159,6 +1159,7 @@
     "titulo": "Exportar PDF",
     "corpo": "Escolha o papel, a orientação e quais folhas entram no PDF. Cada folha vira uma página.",
     "papel": "Papel",
+    "papelDaFolha": "Papel da folha",
     "orientacao": "Orientação",
     "orientacoes": {
       "automatica": "Automática",

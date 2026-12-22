@@ -42,13 +42,11 @@ impl Papel {
     pub const A4A0: Papel = Papel { largura_mm: 1682.0, altura_mm: 2378.0 };
     pub const A8A0: Papel = Papel { largura_mm: 2378.0, altura_mm: 3364.0 };
     pub const A16A0: Papel = Papel { largura_mm: 3364.0, altura_mm: 4756.0 };
-    /// Sem papel fixo: cada página tem o tamanho da folha, 1 unidade do desenho = 1 mm (máximo do PDF: 5 m).
-    pub const DA_FOLHA: Papel = Papel { largura_mm: 0.0, altura_mm: 0.0 };
-
-    /// Cada página no papel da própria folha inserida (A0 e A1 no mesmo arquivo); retângulo solto da camada `FOLHA` cai em [`Papel::DA_FOLHA`].
+    /// Cada página no papel da própria folha inserida (A0 e A1 no mesmo arquivo); retângulo solto da camada `FOLHA` sai
+    /// em tamanho real, pela unidade do desenho (sem unidade, 1 = 1 mm; máximo do PDF: 5 m).
     pub const AUTO: Papel = Papel { largura_mm: -1.0, altura_mm: -1.0 };
 
-    /// `A4`…`A0`, `2A0`, `4A0`, `8A0`, `16A0` ou `FOLHA` (sem diferenciar maiúscula).
+    /// `A4`…`A0`, `2A0`, `4A0`, `8A0`, `16A0` ou `FOLHA`/`AUTO` (o papel da própria folha; sem diferenciar maiúscula).
     pub fn de_nome(nome: &str) -> Option<Self> {
         match nome.trim().to_ascii_uppercase().as_str() {
             "A4" => Some(Self::A4),
@@ -60,8 +58,7 @@ impl Papel {
             "4A0" => Some(Self::A4A0),
             "8A0" => Some(Self::A8A0),
             "16A0" => Some(Self::A16A0),
-            "FOLHA" => Some(Self::DA_FOLHA),
-            "AUTO" => Some(Self::AUTO),
+            "FOLHA" | "AUTO" => Some(Self::AUTO),
             _ => None,
         }
     }
@@ -550,25 +547,19 @@ fn pagina(doc: &Documento, janela: Caixa, op: &Opcoes) -> Result<Pagina, String>
     if largura_u <= 0.0 || altura_u <= 0.0 {
         return Err("folha sem tamanho".into());
     }
-    // `auto`: o papel da folha inserida que tem essa janela (mm de papel reais); sem folha inserida, vale o tamanho da folha
-    let da_folha = if op.papel == Papel::AUTO {
+    if op.papel == Papel::AUTO {
+        // O papel da folha inserida que tem essa janela (mm de papel reais); sem folha inserida, o tamanho real da janela.
         let perto = |a: f64, b: f64| (a - b).abs() <= 1e-6 * (1.0 + a.abs());
-        match doc.folhas_inseridas().iter().find(|f| perto(f.min.x, janela.0.x) && perto(f.min.y, janela.0.y) && perto(f.max.x, janela.1.x) && perto(f.max.y, janela.1.y)) {
-            Some(f) => {
-                let (w, h) = (f.largura_mm * PT_POR_MM, f.altura_mm * PT_POR_MM);
-                let vista = Vista { centro: Ponto::novo((janela.0.x + janela.1.x) / 2.0, (janela.0.y + janela.1.y) / 2.0), escala: (w / largura_u).min(h / altura_u), largura: w, altura: h, rotacao_x: 0.0, rotacao_z: 0.0 };
-                let (c, usadas) = por_camadas(doc, &vista, h, op.modo_papel)?;
-                return Ok((w, h, c, usadas));
+        let inserida = doc.folhas_inseridas().into_iter().find(|f| perto(f.min.x, janela.0.x) && perto(f.min.y, janela.0.y) && perto(f.max.x, janela.1.x) && perto(f.max.y, janela.1.y));
+        let (w, h) = match inserida {
+            Some(f) => (f.largura_mm * PT_POR_MM, f.altura_mm * PT_POR_MM),
+            None => {
+                let pt = doc.unidade().map_or(1.0, |u| u.em_milimetros()) * PT_POR_MM;
+                let f = (14400.0 / pt / largura_u.max(altura_u)).min(1.0);
+                (largura_u * f * pt, altura_u * f * pt)
             }
-            None => true,
-        }
-    } else {
-        op.papel == Papel::DA_FOLHA
-    };
-    if da_folha {
-        let f = (14400.0 / PT_POR_MM / largura_u.max(altura_u)).min(1.0);
-        let (w, h) = (largura_u * f * PT_POR_MM, altura_u * f * PT_POR_MM);
-        let vista = Vista { centro: Ponto::novo((janela.0.x + janela.1.x) / 2.0, (janela.0.y + janela.1.y) / 2.0), escala: w / largura_u, largura: w, altura: h, rotacao_x: 0.0, rotacao_z: 0.0 };
+        };
+        let vista = Vista { centro: Ponto::novo((janela.0.x + janela.1.x) / 2.0, (janela.0.y + janela.1.y) / 2.0), escala: (w / largura_u).min(h / altura_u), largura: w, altura: h, rotacao_x: 0.0, rotacao_z: 0.0 };
         let (c, usadas) = por_camadas(doc, &vista, h, op.modo_papel)?;
         return Ok((w, h, c, usadas));
     }

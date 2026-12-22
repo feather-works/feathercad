@@ -135,8 +135,8 @@ inserção nem o número do carimbo. Em 01/10 as A1 (fileira de baixo) saíram i
 - ☑ (01/10) Ordem = número do campo `folha` do carimbo (`05/12` → 5; vazio = ordem de criação), depois os
   retângulos da camada `FOLHA` por posição (`pdf.rs::folhas` + `numero_da_folha`; testes em `tests/pdf.rs`).
   Vale para o app (Exportar PDF) e para o `cad_pdf`. Falta: `cad_folha listar` devolver o índice de PDF.
-- `papel: "auto"` → cada página no papel da própria folha (A0 e A1 no mesmo arquivo). O `FOLHA` atual
-  (1 unidade = 1 mm) gera página errada em desenho em metros: usar o papel e a escala do bloco `FOLHA-n`.
+- `papel: "auto"` → cada página no papel da própria folha (A0 e A1 no mesmo arquivo). ☑ (21/12)
+  `FOLHA` passou a ser o mesmo que `auto`: em desenho em metros gerava página de 42 x 30 mm.
 
 ☐ **1.6 Hachura no DXF** — gravar HATCH de verdade (exige DXF R2000+, item 3 da fila do
 `CLAUDE.md`). Até lá a decomposição atual segue.
