@@ -41,8 +41,8 @@ pub struct Inicio {
     pub projetos: Vec<String>,
     pub da_pasta: Vec<ItemDeArquivo>,
     pub erro: Option<String>,
-    /// Miniaturas já feitas (`None` = sem o que mostrar) e as pedidas.
-    pub miniaturas: HashMap<String, Option<Svg>>,
+    /// Miniaturas já feitas (`None` = sem o que mostrar) e as pedidas, com a data do arquivo de quando foram pedidas.
+    pub miniaturas: HashMap<String, (u64, Option<Svg>)>,
 }
 
 impl Inicio {
@@ -73,13 +73,19 @@ impl Inicio {
         }
     }
 
-    /// As miniaturas que faltam (para o app pedir em segundo plano), marcadas como pedidas.
+    /// As miniaturas que faltam ou são de antes da última gravação do arquivo (para o app pedir em segundo plano),
+    /// marcadas como pedidas. A velha fica na tela até a nova chegar.
     pub fn faltando(&mut self) -> Vec<String> {
-        let faltam: Vec<String> = self.itens().iter().map(|(i, _)| i.caminho.clone()).filter(|c| !self.miniaturas.contains_key(c)).collect();
-        for c in &faltam {
-            self.miniaturas.insert(c.clone(), None);
+        let faltam: Vec<(String, u64)> = self
+            .itens()
+            .iter()
+            .filter(|(i, _)| self.miniaturas.get(&i.caminho).is_none_or(|(quando, _)| *quando != i.modificado_ms))
+            .map(|(i, _)| (i.caminho.clone(), i.modificado_ms))
+            .collect();
+        for (c, quando) in &faltam {
+            self.miniaturas.entry(c.clone()).or_default().0 = *quando;
         }
-        faltam
+        faltam.into_iter().map(|(c, _)| c).collect()
     }
 
     pub fn view<'a, M: Clone + 'static>(&'a self, visao: &'a str, f: impl Fn(MsgInicio) -> M + Copy + 'a, novo: M, abrir: M, aviso: Option<&'a str>) -> Element<'a, M> {
@@ -210,7 +216,7 @@ impl Inicio {
             .iter()
             .map(|(i, em)| {
                 let imagem: Element<'a, M> = match self.miniaturas.get(&i.caminho) {
-                    Some(Some(s)) => svg(s.clone()).width(Length::FILL).height(100).into(),
+                    Some((_, Some(s))) => svg(s.clone()).width(Length::FILL).height(100).into(),
                     _ => text("╱").size(38).color(COR_AZUL_ACENTO()).into(),
                 };
                 let sob = self.sobre.as_deref() == Some(i.caminho.as_str());

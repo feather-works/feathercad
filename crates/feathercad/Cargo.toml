@@ -9,7 +9,7 @@ description = "FeatherCAD: CAD 2D em Rust (interface no pelicano)"
 # o desenho vem do `quadro` binário (FCQ1), decodificado em `quadro.rs`.
 [dependencies]
 pelicano = "0.1.34"
-feather-ui = { git = "https://github.com/feather-works/feather-ui.git", tag = "v0.3.16" }
+feather-ui = { git = "https://github.com/feather-works/feather-ui.git", tag = "v0.3.21" }
 feathercad-core = { path = "../feathercad-core" }
 feathercad-io = { path = "../feathercad-io" }
 feathercad-ponte = { path = "../feathercad-ponte" }

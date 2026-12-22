@@ -26,7 +26,7 @@ pub struct Doc {
     pub cena: Cena,
     /// A vista, o fundo e o tema com que a cena foi feita: iguais = o motor pode responder "nada mudou".
     feito_com: Option<(Vista, String, bool)>,
-    pub arrastados: Option<Cena>,
+    pub arrastados: Option<Arrastados>,
     pub cursor: Option<Cursor>,
     pub mouse: Option<Point>,
     pub zoom: String,
@@ -55,6 +55,17 @@ pub struct Doc {
     /// Arrastando a vista, o quadro sai no máximo a cada `QUADRO_DO_ARRASTO`; o que ficou para trás sai em `em_dia`.
     pub pan_pendente: bool,
     ultimo_quadro_do_pan: Option<Instant>,
+}
+
+/// Os objetos presos ao cursor, montados uma vez por arrasto: cada movimento do mouse só muda o `desvio`.
+pub struct Arrastados {
+    pub cena: Cena,
+    /// Quanto o cursor andou (em pixels, já com snap e orto) desde que a cena foi montada.
+    pub desvio: Point,
+    /// O cursor de quando foi montada.
+    origem: Point,
+    /// Vista, versão do desenho, seleção e tema: se mudarem, monta de novo.
+    feito_com: (Vista, u64, u64, bool),
 }
 
 /// O que o botão direito pediu: abrir o menu em `canto` (posição na janela).
@@ -173,12 +184,25 @@ impl Doc {
     pub fn mover_cursor(&mut self) {
         let Some(m) = self.mouse else { return };
         self.cursor = self.motor.cursor(&self.vista, m.x, m.y);
-        self.arrastados = None;
-        if self.pegou.is_some() {
-            if let Ok(Some(q)) = self.motor.quadro_arrasto(&self.vista, m.x, m.y, self.claro).and_then(|b| quadro::ler(&b)) {
-                self.arrastados = Some(Cena::nova(q, "nada", self.tamanho(), &self.vista));
+        let origem = match (&self.cursor, self.pegou) {
+            (Some(c), Some(_)) => Point::new(c.x, c.y),
+            _ => {
+                self.arrastados = None;
+                return;
             }
+        };
+        let feito_com = (self.vista, self.estado.versao, self.estado.selecao_rev, self.claro);
+        // Com a vista girada, um snap em outra altura anda na tela o que os objetos não andam: monta sempre.
+        let de_cima = self.vista.rotacao_x == 0.0 && self.vista.rotacao_z == 0.0;
+        if let Some(a) = self.arrastados.as_mut().filter(|a| de_cima && a.feito_com == feito_com) {
+            a.desvio = Point::new(origem.x - a.origem.x, origem.y - a.origem.y);
+            return;
         }
+        let q = self.motor.quadro_arrasto(&self.vista, m.x, m.y, self.claro).and_then(|b| quadro::ler(&b));
+        self.arrastados = q.ok().flatten().map(|q| {
+            let cena = Cena::nova(q, "nada", self.tamanho(), &self.vista);
+            Arrastados { cena, desvio: Point::new(0.0, 0.0), origem, feito_com }
+        });
     }
 
     pub fn vista_mudou(&mut self, v: Result<Vista, String>) {
@@ -338,5 +362,54 @@ impl Doc {
             Ok(e) => self.aplicar(e),
             Err(e) => self.erro = Some(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    /// Um desenho aberto do DXF, com tudo selecionado e preso ao cursor em `p`.
+    fn arrastando(entidades: &str, p: Point) -> Doc {
+        let mut d = Doc::novo(json!({}), &crate::config::Config::default(), String::new(), false);
+        let dxf = format!("0\nSECTION\n2\nENTITIES\n{entidades}0\nENDSEC\n0\nEOF\n");
+        d.motor.ponte.chamar("documento_abrir", dxf.as_bytes()).unwrap();
+        d.invalidar();
+        for canto in [-20_000.0, 20_000.0] {
+            let e = d.motor.mouse("clique", &d.vista, canto, canto, false).unwrap();
+            d.aplicar(e);
+        }
+        d.mouse = Some(p);
+        d.apertar(MouseButton::Left, p, p, false);
+        d
+    }
+
+    #[test]
+    fn arrastar_so_translada_a_cena_montada_no_comeco() {
+        // A tela mostra x de -400 a 400: o texto e a hachura começam fora dela.
+        let ent = "0\nLINE\n8\n0\n10\n0\n20\n0\n11\n100\n21\n50\n0\nTEXT\n8\n0\n10\n900\n20\n0\n40\n20\n1\nlonge\n\
+0\nHATCH\n8\n0\n2\nSOLID\n70\n1\n91\n1\n92\n2\n72\n0\n73\n1\n93\n3\n10\n900\n20\n0\n10\n950\n20\n0\n10\n950\n20\n50\n";
+        let inicio = Point::new(450.0, 275.0);
+        let mut d = arrastando(ent, inicio);
+        assert!(d.pegou.is_some());
+        let ler = |d: &mut Doc, p: Point| quadro::ler(&d.motor.quadro_arrasto(&d.vista, p.x, p.y, false).unwrap()).unwrap().unwrap();
+        d.area(EventoArea::Mover(inicio));
+        let (q0, origem) = (ler(&mut d, inicio), d.arrastados.as_ref().unwrap().origem);
+        assert_eq!((q0.segmentos.len(), q0.textos.len(), q0.preenchimentos.len()), (1, 1, 1), "o que está fora da tela vai junto");
+        let fim = Point::new(133.0, 390.0);
+        d.area(EventoArea::Mover(fim));
+        let q = ler(&mut d, fim);
+        let a = d.arrastados.as_ref().unwrap();
+        assert_eq!(a.origem, origem, "a mesma cena");
+        let perto = |antes: f32, agora: f32, desvio: f32| assert!((antes + desvio - agora).abs() < 0.01, "{antes} + {desvio} != {agora}");
+        perto(q0.segmentos[0].0[0], q.segmentos[0].0[0], a.desvio.x);
+        perto(q0.segmentos[0].0[1], q.segmentos[0].0[1], a.desvio.y);
+        perto(q0.textos[0].x, q.textos[0].x, a.desvio.x);
+        perto(q0.preenchimentos[0].lacos[0][0].1, q.preenchimentos[0].lacos[0][0].1, a.desvio.y);
+        // Mudou o zoom no meio do arrasto: a cena é outra.
+        d.zoom_em(fim.x, fim.y, 2.0);
+        assert_eq!(d.arrastados.as_ref().unwrap().desvio, Point::new(0.0, 0.0));
+        d.soltar(MouseButton::Left, fim);
+        assert!(d.arrastados.is_none());
     }
 }

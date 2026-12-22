@@ -826,9 +826,10 @@ pub fn montar_arrastando(doc: &Documento, vista: &Vista, versao_conhecida: Optio
 }
 
 /// Só os objetos `selecao`, movidos de `(dx, dy)`, na cor de seleção e sem fundo: a camada do arrasto ao vivo.
-/// Sempre é um quadro novo (a versão não importa: muda a cada movimento do mouse).
+/// Sempre é um quadro novo. Sem recorte pela janela: a tela reaproveita este quadro transladado até soltar, e o que
+/// começou fora pode entrar.
 pub fn montar_deslocado(doc: &Documento, vista: &Vista, fundo_claro: bool, selecao: &BTreeSet<Id>, dx: f64, dy: f64) -> Vec<u8> {
-    let ctx = Contexto { doc, vista, area: area_de_corte(vista), tolerancia: TOLERANCIA_DO_ARCO_PX / vista.escala, fundo_claro, simplificar: true };
+    let ctx = Contexto { doc, vista, area: PLANO_TODO, tolerancia: TOLERANCIA_DO_ARCO_PX / vista.escala, fundo_claro, simplificar: true };
     let mut dentro = Saida::default();
     let raiz = Nivel { t: Transf::mover(dx, dy), herdada: None, profundidade: 0, destaque: false };
     for e in doc.entidades().iter().filter(|e| selecao.contains(&e.id)) {

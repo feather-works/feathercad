@@ -38,6 +38,7 @@ pub enum MsgConfig {
     Testado(Result<usize, String>),
     Monitor,
     Fps(bool),
+    Opiniao,
     Fechar,
 }
 
@@ -52,6 +53,7 @@ pub enum Pedido {
     Copiar(String),
     Testar,
     Monitor,
+    Opiniao,
 }
 
 pub struct Configuracoes {
@@ -174,6 +176,7 @@ impl Configuracoes {
                 return Pedido::Nada;
             }
             MsgConfig::Monitor => return Pedido::Monitor,
+            MsgConfig::Opiniao => return Pedido::Opiniao,
             MsgConfig::Fps(v) => c.fps = v,
         }
         Pedido::Mudou
@@ -315,6 +318,7 @@ fn sobre<'a, M: Clone + 'static>(c: &'a Config, f: impl Fn(MsgConfig) -> M + Cop
     column![
         text(format!("FeatherCAD {}", env!("CARGO_PKG_VERSION"))).size(15).font(Font::SEMIBOLD),
         text(t("config.sobre.texto")).size(12),
+        item("config.sobre.opiniao", "config.sobre.opiniaoDica", dialogo::botao_secundario(t("config.sobre.enviarOpiniao"), Some(f(MsgConfig::Opiniao)))),
         item("config.sobre.monitor", "config.sobre.monitorDica", dialogo::botao_secundario(t("config.sobre.abrirMonitor"), Some(f(MsgConfig::Monitor)))),
         item("config.sobre.fps.rotulo", "config.sobre.fps.dica", checkbox("", c.fps).on_toggle(move |v| f(MsgConfig::Fps(v))).into()),
     ]

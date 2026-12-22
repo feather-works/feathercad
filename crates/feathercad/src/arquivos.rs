@@ -140,6 +140,19 @@ fn partes_utc(ms: u64) -> (i64, i64, i64, i64, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m, d, resto / 3600, resto % 3600 / 60)
 }
 
+/// Abre o endereço (`https:` ou `mailto:`) no programa do sistema, como um argumento só, sem shell (no Windows, o
+/// `cmd /c start` cortaria no `&`). Espera o abridor: `false` = nada abriu.
+pub fn abrir_endereco(url: &str) -> bool {
+    #[cfg(windows)]
+    let r = std::process::Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(url).status();
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(url).status();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(url).status();
+    // xdg-open: 3 é "sem programa para isso" e 4 é "não abriu"; outro número pode ser do próprio navegador ao fechar.
+    r.is_ok_and(|s| !matches!(s.code(), Some(3 | 4)))
+}
+
 pub fn formato_do_caminho(caminho: &Path) -> Option<Formato> {
     caminho.extension().and_then(|e| e.to_str()).and_then(Formato::da_extensao)
 }
@@ -240,7 +253,7 @@ pub fn pasta_de_teste() -> PathBuf {
     static PASTA: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     PASTA
         .get_or_init(|| {
-            let pasta = std::env::temp_dir().join("feathercad_testes");
+            let pasta = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/target/testes"));
             let _ = std::fs::remove_dir_all(&pasta); // o que sobrou da rodada anterior
             std::fs::create_dir_all(&pasta).unwrap();
             std::env::set_var("XDG_DATA_HOME", &pasta);
