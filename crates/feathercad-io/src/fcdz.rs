@@ -7,13 +7,14 @@
 use std::io::{Cursor, Read, Write};
 
 use feathercad_core::documento::{AlinhaH, AlinhaV, Bloco, Camada, Documento, Espaco, Geometria, InfoLayout, LinhaDePadrao, NovaEntidade, Propriedades, TipoLinha, Unidade};
+use feathercad_core::sessao::Mensagem;
 use feathercad_core::geom::{Ponto, Vertice};
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 
 use crate::Aberto;
 
-const VERSAO: u32 = 1;
+const VERSAO: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct Manifesto {
@@ -163,7 +164,7 @@ pub fn gravar(doc: &Documento) -> Result<Vec<u8>, String> {
     if !finito {
         return Err(erro(&"há coordenada que não é número (NaN ou infinito)"));
     }
-    let manifesto = serde_json::to_vec_pretty(&Manifesto { aplicativo: "feathercad".into(), formato: VERSAO }).map_err(|e| erro(&e))?;
+    let manifesto = serde_json::to_vec_pretty(&Manifesto { aplicativo: "feathercad".into(), formato: if doc.papel_de_fabrica() { 1 } else { VERSAO } }).map_err(|e| erro(&e))?;
     let desenho = serde_json::to_vec(&para_json(doc)).map_err(|e| erro(&e))?;
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let opcoes = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -200,8 +201,12 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
     let blocos = d.blocos.into_iter().map(|b| Bloco { nome: b.nome, base: b.base, entidades: b.entidades.into_iter().map(nova).collect() }).collect();
     let entidades = d.entidades.into_iter().map(nova).collect();
     let mut doc = Documento::de_partes_com_blocos(camadas, d.camada_atual, blocos, entidades).com_unidade(d.unidade.as_deref().and_then(Unidade::de_nome));
+    let mut avisos = Vec::new();
     if let Some(layouts) = d.layouts {
-        *doc.layouts_mut() = layouts;
+        let vieram = doc.receber_layouts(layouts, manifesto.formato < 2);
+        if vieram > 0 {
+            avisos.push(Mensagem::nova("aviso.papelNoModelo").com("n", &vieram.to_string()));
+        }
     }
-    Ok(Aberto { doc, avisos: Vec::new(), versao_dxf: None })
+    Ok(Aberto { doc, avisos, versao_dxf: None })
 }

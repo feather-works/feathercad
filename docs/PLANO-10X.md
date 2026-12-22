@@ -92,7 +92,7 @@ de o DXF fechar.
 Pedido original (29/09): "todo projeto tem que estar numa **folha** (moldura, carimbo, escala)" e o app deve ter **layout/espaço do papel como o
 AutoCAD**, com exportar PDF e imagem. Isto estava só na memória; vira item de plano.
 
-**Feito em 22/12/2026:** (1). Detalhes no `CLAUDE.md`, "Espaço do papel".
+**Feito em 22/12/2026:** (1), (2) e (3). Detalhes no `CLAUDE.md`, "Espaço do papel".
 
 Ordem: (1) `quadro` desenha a viewport (recorta o modelo pela moldura e aplica `escala_modelo`/`centro_modelo`), (2) `.fcdz` guarda layouts e viewports,
 (3) PDF exporta um layout por página, (4) viewport editável (mover, redimensionar, escala travada, camadas congeladas por viewport), (5) MSPACE/PSPACE,
@@ -151,7 +151,7 @@ hachura, bloco, grupo, igualar propriedades/camada, medir, contar iguais (MCP), 
 | **Blocos** | editor de bloco, atributos (ATTDEF/ATTEDIT), blocos dinâmicos, XREF, WBLOCK |
 | **Camadas** | isolar/desisolar, apagar/mesclar, estados de camada, filtros por propriedade, "andar" pelas camadas |
 | **Seleção** | QSELECT, selecionar semelhantes, filtro, isolar objetos, ciclar sobreposição |
-| **Arquivo** | PURGE, AUDIT/RECOVER, ~~autosave e recuperação~~ (feito em 21/12/2026, `recuperacao.rs`), plot preview, publicar vários layouts em um PDF, importar PDF |
+| **Arquivo** | PURGE, AUDIT/RECOVER, ~~autosave e recuperação~~ (feito em 21/12/2026, `recuperacao.rs`), plot preview, ~~publicar vários layouts em um PDF~~ (feito em 22/12/2026), importar PDF |
 | **Consulta** | lista de propriedades (LIST), área/perímetro de vários objetos, MASSPROP, localizar e substituir texto, corretor ortográfico |
 
 ## 10. Ferramentas novas — o que nem o AutoCAD nem o CADCraft têm (ideias)

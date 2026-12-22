@@ -162,7 +162,7 @@ impl NaTela {
 }
 
 #[cfg(test)]
-mod testes {
+pub mod testes {
     use super::*;
     use crate::area::EventoArea;
     use pelicano::MouseButton;

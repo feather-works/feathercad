@@ -7,10 +7,11 @@
 //!
 //! Uma **folha** é um retângulo fechado na camada `FOLHA`; cada folha (que não está dentro de outra) vira uma
 //! página, na ordem da esquerda para a direita. Sem folhas, sai uma página com o desenho inteiro.
+//! Um **layout** (espaço do papel) sai com [`exportar_layouts`], no papel dele e em tamanho real.
 //! No modo papel as cores claras (feitas para o fundo escuro da tela) viram preto, e os preenchimentos escuros
 //! clareiam, para o texto continuar legível no papel.
 
-use feathercad_core::documento::{AlinhaH, AlinhaV, Documento, Espaco, Geometria, PROFUNDIDADE_MAXIMA};
+use feathercad_core::documento::{AlinhaH, AlinhaV, Documento, Espaco, Geometria, InfoLayout, PROFUNDIDADE_MAXIMA};
 use feathercad_core::geom::{Ponto, Transf};
 use feathercad_core::quadro;
 use feathercad_core::vista::Vista;
@@ -621,10 +622,49 @@ pub fn exportar(doc: &Documento, paginas: &[Caixa], op: &Opcoes) -> Result<Vec<u
     if paginas.is_empty() {
         return Err("não há o que exportar: o desenho está vazio".into());
     }
-    let mut corpos = Vec::with_capacity(paginas.len());
-    for p in paginas {
-        corpos.push(pagina(doc, *p, op)?);
+    let corpos = paginas.iter().map(|p| pagina(doc, *p, op)).collect::<Result<Vec<_>, _>>()?;
+    montar_pdf(doc, &corpos)
+}
+
+/// Um layout no papel dele, em tamanho real: o Modelo por cada viewport, recortado na moldura, e o papel por cima. A
+/// moldura da viewport é só da tela, não sai.
+fn pagina_do_layout(doc: &Documento, l: &InfoLayout, modo_papel: bool) -> Result<Pagina, String> {
+    let (w, h) = (l.largura_mm * PT_POR_MM, l.altura_mm * PT_POR_MM);
+    let papel = Vista { centro: Ponto::novo(l.largura_mm / 2.0, l.altura_mm / 2.0), escala: PT_POR_MM, largura: w, altura: h, rotacao_x: 0.0, rotacao_z: 0.0 };
+    let (mut o, mut usadas) = (Vec::new(), Vec::new());
+    for v in &l.viewports {
+        let (min, max) = v.caixa();
+        let vista = doc.vista_da_viewport(v, &papel);
+        let do_modelo = |p: Ponto| {
+            let (x, y) = papel.para_tela(p);
+            vista.para_mundo(x, y)
+        };
+        let (c, camadas) = por_camadas(doc, &vista, h, modo_papel, (&Espaco::Modelo, (do_modelo(min), do_modelo(max))))?;
+        let [x, y, lado_x, lado_y] = [min.x, min.y, max.x - min.x, max.y - min.y].map(|mm| n(mm * PT_POR_MM));
+        o.extend(format!("q {x} {y} {lado_x} {lado_y} re W n\n").bytes());
+        o.extend(c);
+        o.extend(b"Q\n");
+        usadas.extend(camadas);
     }
+    let (c, camadas) = por_camadas(doc, &papel, h, modo_papel, (&Espaco::Layout(l.nome.clone()), l.caixa()))?;
+    o.extend(c);
+    usadas.extend(camadas);
+    usadas.sort_unstable();
+    usadas.dedup();
+    Ok((w, h, o, usadas))
+}
+
+/// O PDF com uma página por layout de `nomes`, na ordem dada, cada uma no papel e na escala dele.
+pub fn exportar_layouts(doc: &Documento, nomes: &[String], modo_papel: bool) -> Result<Vec<u8>, String> {
+    if nomes.is_empty() {
+        return Err("nenhum layout escolhido".into());
+    }
+    let paginas = nomes.iter().map(|nome| pagina_do_layout(doc, doc.layout(nome).ok_or_else(|| format!("o layout `{nome}` não existe"))?, modo_papel)).collect::<Result<Vec<_>, _>>()?;
+    montar_pdf(doc, &paginas)
+}
+
+/// O arquivo com as páginas já desenhadas.
+fn montar_pdf(doc: &Documento, corpos: &[Pagina]) -> Result<Vec<u8>, String> {
     let mut pdf: Vec<u8> = Vec::new();
     let mut posicoes: Vec<usize> = Vec::new();
     pdf.extend(b"%PDF-1.5\n%\xE2\xE3\xCF\xD3\n");

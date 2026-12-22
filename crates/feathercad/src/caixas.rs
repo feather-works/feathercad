@@ -71,7 +71,8 @@ pub enum Caixa {
     FolhaEscala { folhas: Folhas, rotulos: Vec<String>, indice: usize, escala: Option<f64>, rotulos_escala: Vec<String> },
     Carimbo { folhas: Folhas, rotulos: Vec<String>, indice: usize, campos: Value },
     /// `perdas`: o que o PDF não mostra (imagens, textos com letra que a fonte do PDF não tem).
-    Exportar { perdas: (usize, usize), paginas: usize, papel: usize, papeis: Vec<String>, orientacao: String, orientacoes: Vec<String>, cores: bool, escolhidas: Vec<bool> },
+    /// `do_papel`: exporta os `layouts` marcados, cada um no papel dele, em vez das folhas do Modelo.
+    Exportar { fontes: [String; 2], do_papel: bool, layouts: Vec<(String, bool)>, perdas: (usize, usize), paginas: usize, papel: usize, papeis: Vec<String>, orientacao: String, orientacoes: Vec<String>, cores: bool, escolhidas: Vec<bool> },
 }
 
 #[derive(Debug, Clone)]
@@ -89,6 +90,7 @@ pub enum MsgCaixa {
     Divisoria(bool),
     Cobrir(bool),
     Cores(bool),
+    Fonte(String),
     Pagina(usize, bool),
     Todas(bool),
     Aplicar,
@@ -164,7 +166,11 @@ impl Caixa {
         let paginas = doc.motor.json::<usize>("documento_folhas", Value::Null)?;
         // Com folha inserida, o papel é o dela: noutro papel o PDF encolhe e a escala do carimbo deixa de valer.
         let padrao = if Self::folhas(doc)?.folhas.is_empty() { "A3" } else { "AUTO" };
+        let aba = doc.estado.aba.as_deref();
         Ok(Caixa::Exportar {
+            fontes: [t("exportar.doModelo"), t("exportar.dosLayouts")],
+            do_papel: aba.is_some(),
+            layouts: doc.estado.layouts.iter().map(|l| (l.nome.clone(), aba.is_none_or(|a| a == l.nome))).collect(),
             perdas: doc.motor.json("pdf_perdas", Value::Null)?,
             paginas,
             papel: PAPEIS_PDF.iter().position(|p| *p == padrao).unwrap_or(0),
@@ -284,11 +290,18 @@ impl Caixa {
     }
 
     fn update_exportar(&mut self, msg: MsgCaixa, d: &mut Doc) -> Saida {
-        let Caixa::Exportar { papel, papeis, orientacao, orientacoes, cores, escolhidas, .. } = self else { return Saida::Nada };
+        let Caixa::Exportar { fontes, do_papel, layouts, papel, papeis, orientacao, orientacoes, cores, escolhidas, .. } = self else { return Saida::Nada };
         match msg {
             MsgCaixa::Papel(p) => *papel = papeis.iter().position(|x| *x == p).unwrap_or(*papel),
             MsgCaixa::Orientacao(o) => *orientacao = orientacoes.iter().position(|x| *x == o).map_or("automatica", |i| ORIENTACOES[i]).to_string(),
             MsgCaixa::Cores(v) => *cores = v,
+            MsgCaixa::Fonte(f) => *do_papel = f == fontes[1],
+            MsgCaixa::Pagina(i, v) if *do_papel => {
+                if let Some(l) = layouts.get_mut(i) {
+                    l.1 = v;
+                }
+            }
+            MsgCaixa::Todas(v) if *do_papel => layouts.iter_mut().for_each(|l| l.1 = v),
             MsgCaixa::Pagina(i, v) => {
                 if let Some(e) = escolhidas.get_mut(i) {
                     *e = v;
@@ -297,7 +310,9 @@ impl Caixa {
             MsgCaixa::Todas(v) => escolhidas.iter_mut().for_each(|e| *e = v),
             MsgCaixa::Aplicar => {
                 let mut p = json!({ "papel": PAPEIS_PDF[*papel], "orientacao": orientacao, "cores": cores });
-                if !escolhidas.is_empty() {
+                if *do_papel {
+                    p["layouts"] = json!(layouts.iter().filter(|l| l.1).map(|l| &l.0).collect::<Vec<_>>());
+                } else if !escolhidas.is_empty() {
                     p["folhas"] = json!(escolhidas.iter().enumerate().filter(|(_, e)| **e).map(|(i, _)| i).collect::<Vec<_>>());
                 }
                 return match d.motor.ponte.chamar("documento_exportar_pdf", p.to_string().as_bytes()) {
@@ -426,42 +441,54 @@ impl Caixa {
                     .secundario(t("folha.carimbo.cancelar"), Some(fechar.clone()))
                     .primario(t("folha.carimbo.salvar"), (!folhas.folhas.is_empty()).then(|| f(MsgCaixa::Aplicar)))
             }
-            Caixa::Exportar { perdas, paginas, papel, papeis, orientacao, orientacoes, cores, escolhidas } => {
-                let ori = ORIENTACOES.iter().position(|o| o == orientacao).map(|i| orientacoes[i].clone());
-                let mut corpo = column![
-                    text(t("exportar.corpo")).size(12),
-                    row![
-                        campo(t("exportar.papel"), pick_list(papeis, papeis.get(*papel).cloned(), move |s| f(MsgCaixa::Papel(s))).width(Length::FILL).into()),
-                        // No papel da própria folha não há o que girar.
-                        if PAPEIS_PDF[*papel] == "AUTO" { pelicano::horizontal_space().into() } else { campo(t("exportar.orientacao"), pick_list(orientacoes, ori, move |s| f(MsgCaixa::Orientacao(s))).width(Length::FILL).into()) },
-                    ]
-                    .spacing(10),
-                ]
-                .spacing(10);
-                for (chave, n) in [("exportar.semImagem", perdas.0), ("exportar.semLetra", perdas.1)] {
-                    if n > 0 {
-                        corpo = corpo.push(dialogo::aviso("alert-triangle", tv(chave, &[("n", &n.to_string())])));
-                    }
-                }
-                if *paginas == 0 {
-                    corpo = corpo.push(text(t("exportar.semFolhas")).size(12).color(COR_TEXTO_MUTED()));
-                } else {
-                    let todas = row![
-                        text(t("exportar.folhas")).size(12).font(Font::SEMIBOLD),
-                        button(text(t("exportar.todas")).size(11)).style(estilo_botao_pequeno(false)).on_press(f(MsgCaixa::Todas(true))),
-                        button(text(t("exportar.nenhuma")).size(11)).style(estilo_botao_pequeno(false)).on_press(f(MsgCaixa::Todas(false))),
-                    ]
-                    .spacing(8)
-                    .align(Align::Center);
-                    let lista = row(escolhidas.iter().enumerate().map(|(i, e)| checkbox(tv("exportar.folha", &[("n", &(i + 1).to_string())]), *e).on_toggle(move |v| f(MsgCaixa::Pagina(i, v))).into())).spacing(12);
-                    corpo = corpo.push(todas).push(pelicano::scrollable(lista).direction(pelicano::Direction::Horizontal).height(34));
-                }
-                corpo = corpo.push(checkbox(t("exportar.cores"), *cores).on_toggle(move |v| f(MsgCaixa::Cores(v))));
-                let alguma = *paginas == 0 || escolhidas.iter().any(|e| *e);
-                Dialogo::new(t("exportar.titulo"), corpo).largura(560.0).secundario(t("exportar.cancelar"), Some(fechar.clone())).primario(t("exportar.exportar"), alguma.then(|| f(MsgCaixa::Aplicar)))
-            }
+            Caixa::Exportar { .. } => self.dialogo_exportar(f),
             _ => Dialogo::new(String::new(), text("")),
         }
+    }
+}
+
+impl Caixa {
+    fn dialogo_exportar<'a, M: Clone + 'static>(&'a self, f: impl Fn(MsgCaixa) -> M + Copy + 'a) -> Dialogo<'a, M> {
+        let Caixa::Exportar { fontes, do_papel, layouts, perdas, paginas, papel, papeis, orientacao, orientacoes, cores, escolhidas } = self else { return Dialogo::new(String::new(), text("")) };
+        let ori = ORIENTACOES.iter().position(|o| o == orientacao).map(|i| orientacoes[i].clone());
+        let mut corpo = column![text(t("exportar.corpo")).size(12)].spacing(10);
+        if !layouts.is_empty() {
+            corpo = corpo.push(campo(t("exportar.fonte"), pick_list(fontes, Some(fontes[usize::from(*do_papel)].clone()), move |s| f(MsgCaixa::Fonte(s))).width(Length::FILL).into()));
+        }
+        if *do_papel {
+            corpo = corpo.push(text(t("exportar.papelDoLayout")).size(12).color(COR_TEXTO_MUTED()));
+        } else {
+            corpo = corpo.push(
+                row![
+                    campo(t("exportar.papel"), pick_list(papeis, papeis.get(*papel).cloned(), move |s| f(MsgCaixa::Papel(s))).width(Length::FILL).into()),
+                    // No papel da própria folha não há o que girar.
+                    if PAPEIS_PDF[*papel] == "AUTO" { pelicano::horizontal_space().into() } else { campo(t("exportar.orientacao"), pick_list(orientacoes, ori, move |s| f(MsgCaixa::Orientacao(s))).width(Length::FILL).into()) },
+                ]
+                .spacing(10),
+            );
+        }
+        for (chave, n) in [("exportar.semImagem", perdas.0), ("exportar.semLetra", perdas.1)] {
+            if n > 0 {
+                corpo = corpo.push(dialogo::aviso("alert-triangle", tv(chave, &[("n", &n.to_string())])));
+            }
+        }
+        let marcas: Vec<(String, bool)> = if *do_papel { layouts.clone() } else { escolhidas.iter().enumerate().map(|(i, e)| (tv("exportar.folha", &[("n", &(i + 1).to_string())]), *e)).collect() };
+        if marcas.is_empty() {
+            corpo = corpo.push(text(t("exportar.semFolhas")).size(12).color(COR_TEXTO_MUTED()));
+        } else {
+            let todas = row![
+                text(t(if *do_papel { "exportar.layouts" } else { "exportar.folhas" })).size(12).font(Font::SEMIBOLD),
+                button(text(t("exportar.todas")).size(11)).style(estilo_botao_pequeno(false)).on_press(f(MsgCaixa::Todas(true))),
+                button(text(t("exportar.nenhuma")).size(11)).style(estilo_botao_pequeno(false)).on_press(f(MsgCaixa::Todas(false))),
+            ]
+            .spacing(8)
+            .align(Align::Center);
+            let lista = row(marcas.iter().enumerate().map(|(i, (nome, e))| checkbox(nome.clone(), *e).on_toggle(move |v| f(MsgCaixa::Pagina(i, v))).into())).spacing(12);
+            corpo = corpo.push(todas).push(pelicano::scrollable(lista).direction(pelicano::Direction::Horizontal).height(34));
+        }
+        corpo = corpo.push(checkbox(t("exportar.cores"), *cores).on_toggle(move |v| f(MsgCaixa::Cores(v))));
+        let alguma = (!*do_papel && *paginas == 0) || marcas.iter().any(|(_, e)| *e);
+        Dialogo::new(t("exportar.titulo"), corpo).largura(560.0).secundario(t("exportar.cancelar"), Some(f(MsgCaixa::Fechar))).primario(t("exportar.exportar"), alguma.then(|| f(MsgCaixa::Aplicar)))
     }
 }
 
@@ -502,5 +529,23 @@ mod testes {
         assert!(String::from_utf8_lossy(&pdf).contains("MediaBox [0 0 2383.937 1683.78]"), "a página é a A1");
         c.update(MsgCaixa::Papel("A4".into()), Some(&mut d));
         assert_eq!(papel(&c), "A4");
+    }
+
+    #[test]
+    fn com_um_layout_na_tela_exporta_ele_no_papel_dele_e_todas_da_uma_pagina_por_layout() {
+        let mut d = crate::papel::testes::no_layout();
+        let paginas = |c: &mut Caixa, d: &mut Doc| {
+            let Saida::ExportarPdf(pdf) = c.update(MsgCaixa::Aplicar, Some(d)) else { panic!("não exportou") };
+            String::from_utf8_lossy(&pdf).matches("/MediaBox [0 0 841.89 595.276]").count()
+        };
+        let mut c = Caixa::exportar(&mut d).unwrap();
+        assert_eq!(paginas(&mut c, &mut d), 1, "só o que está na tela, em A4 deitado");
+        c.update(MsgCaixa::Todas(true), Some(&mut d));
+        assert_eq!(paginas(&mut c, &mut d), 2);
+        c.update(MsgCaixa::Fonte(t("exportar.doModelo")), Some(&mut d));
+        c.update(MsgCaixa::Papel("A3".into()), Some(&mut d));
+        assert_eq!(paginas(&mut c, &mut d), 0, "o desenho do Modelo no A3");
+        d.pedir("layout_alternar", json!({ "nome": "modelo" }));
+        assert!(matches!(Caixa::exportar(&mut d).unwrap(), Caixa::Exportar { do_papel: false, .. }));
     }
 }

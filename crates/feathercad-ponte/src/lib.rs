@@ -211,6 +211,9 @@ struct PedidoPdf {
     /// Posições (a partir de 0) das folhas a exportar, na ordem; ausente = todas.
     #[serde(default)]
     folhas: Option<Vec<usize>>,
+    /// Os layouts a exportar, na ordem, cada um no papel dele (aí papel, orientação e folhas não contam).
+    #[serde(default)]
+    layouts: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -904,7 +907,7 @@ impl Ponte {
 
     /// As pegas da seleção que aparecem na tela.
     fn pegas(&self, corpo: &[u8]) -> Result<Vec<u8>, String> {
-        let v = ler::<PedidoVista>("pegas", corpo)?.vista;
+        let v = self.doc.vista_de_trabalho(&ler::<PedidoVista>("pegas", corpo)?.vista);
         let ativa = if self.sessao.escolhendo_objeto() { None } else { self.sessao.base() };
         let na_tela = |(x, y): (f64, f64)| x > -ALCANCE_DA_PEGA_PX && y > -ALCANCE_DA_PEGA_PX && x < v.largura + ALCANCE_DA_PEGA_PX && y < v.altura + ALCANCE_DA_PEGA_PX;
         let pegas = self.sessao.pegas(&self.doc, v.pixels_em_unidades(TRECHO_COM_PEGA_PX));
@@ -1139,6 +1142,9 @@ impl Ponte {
     /// O PDF do documento, uma página por folha (camada `FOLHA`; sem folhas, o desenho inteiro).
     fn documento_exportar_pdf(&mut self, corpo: &[u8]) -> Result<Vec<u8>, String> {
         let p: PedidoPdf = ler("documento_exportar_pdf", corpo)?;
+        if let Some(nomes) = &p.layouts {
+            return feathercad_io::pdf::exportar_layouts(&self.doc, nomes, !p.cores);
+        }
         let papel = feathercad_io::pdf::Papel::de_nome(&p.papel).ok_or_else(|| format!("papel `{}` não existe (A4, A3, A2, A1, A0, 2A0, 4A0, 8A0, 16A0 ou FOLHA)", p.papel))?;
         let orientacao = match &p.orientacao {
             Some(o) => feathercad_io::pdf::Orientacao::de_nome(o).ok_or_else(|| format!("orientação `{o}` não existe (automatica, horizontal ou vertical)"))?,

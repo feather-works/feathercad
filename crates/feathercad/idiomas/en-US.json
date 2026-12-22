@@ -757,7 +757,8 @@
     "corAproximada": "{n} color(s) change to the closest one in the DXF table.",
     "espessuraNaoGravada": "{n} lineweight(s) (layer or object) are left out of the DXF.",
     "hachuraDecomposta": "{n} hatch(es) become loose lines and filled pieces in the DXF.",
-    "nuvemCarregada": "Point cloud loaded: {pontos} points processed, {curvas} contour lines generated."
+    "nuvemCarregada": "Point cloud loaded: {pontos} points processed, {curvas} contour lines generated.",
+    "papelNoModelo": "{n} object(s) drawn with a layout tab open in an earlier version were moved to the Model."
   },
   "navegacao": {
     "maisZoom": "Zoom in",
@@ -1237,7 +1238,12 @@
     "semFolhas": "The drawing has no sheets (closed rectangles on the FOLHA layer): one page with the whole drawing is exported.",
     "cores": "Keep the screen colors (otherwise black on white)",
     "exportar": "Export",
-    "cancelar": "Cancel"
+    "cancelar": "Cancel",
+    "fonte": "What to export",
+    "doModelo": "Model sheets",
+    "dosLayouts": "Layouts",
+    "layouts": "Layouts",
+    "papelDoLayout": "Each layout goes on its own page, at its own paper size and scale."
   },
   "unidade": {
     "titulo": "Drawing units",
@@ -1252,6 +1258,7 @@
     "dica": "Only changes what the numbers mean; objects are not resized.",
     "semUnidade": "This file did not say its unit. Pick the one it uses.",
     "dicaRodape": "Drawing units: {nome}",
+    "dicaPapel": "On the sheet, measurements are in paper millimeters",
     "uso": {
       "mm": "Parts, mechanics, small details",
       "cm": "Woodworking, furniture, interiors",

@@ -324,3 +324,44 @@ fn conta_as_imagens_e_os_textos_que_o_pdf_nao_mostra() {
     let bloco = Bloco { nome: "B".into(), base: Ponto::novo(0.0, 0.0), entidades: vec![imagem.clone(), texto("łódź")] };
     assert_eq!(feathercad_io::pdf::perdas(&doc(vec![bloco], vec![ins(), ins(), imagem, texto("図面")])), (3, 3));
 }
+
+/// Os traços do PDF (`x y m x y l`), em mm, com a origem no canto de baixo da folha.
+fn tracos_em_mm(pdf: &[u8]) -> Vec<[f64; 4]> {
+    let texto = String::from_utf8_lossy(pdf);
+    texto
+        .lines()
+        .filter_map(|l| {
+            let p: Vec<&str> = l.split(' ').collect();
+            let [x1, y1, "m", x2, y2, "l"] = p[..] else { return None };
+            let mm = |v: &str| v.parse::<f64>().unwrap() * 25.4 / 72.0;
+            Some([mm(x1), mm(y1), mm(x2), mm(y2)])
+        })
+        .collect()
+}
+
+/// A régua: o que mede 10 m no Modelo, numa viewport a 1:50, tem 200 mm no papel impresso, no lugar que a moldura manda.
+#[test]
+fn o_layout_sai_no_papel_e_na_escala_dele_recortado_pela_moldura() {
+    let mut d = Documento::default().com_unidade(Some(Unidade::Metro));
+    d.adicionar_linha(Ponto::novo(100.0, 50.0), Ponto::novo(110.0, 50.0));
+    d.adicionar_linha(Ponto::novo(5000.0, 50.0), Ponto::novo(5001.0, 50.0));
+    d.abrir_aba(Some("Layout 1"));
+    d.adicionar_linha(Ponto::novo(10.0, 8.0), Ponto::novo(60.0, 8.0));
+    let v = &mut d.layouts_mut()[0].viewports[0];
+    (v.centro_modelo, v.escala_modelo) = (Ponto::novo(105.0, 50.0), 50.0);
+    let nomes = ["Layout 1".to_string(), "Layout 2".to_string()];
+    let pdf = descomprimir(&feathercad_io::pdf::exportar_layouts(&d, &nomes[..1], true).unwrap());
+    assert!(contem(&pdf, b"/MediaBox [0 0 841.89 595.276]"), "A4 deitado");
+    let t = tracos_em_mm(&pdf);
+    assert_eq!(t.len(), 2, "o que está fora da moldura não sai: {t:?}");
+    let perto = |a: [f64; 4], b: [f64; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01);
+    assert!(perto(t[0], [48.5, 105.0, 248.5, 105.0]), "10 m a 1:50 = 200 mm no meio da folha: {:?}", t[0]);
+    assert!(perto(t[1], [10.0, 8.0, 60.0, 8.0]), "o desenhado no papel sai 1:1: {:?}", t[1]);
+    assert!(contem(&pdf, b"q 66.614 56.693 708.661 481.89 re W n"), "a moldura recorta");
+    // Um por página, na ordem pedida; o Modelo inteiro não ganha nada do papel.
+    let pdf = descomprimir(&feathercad_io::pdf::exportar_layouts(&d, &nomes, true).unwrap());
+    assert!(contem(&pdf, b"/Count 2"));
+    assert!(feathercad_io::pdf::exportar_layouts(&d, &["Nenhum".into()], true).is_err());
+    let modelo = exportar_folhas(&d, &Opcoes { papel: Papel::A3, orientacao: Orientacao::Automatica, modo_papel: true }).unwrap();
+    assert_eq!(tracos_em_mm(&modelo).len(), 2, "só as duas linhas do Modelo");
+}

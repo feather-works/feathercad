@@ -270,8 +270,9 @@ impl App {
         .spacing(10)
         .align(Align::Center);
         if let Some(u) = e.unidade.as_ref().filter(|_| !estreita) {
-            let nome = t(&format!("unidade.nomes.{u}"));
-            let dica = tv("unidade.dicaRodape", &[("nome", &nome)]);
+            // Na folha tudo é em milímetros, qualquer que seja a unidade do Modelo.
+            let nome = t(&format!("unidade.nomes.{}", if e.aba.is_some() { "mm" } else { u.as_str() }));
+            let dica = if e.aba.is_some() { t("unidade.dicaPapel") } else { tv("unidade.dicaRodape", &[("nome", &nome)]) };
             r = r.push(tooltip(text(nome).size(11).no_wrap().color(COR_TEXTO_MUTED()), dica, TooltipPosition::Top).padding([4, 6]).style(estilo_dica));
         }
         container(r).padding([3u16, 10]).width(Length::FILL).style(estilo_container_topo).into()

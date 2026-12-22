@@ -134,6 +134,11 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   padrão em que o desenho cabe, calculada na hora e nunca gravada: abrir a aba não suja o arquivo).
 - **Desempenho**: a cena de cada viewport cobre o dobro da parte à vista e só se translada enquanto a escala e
   `versao_do_modelo()` são as mesmas.
+- **`.fcdz` formato 2** só quando há algo no papel (`papel_de_fabrica()` = não há; aí grava 1 e a versão anterior abre). A
+  versão anterior **recusa** o 2 com aviso: ela ignoraria o que não conhece e misturaria o papel no desenho. Formato 1 lido:
+  o que foi desenhado com a aba aberta vem para o Modelo, onde aparecia (`aviso.papelNoModelo`).
+- **PDF**: `pdf::exportar_layouts` (uma página por layout, no papel dele, 1:1; a moldura da viewport não sai). O das folhas
+  do Modelo não mudou e não vê o papel.
 - O MCP ao vivo trabalha sempre no Modelo (`trabalhar_no_modelo`/`retomar_aba` no `mcp_vivo.rs`).
 
 ## Onde está cada coisa

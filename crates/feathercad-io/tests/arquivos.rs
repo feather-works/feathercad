@@ -1199,3 +1199,60 @@ fn definicoes_layouts_e_grupos_do_arquivo_que_nao_ficam_viram_aviso() {
         assert_eq!(chaves(&arquivo(tabelas, objetos).avisos), [chave], "{tabelas} {objetos}");
     }
 }
+
+/// Um `.fcdz` com o manifesto e o desenho dados.
+fn fcdz(formato: u32, desenho: &str) -> Vec<u8> {
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (nome, dados) in [("manifest.json", format!(r#"{{"aplicativo":"feathercad","formato":{formato}}}"#)), ("data/desenho.json", desenho.to_string())] {
+        z.start_file(nome, zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut z, dados.as_bytes()).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+
+fn formato_do(bytes: &[u8]) -> u64 {
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let m: serde_json::Value = serde_json::from_reader(z.by_name("manifest.json").unwrap()).unwrap();
+    m["formato"].as_u64().unwrap()
+}
+
+#[test]
+fn fcdz_guarda_os_layouts_e_so_ai_as_versoes_anteriores_o_recusam() {
+    let mut d = Documento::default();
+    d.adicionar_linha(Ponto::novo(0.0, 0.0), Ponto::novo(10.0, 0.0));
+    assert_eq!(formato_do(&gravar(&d, Formato::Fcdz).unwrap().bytes), 1, "sem nada no papel, a versão anterior continua abrindo");
+    d.layout_novo("Prancha 1", "A3", true).unwrap();
+    d.abrir_aba(Some("Prancha 1"));
+    d.adicionar_linha(Ponto::novo(5.0, 5.0), Ponto::novo(95.0, 5.0));
+    let bytes = gravar(&d, Formato::Fcdz).unwrap().bytes;
+    assert_eq!(formato_do(&bytes), 2, "a versão anterior diz que é de uma mais nova em vez de misturar o papel no desenho");
+    let a = abrir(&bytes).unwrap();
+    assert!(a.avisos.is_empty() && a.doc.aba().is_none());
+    assert_eq!((a.doc.layouts(), a.doc.entidades()), (d.layouts(), d.entidades()));
+}
+
+#[test]
+fn fcdz_de_antes_do_papel_abre_com_tudo_no_modelo() {
+    let vp = r#"{"id":1,"centro_papel":{"x":148.5,"y":105},"largura_papel":250,"altura_papel":170,"centro_modelo":{"x":0,"y":0},"escala_modelo":1,"ativa":true,"bloqueada":false}"#;
+    let layout = |n: &str| format!(r#"{{"nome":"{n}","papel":"A4","largura_mm":297,"altura_mm":210,"viewports":[{vp}],"viewport_ativa":1}}"#);
+    let linha = |espaco: &str| format!(r#"{{"camada":0,"cor":null{espaco},"tipo":"linha","a":{{"x":0,"y":0}},"b":{{"x":9000,"y":0}}}}"#);
+    let desenho = format!(
+        r#"{{"camadas":[{{"nome":"0","cor":16777215,"ligada":true}}],"camada_atual":0,"layouts":[{},{}],"entidades":[{},{}]}}"#,
+        layout("Layout 1"),
+        layout("Layout 2"),
+        linha(""),
+        linha(r#","espaco":{"layout":"Layout 1"}"#)
+    );
+    let a = abrir(&fcdz(1, &desenho)).unwrap();
+    assert_eq!(chaves(&a.avisos), ["aviso.papelNoModelo"]);
+    assert!(a.doc.entidades().iter().all(|e| a.doc.visivel(e)), "nada some do desenho");
+    assert!(a.doc.papel_de_fabrica(), "as viewports de fábrica viram automáticas");
+    // Num arquivo novo a mesma linha é do papel, e 1:1 na origem é uma escolha.
+    let a = abrir(&fcdz(2, &desenho)).unwrap();
+    assert!(a.avisos.is_empty() && !a.doc.visivel(&a.doc.entidades()[1]));
+    assert!(!a.doc.layouts()[0].viewports[0].automatica());
+    // Medida impossível, nome repetido e objeto de layout que não veio: conserta e não perde nada.
+    let ruim = desenho.replacen("\"largura_mm\":297", "\"largura_mm\":-1", 1).replace("Layout 2", "layout 1").replacen("\"largura_papel\":250", "\"largura_papel\":0", 1).replace(r#"{"layout":"Layout 1"}"#, r#"{"layout":"Sumiu"}"#);
+    let d = abrir(&fcdz(2, &ruim)).unwrap().doc;
+    assert_eq!(d.layouts().iter().map(|l| (l.nome.as_str(), l.largura_mm, l.viewports.len())).collect::<Vec<_>>(), [("Layout 1", 297.0, 0), ("layout 1 (2)", 297.0, 1), ("Sumiu", 297.0, 1)]);
+}

@@ -12,6 +12,10 @@ use crate::vista::Vista;
 /// Margem, em mm, entre a folha e a viewport de um layout novo (as dos layouts que os arquivos já gravados trazem).
 const MARGENS: (f64, f64) = (23.5, 20.0);
 
+/// A menor viewport e a maior medida de papel aceitas, em mm.
+const MENOR_MOLDURA: f64 = 5.0;
+const MAIOR_MEDIDA: f64 = 20_000.0;
+
 /// Um retângulo: canto de baixo à esquerda e canto de cima à direita.
 pub type Caixa = (Ponto, Ponto);
 
@@ -179,6 +183,54 @@ impl Documento {
             rotacao_z: 0.0,
             ..*papel
         }
+    }
+
+    // ---------------------------------------------------------------- arquivo
+
+    /// Nada foi feito no papel: os layouts são os de fábrica, sem nada desenhado.
+    pub fn papel_de_fabrica(&self) -> bool {
+        self.layouts == layouts_de_fabrica() && self.entidades().iter().all(|e| e.espaco == Espaco::Modelo)
+    }
+
+    /// Os layouts de um arquivo, com o que não presta consertado (medida impossível, nome repetido). `de_antes`: de uma
+    /// versão em que a aba era só aparência; lá o que se desenhou com um layout na tela aparecia junto do Modelo, em
+    /// coordenadas dele, e vem para o Modelo. Devolve quantos objetos vieram.
+    pub fn receber_layouts(&mut self, lidos: Vec<InfoLayout>, de_antes: bool) -> usize {
+        let medida = |v: f64, menor: f64| v.is_finite() && (menor..=MAIOR_MEDIDA).contains(&v);
+        self.layouts.clear();
+        for mut l in lidos {
+            let nome = if l.nome.trim().is_empty() { "Layout".to_string() } else { l.nome.trim().to_string() };
+            let mut n = 1;
+            l.nome = nome.clone();
+            while self.nome_de_layout(&l.nome, None).is_err() {
+                n += 1;
+                l.nome = format!("{nome} ({n})");
+            }
+            if !(medida(l.largura_mm, MENOR_MOLDURA) && medida(l.altura_mm, MENOR_MOLDURA)) {
+                (l.papel, l.largura_mm, l.altura_mm) = ("A4".into(), 297.0, 210.0);
+            }
+            l.viewports.retain(|v| medida(v.largura_papel, MENOR_MOLDURA) && medida(v.altura_papel, MENOR_MOLDURA) && medida(v.centro_papel.x.abs(), 0.0) && medida(v.centro_papel.y.abs(), 0.0));
+            for (i, v) in l.viewports.iter_mut().enumerate() {
+                v.id = i as Id + 1;
+                let intocada = de_antes && v.escala_modelo == 1.0 && v.centro_modelo == Ponto::novo(0.0, 0.0);
+                if intocada || !(v.escala_modelo.is_finite() && v.escala_modelo > 0.0) {
+                    v.escala_modelo = 0.0;
+                }
+            }
+            self.layouts.push(l);
+        }
+        let mut vieram = 0;
+        for i in 0..self.entidades.len() {
+            let Espaco::Layout(nome) = &self.entidades[i].espaco else { continue };
+            if de_antes {
+                self.entidades[i].espaco = Espaco::Modelo;
+                vieram += 1;
+            } else if self.layout(nome).is_none() {
+                let novo = InfoLayout::novo(nome.clone(), "A4", 297.0, 210.0);
+                self.layouts.push(novo); // sem o layout dele, o objeto nunca mais apareceria
+            }
+        }
+        vieram
     }
 
     // ---------------------------------------------------------------- mudar
