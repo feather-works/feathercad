@@ -185,12 +185,17 @@ pub enum Espaco {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Viewport {
     pub id: Id,
+    /// O meio da moldura e o tamanho dela, em milímetros de papel (a origem é o canto de baixo à esquerda da folha).
     pub centro_papel: Ponto,
     pub largura_papel: f64,
     pub altura_papel: f64,
+    /// O ponto do Modelo no meio da moldura.
     pub centro_modelo: Ponto,
+    /// O denominador da escala (100 = 1:100); `0` = automática: a menor escala padrão em que o desenho todo cabe.
     pub escala_modelo: f64,
+    /// Sem uso: fica porque as versões anteriores exigem o campo no `.fcdz`.
     pub ativa: bool,
+    /// Zoom e pan dentro dela não mudam a escala.
     pub bloqueada: bool,
 }
 
@@ -202,6 +207,7 @@ pub struct InfoLayout {
     pub largura_mm: f64,
     pub altura_mm: f64,
     pub viewports: Vec<Viewport>,
+    /// Sem uso, como `Viewport::ativa`.
     pub viewport_ativa: Option<Id>,
 }
 
@@ -317,6 +323,8 @@ pub(crate) enum Passo {
     Camadas { camadas: Vec<Camada>, atual: usize },
     /// Camadas, entidades e blocos como estavam (excluir camada remapeia índices por todo o desenho).
     Tudo(Box<Captura>),
+    /// Os layouts (e as viewports deles) como estavam.
+    Layouts(Vec<InfoLayout>),
     /// Um bloco entrou no fim da lista: desfazer o tira (cota e símbolo não copiam o desenho inteiro para o histórico).
     AdicionouBloco,
     /// O último bloco saiu: refazer o põe de volta.
@@ -421,6 +429,8 @@ mod testes_unidade {
 
 /// A versão do desenho para a qual o mapa id → posição foi montado, e o mapa.
 type IndiceDeIds = Option<(u64, Arc<HashMap<Id, usize>>)>;
+/// Uma caixa medida e a versão do Modelo em que ela vale.
+type CaixaGuardada = RwLock<Option<(u64, Option<(Ponto, Ponto)>)>>;
 
 /// A versão do desenho para a qual as caixas do snap foram calculadas, e as caixas, na ordem de `entidades`.
 type CaixasDoSnap = Option<(u64, Arc<Vec<crate::snap::CaixaDoSnap>>)>;
@@ -438,8 +448,16 @@ pub struct Documento {
     pub(crate) entidades: Vec<Entidade>,
     pub(crate) proximo_id: Id,
     pub(crate) layouts: Vec<InfoLayout>,
+    /// O layout na tela (`None` = a aba Modelo) e a viewport em que se entrou nele. Não vão ao arquivo.
+    pub(crate) aba: Option<String>,
+    pub(crate) viewport_aberta: Option<Id>,
+    /// Onde se desenha e se escolhe: segue a aba, e dentro de uma viewport é o Modelo (ver `papel::acertar_espaco`).
     pub(crate) espaco_ativo: Espaco,
     versao: u64,
+    /// Quantas das mudanças da `versao` só mexeram em layout ou viewport (ver `versao_do_modelo`).
+    pub(crate) mudancas_do_papel: u64,
+    /// A caixa do Modelo e a versão dele em que foi medida (a viewport automática a pede a cada quadro).
+    pub(crate) caixa_do_modelo: CaixaGuardada,
     /// Posição de cada id em `entidades`, montada sob demanda e válida só para a `versao` em que foi feita
     /// (toda mudança passa por `mudou()`, que sobe a versão). Troca a busca linear por uma consulta.
     indice: RwLock<IndiceDeIds>,
@@ -452,42 +470,6 @@ pub struct Documento {
 
 impl Default for Documento {
     fn default() -> Self {
-        let default_layouts = vec![
-            InfoLayout {
-                nome: "Layout 1".to_string(),
-                papel: "A4".to_string(),
-                largura_mm: 297.0,
-                altura_mm: 210.0,
-                viewports: vec![Viewport {
-                    id: 1,
-                    centro_papel: Ponto::novo(148.5, 105.0),
-                    largura_papel: 250.0,
-                    altura_papel: 170.0,
-                    centro_modelo: Ponto::novo(0.0, 0.0),
-                    escala_modelo: 1.0,
-                    ativa: true,
-                    bloqueada: false,
-                }],
-                viewport_ativa: Some(1),
-            },
-            InfoLayout {
-                nome: "Layout 2".to_string(),
-                papel: "A4".to_string(),
-                largura_mm: 297.0,
-                altura_mm: 210.0,
-                viewports: vec![Viewport {
-                    id: 1,
-                    centro_papel: Ponto::novo(148.5, 105.0),
-                    largura_papel: 250.0,
-                    altura_papel: 170.0,
-                    centro_modelo: Ponto::novo(0.0, 0.0),
-                    escala_modelo: 1.0,
-                    ativa: true,
-                    bloqueada: false,
-                }],
-                viewport_ativa: Some(1),
-            },
-        ];
         Self {
             unidade: None,
             camadas: vec![Camada::nova("0", 0xFF_FF_FF)],
@@ -496,8 +478,12 @@ impl Default for Documento {
             caixas_dos_blocos: Vec::new(),
             entidades: Vec::new(),
             proximo_id: 1,
-            layouts: default_layouts,
+            layouts: crate::papel::layouts_de_fabrica(),
+            aba: None,
+            viewport_aberta: None,
             espaco_ativo: Espaco::Modelo,
+            mudancas_do_papel: 0,
+            caixa_do_modelo: RwLock::new(None),
             versao: 0,
             indice: RwLock::new(None),
             caixas_do_snap: RwLock::new(None),
@@ -764,24 +750,6 @@ impl Documento {
         novos
     }
 
-    /// O espaço de trabalho ativo (Modelo ou Layout).
-    pub fn espaco_ativo(&self) -> &Espaco {
-        &self.espaco_ativo
-    }
-
-    /// Alterna o espaço ativo.
-    pub fn definir_espaco_ativo(&mut self, espaco: Espaco) {
-        if self.espaco_ativo != espaco {
-            self.espaco_ativo = espaco;
-            // A versão sobe (o quadro precisa refazer), mas olhar outro layout não é alteração a salvar.
-            let limpo = !self.sujo();
-            self.mudou();
-            if limpo {
-                self.marcar_salvo();
-            }
-        }
-    }
-
     /// Os layouts (Paper Space) do documento.
     pub fn layouts(&self) -> &[InfoLayout] {
         &self.layouts
@@ -789,32 +757,6 @@ impl Documento {
 
     pub fn layouts_mut(&mut self) -> &mut Vec<InfoLayout> {
         &mut self.layouts
-    }
-
-    /// Cria um novo layout com papel e viewport padrão.
-    pub fn adicionar_layout(&mut self, nome: impl Into<String>, papel: impl Into<String>, largura_mm: f64, altura_mm: f64) -> &InfoLayout {
-        let nome_str = nome.into();
-        let papel_str = papel.into();
-        let vp = Viewport {
-            id: 1,
-            centro_papel: Ponto::novo(largura_mm / 2.0, altura_mm / 2.0),
-            largura_papel: (largura_mm - 40.0).max(10.0),
-            altura_papel: (altura_mm - 40.0).max(10.0),
-            centro_modelo: Ponto::novo(0.0, 0.0),
-            escala_modelo: 1.0,
-            ativa: true,
-            bloqueada: false,
-        };
-        self.layouts.push(InfoLayout {
-            nome: nome_str,
-            papel: papel_str,
-            largura_mm,
-            altura_mm,
-            viewports: vec![vp],
-            viewport_ativa: Some(1),
-        });
-        self.mudou();
-        self.layouts.last().unwrap()
     }
 
     /// A cor final de uma entidade: a própria, ou a da camada (`PorCamada`).
@@ -827,9 +769,14 @@ impl Documento {
         self.camadas.get(e.camada).is_some_and(|c| c.bloqueada)
     }
 
-    /// A camada da entidade aparece? (ligada e não congelada)
+    /// A entidade aparece onde se está trabalhando? (camada ligada e não congelada, e do mesmo espaço)
     pub fn visivel(&self, e: &Entidade) -> bool {
-        self.camadas.get(e.camada).is_some_and(Camada::visivel)
+        self.visivel_em(e, &self.espaco_ativo)
+    }
+
+    /// Como `visivel`, num espaço dado (o PDF e a viewport olham o Modelo com um layout na tela).
+    pub fn visivel_em(&self, e: &Entidade, espaco: &Espaco) -> bool {
+        e.espaco == *espaco && self.camadas.get(e.camada).is_some_and(Camada::visivel)
     }
 
     /// Acrescenta uma entidade pronta (na camada atual) e devolve o id.
@@ -868,10 +815,15 @@ impl Documento {
         (raio > 0.0 && raio.is_finite()).then(|| self.acrescentar(Geometria::Arco { centro, raio, inicio, fim }))
     }
 
-    /// A menor caixa que contém tudo o que se vê (camada ligada); `None` se não há nada.
+    /// A menor caixa que contém tudo o que se vê onde se está trabalhando; `None` se não há nada.
     pub fn caixa(&self) -> Option<(Ponto, Ponto)> {
+        self.caixa_em(&self.espaco_ativo)
+    }
+
+    /// Como `caixa`, num espaço dado.
+    pub fn caixa_em(&self, espaco: &Espaco) -> Option<(Ponto, Ponto)> {
         let mut caixa: Option<(Ponto, Ponto)> = None;
-        for e in self.entidades.iter().filter(|e| self.visivel(e)) {
+        for e in self.entidades.iter().filter(|e| self.visivel_em(e, espaco)) {
             let mut juntar = |p: Ponto| {
                 caixa = Some(match caixa {
                     None => (p, p),
@@ -995,6 +947,7 @@ impl Documento {
                 self.caixas_dos_blocos = (0..self.blocos.len()).map(|i| self.caixa_do_bloco(i, 0)).collect();
                 Passo::Tudo(Box::new(antes))
             }
+            Passo::Layouts(antes) => Passo::Layouts(self.repor_layouts(antes)),
             Passo::AdicionouBloco => match self.blocos.pop() {
                 Some(b) => {
                     self.caixas_dos_blocos.pop();

@@ -16,6 +16,9 @@ const TAMANHO_DA_MIRA: f32 = 10.0;
 /// Metade do lado da pega; a de sob o mouse e a ativa são um pouco maiores (não é só a cor que as distingue).
 const MEIA_PEGA: f32 = 4.0;
 
+/// As imagens já carregadas, pelo caminho (`None` = não carregou).
+pub type Imagens = HashMap<String, Option<pelicano::Image>>;
+
 /// As cores da área no tema (as do antigo `base.ts`).
 #[derive(Clone, Copy)]
 pub struct Cores {
@@ -37,6 +40,11 @@ pub struct Cores {
 }
 
 impl Cores {
+    /// No layout: a mesa cinza em volta da folha branca, e o cursor e as marcas escuros, como no tema claro.
+    pub fn do_papel() -> Cores {
+        Cores { fundo: Color::hex("#8d949c").unwrap_or(Color::BLACK), ..Self::do_tema(true) }
+    }
+
     pub fn do_tema(claro: bool) -> Cores {
         let h = |s: &str| Color::hex(s).unwrap_or(Color::BLACK);
         if claro {
@@ -155,6 +163,24 @@ impl Cena {
         }
     }
 
+    #[cfg(test)]
+    pub fn caixa_dos_tracos(&self) -> Option<Rect> {
+        self.tracos.first().map(|(_, _, p)| p.bounds())
+    }
+
+    /// As imagens por baixo e o resto por cima (ver `pintar`).
+    pub fn pintar_com_imagens(&self, r: &mut Renderer, area: Rect, imagens: &Imagens) {
+        for im in &self.imagens {
+            let Some(Some(img)) = imagens.get(&im.caminho) else { continue };
+            let t = img.size();
+            // O retângulo da imagem esticado no paralelogramo do motor: (x, y) + u·s + v·t.
+            r.push_transform(Transform::from_row(im.u.0 / t.width, im.u.1 / t.width, im.v.0 / t.height, im.v.1 / t.height, im.x, im.y));
+            r.draw_image(img, Rect { x: 0.0, y: 0.0, width: t.width, height: t.height }, [0.0; 4]);
+            r.pop_transform();
+        }
+        self.pintar(r, area);
+    }
+
     /// `area` = o pedaço à vista, nas coordenadas da cena. O texto fora dele não é pintado (o arrasto traz a seleção
     /// inteira, e cada texto é um caminho à parte).
     fn pintar(&self, r: &mut Renderer, area: Rect) {
@@ -172,7 +198,7 @@ impl Cena {
     }
 }
 
-fn toca(a: Rect, b: Rect) -> bool {
+pub fn toca(a: Rect, b: Rect) -> bool {
     b.x <= a.x + a.width && b.x + b.width >= a.x && b.y <= a.y + a.height && b.y + b.height >= a.y
 }
 
@@ -349,9 +375,11 @@ pub struct EstadoArea {
 pub struct Area<'a> {
     pub cena: &'a Cena,
     /// As imagens já carregadas, pelo caminho (`None` = não carregou).
-    pub imagens: &'a std::collections::HashMap<String, Option<pelicano::Image>>,
+    pub imagens: &'a Imagens,
     /// Os objetos presos ao cursor e quanto andaram desde que a cena deles foi montada.
     pub arrastados: Option<(&'a Cena, Point)>,
+    /// A folha e as viewports, se um layout está na tela.
+    pub papel: Option<&'a crate::papel::NaTela>,
     pub cursor: Option<&'a Cursor>,
     pub pegas: &'a [Pega],
     pub cores: Cores,
@@ -376,15 +404,10 @@ where
         if let Some(p) = &self.cena.pontos {
             r.fill_path(p, self.cores.ponto, FillRule::NonZero);
         }
-        for im in &self.cena.imagens {
-            let Some(Some(img)) = self.imagens.get(&im.caminho) else { continue };
-            let t = img.size();
-            // O retângulo da imagem esticado no paralelogramo do motor: (x, y) + u·s + v·t.
-            r.push_transform(Transform::from_row(im.u.0 / t.width, im.u.1 / t.width, im.v.0 / t.height, im.v.1 / t.height, im.x, im.y));
-            r.draw_image(img, Rect { x: 0.0, y: 0.0, width: t.width, height: t.height }, [0.0; 4]);
-            r.pop_transform();
+        if let Some(p) = self.papel {
+            p.pintar(r, b, self.imagens);
         }
-        self.cena.pintar(r, Rect { x: 0.0, y: 0.0, ..b });
+        self.cena.pintar_com_imagens(r, Rect { x: 0.0, y: 0.0, ..b }, self.imagens);
         if let Some((cena, desvio)) = self.arrastados {
             r.push_transform(Transform::translate(desvio.x, desvio.y));
             cena.pintar(r, Rect { x: -desvio.x, y: -desvio.y, ..b });

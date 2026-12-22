@@ -10,7 +10,7 @@
 //! No modo papel as cores claras (feitas para o fundo escuro da tela) viram preto, e os preenchimentos escuros
 //! clareiam, para o texto continuar legível no papel.
 
-use feathercad_core::documento::{AlinhaH, AlinhaV, Documento, Geometria, PROFUNDIDADE_MAXIMA};
+use feathercad_core::documento::{AlinhaH, AlinhaV, Documento, Espaco, Geometria, PROFUNDIDADE_MAXIMA};
 use feathercad_core::geom::{Ponto, Transf};
 use feathercad_core::quadro;
 use feathercad_core::vista::Vista;
@@ -117,7 +117,7 @@ pub fn folhas_marcadas(doc: &Documento) -> Vec<Caixa> {
     let retangulos: Vec<Caixa> = doc
         .entidades()
         .iter()
-        .filter(|e| doc.camadas().get(e.camada).is_some_and(|c| c.nome.eq_ignore_ascii_case("FOLHA")))
+        .filter(|e| e.espaco == Espaco::Modelo && doc.camadas().get(e.camada).is_some_and(|c| c.nome.eq_ignore_ascii_case("FOLHA")))
         .filter_map(|e| match &e.geometria {
             Geometria::Polilinha { vertices, fechada: true } if vertices.len() == 4 => Some(caixa_de(vertices.iter().map(|v| v.p))),
             _ => None,
@@ -149,8 +149,8 @@ fn caixa_de(pontos: impl Iterator<Item = Ponto>) -> Caixa {
     (min, max)
 }
 
-/// Passa por tudo o que se vê, também dentro dos blocos (cada inserção conta), com a transformação que leva ao desenho.
-fn para_cada_visivel(doc: &Documento, f: &mut dyn FnMut(&Geometria, &Transf)) {
+/// Passa por tudo o que se vê nos espaços em que `onde` diz sim, também dentro dos blocos (cada inserção conta), com a transformação que leva ao desenho.
+fn para_cada_visivel(doc: &Documento, onde: impl Fn(&Espaco) -> bool, f: &mut dyn FnMut(&Geometria, &Transf)) {
     fn descer(doc: &Documento, g: &Geometria, t: &Transf, profundidade: u8, f: &mut dyn FnMut(&Geometria, &Transf)) {
         let Geometria::Insercao { bloco, ponto, escala_x, escala_y, rotacao } = g else { return f(g, t) };
         let (Some(b), true) = (doc.blocos().get(*bloco), profundidade < PROFUNDIDADE_MAXIMA) else { return };
@@ -159,7 +159,7 @@ fn para_cada_visivel(doc: &Documento, f: &mut dyn FnMut(&Geometria, &Transf)) {
             descer(doc, &n.geometria, &dentro, profundidade + 1, f);
         }
     }
-    for e in doc.entidades().iter().filter(|e| doc.visivel(e)) {
+    for e in doc.entidades().iter().filter(|e| onde(&e.espaco) && doc.visivel_em(e, &e.espaco)) {
         descer(doc, &e.geometria, &Transf::mover(0.0, 0.0), 0, f);
     }
 }
@@ -188,7 +188,7 @@ fn cantos_do_texto(g: &Geometria, t: &Transf) -> Option<[Ponto; 4]> {
 /// O que o PDF não mostra como a tela: (imagens, textos com letra que sai como `?`), também dentro dos blocos.
 pub fn perdas(doc: &Documento) -> (usize, usize) {
     let (mut imagens, mut textos) = (0, 0);
-    para_cada_visivel(doc, &mut |g, _| match g {
+    para_cada_visivel(doc, |_| true, &mut |g, _| match g {
         Geometria::Imagem { .. } => imagens += 1,
         Geometria::Texto { conteudo, .. } if conteudo.chars().any(|c| c != '?' && simbolo(c).is_none() && winansi(c) == b'?') => textos += 1,
         _ => {}
@@ -199,7 +199,7 @@ pub fn perdas(doc: &Documento) -> (usize, usize) {
 /// A caixa do que se vê no desenho (blocos e textos inteiros), com 2 % de folga (`None` se está vazio).
 fn caixa_do_desenho(doc: &Documento) -> Option<Caixa> {
     let mut pts: Vec<Ponto> = Vec::new();
-    para_cada_visivel(doc, &mut |g, t| match cantos_do_texto(g, t) {
+    para_cada_visivel(doc, |e| *e == Espaco::Modelo, &mut |g, t| match cantos_do_texto(g, t) {
         Some(cantos) => pts.extend(cantos),
         None => g.para_cada_ponto_de_caixa(&mut |p| pts.push(t.aplicar(p))),
     });
@@ -560,14 +560,14 @@ fn escrever_texto(t: &Texto, altura_pt: f64, papel: bool, o: &mut Vec<u8>) {
 /// para o leitor poder ligar e desligar; camada desligada ou congelada fica de fora (sem "Plotar" entra, mas começa
 /// desligada no leitor: ver `exportar`). Devolve também
 /// os índices das camadas que entraram.
-fn por_camadas(doc: &Documento, vista: &Vista, altura_pt: f64, papel: bool) -> Result<(Vec<u8>, Vec<usize>), String> {
+fn por_camadas(doc: &Documento, vista: &Vista, altura_pt: f64, papel: bool, onde: (&Espaco, Caixa)) -> Result<(Vec<u8>, Vec<usize>), String> {
     let mut o = Vec::new();
     let mut usadas = Vec::new();
     for (i, c) in doc.camadas().iter().enumerate() {
-        if !c.visivel() || !doc.entidades().iter().any(|e| e.camada == i) {
+        if !c.visivel() || !doc.entidades().iter().any(|e| e.camada == i && e.espaco == *onde.0) {
             continue;
         }
-        let q = ler_quadro(&quadro::montar_fino_da_camada(doc, vista, true, TOLERANCIA_DO_ARCO_NO_PAPEL_PX, i))?;
+        let q = ler_quadro(&quadro::montar_fino_da_camada(doc, vista, true, TOLERANCIA_DO_ARCO_NO_PAPEL_PX, i, onde))?;
         if q.segmentos.is_empty() && q.preenchimentos.is_empty() && q.textos.is_empty() {
             continue;
         }
@@ -600,7 +600,7 @@ fn pagina(doc: &Documento, janela: Caixa, op: &Opcoes) -> Result<Pagina, String>
             }
         };
         let vista = Vista { centro: Ponto::novo((janela.0.x + janela.1.x) / 2.0, (janela.0.y + janela.1.y) / 2.0), escala: (w / largura_u).min(h / altura_u), largura: w, altura: h, rotacao_x: 0.0, rotacao_z: 0.0 };
-        let (c, usadas) = por_camadas(doc, &vista, h, op.modo_papel)?;
+        let (c, usadas) = por_camadas(doc, &vista, h, op.modo_papel, (&Espaco::Modelo, quadro::area_de_corte(&vista)))?;
         return Ok((w, h, c, usadas));
     }
     let (menor, maior) = (op.papel.largura_mm.min(op.papel.altura_mm) * PT_POR_MM, op.papel.largura_mm.max(op.papel.altura_mm) * PT_POR_MM);
@@ -612,7 +612,7 @@ fn pagina(doc: &Documento, janela: Caixa, op: &Opcoes) -> Result<Pagina, String>
     let (w, h) = if deitado { (maior, menor) } else { (menor, maior) };
     let escala = (w / largura_u).min(h / altura_u);
     let vista = Vista { centro: Ponto::novo((janela.0.x + janela.1.x) / 2.0, (janela.0.y + janela.1.y) / 2.0), escala, largura: w, altura: h, rotacao_x: 0.0, rotacao_z: 0.0 };
-    let (c, usadas) = por_camadas(doc, &vista, h, op.modo_papel)?;
+    let (c, usadas) = por_camadas(doc, &vista, h, op.modo_papel, (&Espaco::Modelo, quadro::area_de_corte(&vista)))?;
     Ok((w, h, c, usadas))
 }
 

@@ -28,6 +28,8 @@ pub struct Doc {
     /// A vista, o fundo e o tema com que a cena foi feita: iguais = o motor pode responder "nada mudou".
     feito_com: Option<(Vista, String, bool)>,
     pub arrastados: Option<Arrastados>,
+    /// O layout na tela, com o que as viewports dele mostram (vazio na aba Modelo).
+    pub papel: crate::papel::Papel,
     pub cursor: Option<Cursor>,
     /// Os quadradinhos da seleção, na vista da cena.
     pub pegas: Vec<Pega>,
@@ -110,6 +112,7 @@ impl Doc {
             cena: Cena::default(),
             feito_com: None,
             arrastados: None,
+            papel: Default::default(),
             cursor: None,
             pegas: Vec::new(),
             mouse: None,
@@ -151,16 +154,19 @@ impl Doc {
     // ---------------------------------------------------------------- estado e quadro
 
     pub fn aplicar(&mut self, e: Estado) {
-        self.estado = e;
+        let aba = std::mem::replace(&mut self.estado, e).aba;
+        if aba != self.estado.aba {
+            return self.aba_mudou(aba);
+        }
         self.redesenhar();
         self.mover_cursor();
     }
 
-    /// Um pedido que devolve o estado: aplica ou guarda o erro para a interface mostrar.
+    /// Um pedido que devolve o estado: aplica ou guarda o erro (texto ou chave da língua) para a interface mostrar.
     pub fn pedir(&mut self, comando: &str, corpo: Value) {
         match self.motor.estado_de(comando, corpo) {
             Ok(e) => self.aplicar(e),
-            Err(e) => self.erro = Some(e),
+            Err(e) => self.erro = Some(crate::idioma::t(&e)),
         }
     }
 
@@ -186,6 +192,7 @@ impl Doc {
             Err(e) => self.erro = Some(e),
         }
         self.pegas = if self.estado.selecionados > 0 { self.motor.pegas(&self.vista) } else { Vec::new() };
+        self.redesenhar_papel();
         self.ms_quadro = inicio.elapsed().as_secs_f32() * 1000.0;
     }
 
@@ -251,6 +258,9 @@ impl Doc {
 
     /// Gira a vista 3D (graus); `(0, 0)` = vista de cima.
     pub fn girar_para(&mut self, rx: f64, rz: f64) {
+        if self.estado.aba.is_some() {
+            return; // o papel não gira
+        }
         self.vista.rotacao_x = rx.clamp(-180.0, 180.0);
         self.vista.rotacao_z = rz.rem_euclid(360.0);
         self.vista_mudou(Ok(self.vista));

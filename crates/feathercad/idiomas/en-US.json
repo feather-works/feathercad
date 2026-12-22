@@ -1380,6 +1380,11 @@
       "cancelar": "Cancel"
     }
   },
+  "papel": {
+    "semNome": "Give the layout a name.",
+    "nomeRepetido": "There is already a tab with that name.",
+    "semPapel": "Choose a paper size from the list."
+  },
   "contar": {
     "clique": "COUNT Click an object to count the ones equal to it (Enter ends):",
     "resultado": "{n} object(s) equal to this one (same type and size, 1 % tolerance) — by layer: {camadas}. They are selected.",

@@ -122,6 +122,20 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   DXF que perdeu algo ao abrir mostra o que se perderia e só então vira "Salvar como" (`Doc::dxf_perderia`); arrastar a vista desenha no
   máximo um quadro a cada 16 ms. O app Tauri não recebeu estes consertos da casca (vai ser apagado).
 
+## Espaço do papel (22/12/2026)
+
+- **Onde**: motor em `core/papel.rs`, pedidos em `ponte/papel.rs` (`papel_ver`, `papel_acao`, `quadro_viewport`), tela em
+  `feathercad/src/papel.rs`. O papel é em **milímetros**, origem no canto de baixo à esquerda da folha.
+- **Três estados do `Documento`, nenhum vai ao arquivo**: `aba` (o layout na tela), `viewport_aberta` e `espaco_ativo` (onde
+  se desenha e se escolhe; sai dos dois por `acertar_espaco`). `visivel()` e `caixa()` são **do espaço ativo**: snap,
+  seleção, aparar etc. já ficam no espaço certo. Quem quer outro espaço usa `visivel_em`/`caixa_em`.
+- **A viewport é uma `Vista`** (`vista_da_viewport`), sem copiar nada. O mouse passa por `Ponte::mouse`, que troca a vista
+  da tela pela do Modelo quando se está dentro de uma. `escala_modelo` é o denominador; `0` = automática (a menor escala
+  padrão em que o desenho cabe, calculada na hora e nunca gravada: abrir a aba não suja o arquivo).
+- **Desempenho**: a cena de cada viewport cobre o dobro da parte à vista e só se translada enquanto a escala e
+  `versao_do_modelo()` são as mesmas.
+- O MCP ao vivo trabalha sempre no Modelo (`trabalhar_no_modelo`/`retomar_aba` no `mcp_vivo.rs`).
+
 ## Onde está cada coisa
 
 - `README.md` — o que é, formatos (`.fcdz`, `.dxf`), versões de DXF.

@@ -585,7 +585,7 @@ impl App {
     /// Pede em segundo plano as imagens do quadro que ainda não foram lidas.
     fn carregar_imagens(&mut self) -> Task<Msg> {
         let Some(d) = self.doc() else { return Task::none() };
-        let faltam: Vec<String> = d.cena.imagens.iter().map(|i| i.caminho.clone()).filter(|c| !self.imagens.contains_key(c)).collect();
+        let faltam: Vec<String> = d.cena.imagens.iter().chain(d.papel.imagens()).map(|i| i.caminho.clone()).filter(|c| !self.imagens.contains_key(c)).collect();
         for c in &faltam {
             self.imagens.insert(c.clone(), None);
         }
@@ -1468,7 +1468,6 @@ impl App {
             Msg::Espaco(nome) => {
                 if let Some(d) = self.doc_mut() {
                     d.pedir("layout_alternar", json!({ "nome": nome }));
-                    d.ajustar();
                 }
             }
             Msg::Fita(m) => {
@@ -1496,7 +1495,7 @@ impl App {
             Msg::NovoLayout => {
                 if let Some(d) = self.doc_mut() {
                     let nome = tv("rodape.layout", &[("n", &(d.estado.layouts.len() + 1).to_string())]);
-                    d.pedir("layout_criar", json!({ "nome": nome, "papel": "A4", "largura_mm": 297.0, "altura_mm": 210.0 }));
+                    d.pedir("papel_acao", json!({ "acao": "layout_novo", "nome": nome, "papel": "A4", "em_pe": false }));
                 }
             }
             _ => {}

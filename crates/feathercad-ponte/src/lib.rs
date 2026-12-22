@@ -7,6 +7,7 @@
 //! o texto da entrada dinâmica.
 
 pub mod drawing_export;
+mod papel;
 
 use std::collections::BTreeMap;
 
@@ -14,7 +15,7 @@ use feathercad_core::atalhos::Interruptor;
 use feathercad_core::camadas;
 use feathercad_core::comandos::CONHECIDOS;
 use feathercad_core::cursor::resolver;
-use feathercad_core::documento::{Documento, TipoLinha, Unidade};
+use feathercad_core::documento::{Documento, Espaco, InfoLayout, TipoLinha, Unidade};
 use feathercad_core::formato::Regional;
 use feathercad_core::geom::Ponto;
 use feathercad_core::propriedades;
@@ -37,7 +38,7 @@ const ALCANCE_DA_PEGA_PX: f64 = 6.0;
 const TRECHO_COM_PEGA_PX: f64 = 40.0;
 
 /// Os nomes de comando que a ponte atende.
-pub const COMANDOS_DA_PONTE: [&str; 55] = [
+pub const COMANDOS_DA_PONTE: [&str; 57] = [
     "estado",
     "comandos",
     "comandos_da_ponte",
@@ -91,8 +92,10 @@ pub const COMANDOS_DA_PONTE: [&str; 55] = [
     "quadro",
     "quadro_arrasto",
     "pegas",
-    "layout_criar",
     "layout_alternar",
+    "papel_ver",
+    "papel_acao",
+    "quadro_viewport",
 ];
 
 /// O documento vivo + a sessão de trabalho.
@@ -172,19 +175,6 @@ struct PedidoHachura {
     padrao: String,
     #[serde(default)]
     escala: Option<f64>,
-}
-
-#[derive(Deserialize)]
-struct PedidoLayoutCriar {
-    nome: String,
-    papel: String,
-    largura_mm: f64,
-    altura_mm: f64,
-}
-
-#[derive(Deserialize)]
-struct PedidoLayoutAlternar {
-    nome: String,
 }
 
 #[derive(Serialize)]
@@ -381,7 +371,9 @@ struct Estado {
     blocos: Vec<String>,
     historico: Vec<Entrada>,
     layouts: Vec<feathercad_core::documento::InfoLayout>,
-    espaco_ativo: feathercad_core::documento::Espaco,
+    /// O layout na tela; nada = a aba Modelo.
+    aba: Option<String>,
+    viewport_aberta: Option<feathercad_core::documento::Id>,
 }
 
 #[derive(Serialize)]
@@ -614,7 +606,9 @@ impl Ponte {
             "quadro" => self.quadro(corpo),
             "quadro_arrasto" => self.quadro_arrasto(corpo),
             "pegas" => self.pegas(corpo),
-            "layout_criar" => self.layout_criar(corpo),
+            "papel_ver" => self.papel_ver(corpo),
+            "papel_acao" => self.papel_acao(corpo),
+            "quadro_viewport" => self.quadro_viewport(corpo),
             "layout_alternar" => self.layout_alternar(corpo),
             _ => Err(format!("comando desconhecido na ponte: `{comando}`")),
         }
@@ -650,7 +644,8 @@ impl Ponte {
             blocos: if matches!(s.ferramenta, feathercad_core::sessao::Ferramenta::Insercao { bloco: None }) { self.doc.nomes_de_blocos_inseriveis() } else { Vec::new() },
             historico: h[h.len().saturating_sub(HISTORICO_NO_ESTADO)..].to_vec(),
             layouts: self.doc.layouts().to_vec(),
-            espaco_ativo: self.doc.espaco_ativo().clone(),
+            aba: self.doc.aba().map(str::to_string),
+            viewport_aberta: self.doc.viewport_aberta().map(|v| v.id),
         })
     }
 
@@ -701,7 +696,7 @@ impl Ponte {
     fn digitar(&mut self, corpo: &[u8]) -> Result<Vec<u8>, String> {
         let t: Texto = ler("digitar", corpo)?;
         self.sessao.cursor = self.ultimo_cursor();
-        self.sessao.unidade = self.doc.unidade();
+        self.sessao.unidade = self.unidade_de_trabalho();
         self.sessao.digitar(&mut self.doc, &t.texto);
         self.estado()
     }
@@ -793,7 +788,7 @@ impl Ponte {
         let z_plano = self.sessao.base().map(|b| b.z).unwrap_or(self.sessao.elevacao);
         let bruto = vista.para_mundo_em_z_com_ref(x, y, z_plano, self.sessao.base());
         let tolerancia = vista.pixels_em_unidades(ALCANCE_OSNAP_PX);
-        let ajudas = self.sessao.ajudas(self.doc.unidade());
+        let ajudas = self.sessao.ajudas(self.unidade_de_trabalho());
 
         let r_xy = resolver(&self.doc, self.sessao.base(), bruto, tolerancia, &ajudas);
         if r_xy.marca {
@@ -888,7 +883,7 @@ impl Ponte {
     }
 
     fn clique(&mut self, corpo: &[u8]) -> Result<Vec<u8>, String> {
-        let m: PedidoMouse = ler("clique", corpo)?;
+        let m = self.mouse("clique", corpo)?;
         let r = self.resolver_mouse(&m.vista, m.x, m.y);
         let tolerancia = m.vista.pixels_em_unidades(ALCANCE_DA_ESCOLHA_PX);
         self.sessao.clique_com(&mut self.doc, r.ponto, tolerancia, m.aditivo);
@@ -898,7 +893,7 @@ impl Ponte {
     /// O botão direito: o objeto sob o mouse (se não estava) vira a seleção, e volta o menu que cabe ao
     /// momento junto com o estado (a seleção pode ter mudado).
     fn menu_contexto(&mut self, corpo: &[u8]) -> Result<Vec<u8>, String> {
-        let m: PedidoMouse = ler("menu_contexto", corpo)?;
+        let m = self.mouse("menu_contexto", corpo)?;
         let r = self.resolver_mouse(&m.vista, m.x, m.y);
         let tolerancia = m.vista.pixels_em_unidades(ALCANCE_DA_ESCOLHA_PX);
         self.sessao.menu_pegar_objeto(&self.doc, r.ponto, tolerancia);
@@ -932,7 +927,7 @@ impl Ponte {
     /// Mouse apertado sobre uma pega: ela fica ativa (`ferramenta` = `pega`) e o próximo clique é o destino. Sobre um
     /// objeto: começa o "grab" (arrastar para mover). `arrastando` no estado diz se pegou.
     fn arrasto_iniciar(&mut self, corpo: &[u8]) -> Result<Vec<u8>, String> {
-        let m: PedidoMouse = ler("arrasto_iniciar", corpo)?;
+        let m = self.mouse("arrasto_iniciar", corpo)?;
         if let Some(p) = self.pega_sob(&m.vista, m.x, m.y) {
             self.sessao.pegar(&self.doc, p, m.vista.pixels_em_unidades(TRECHO_COM_PEGA_PX));
             return self.estado();
@@ -946,14 +941,14 @@ impl Ponte {
 
     /// Mouse solto: os objetos arrastados vão para onde o cursor (já resolvido: snap, orto) está.
     fn arrasto_fim(&mut self, corpo: &[u8]) -> Result<Vec<u8>, String> {
-        let m: PedidoMouse = ler("arrasto_fim", corpo)?;
+        let m = self.mouse("arrasto_fim", corpo)?;
         let r = self.resolver_mouse(&m.vista, m.x, m.y);
         self.sessao.arrasto_fim(&mut self.doc, r.ponto);
         self.estado()
     }
 
     fn cursor_mover(&self, corpo: &[u8]) -> Result<Vec<u8>, String> {
-        let m: PedidoMouse = ler("cursor_mover", corpo)?;
+        let m = self.mouse("cursor_mover", corpo)?;
         let r = self.resolver_mouse(&m.vista, m.x, m.y);
         self.guardar_ultimo_cursor(r.ponto);
         let reg = &self.sessao.regional;
@@ -1003,7 +998,7 @@ impl Ponte {
             }
             "vista_ajustar" => {
                 let v: PedidoVista = ler(comando, corpo)?;
-                v.vista.ajustar(self.doc.caixa())
+                v.vista.ajustar(self.doc.layout_da_aba().map(InfoLayout::caixa).or_else(|| self.doc.caixa()))
             }
             _ => {
                 let z: PedidoZoom = ler(comando, corpo)?;
@@ -1183,35 +1178,22 @@ impl Ponte {
         self.estado()
     }
 
-    fn layout_criar(&mut self, corpo: &[u8]) -> Result<Vec<u8>, String> {
-        let p: PedidoLayoutCriar = ler("layout_criar", corpo)?;
-        self.doc.adicionar_layout(p.nome, p.papel, p.largura_mm, p.altura_mm);
-        self.estado()
-    }
-
-    fn layout_alternar(&mut self, corpo: &[u8]) -> Result<Vec<u8>, String> {
-        let p: PedidoLayoutAlternar = ler("layout_alternar", corpo)?;
-        let espaco = if p.nome.eq_ignore_ascii_case("modelo") || p.nome.eq_ignore_ascii_case("model") {
-            feathercad_core::documento::Espaco::Modelo
-        } else {
-            feathercad_core::documento::Espaco::Layout(p.nome)
-        };
-        self.doc.definir_espaco_ativo(espaco);
-        self.estado()
-    }
-
     fn quadro(&self, corpo: &[u8]) -> Result<Vec<u8>, String> {
         let q: PedidoQuadro = ler("quadro", corpo)?;
-        let fundo = (self.sessao.fundo != Fundo::Nada).then_some(passo_da_grade(self.doc.unidade()));
+        // No layout a folha é branca (qualquer que seja o tema) e não tem grade.
+        let aba = self.doc.aba().map(|a| Espaco::Layout(a.to_string()));
+        let (espaco, claro) = (aba.as_ref().unwrap_or(&Espaco::Modelo), q.fundo_claro || aba.is_some());
+        let fundo = (aba.is_none() && self.sessao.fundo != Fundo::Nada).then_some(passo_da_grade(self.doc.unidade()));
         self.tema.store(if q.fundo_claro { 1 } else { 2 }, std::sync::atomic::Ordering::Relaxed);
-        Ok(quadro::montar_arrastando(&self.doc, &q.vista, q.versao_conhecida, fundo, q.fundo_claro, self.sessao.selecao(), self.sessao.revisao_da_selecao(), self.sessao.arrastando()))
+        Ok(quadro::montar_arrastando(&self.doc, &q.vista, q.versao_conhecida, fundo, claro, self.sessao.selecao(), self.sessao.revisao_da_selecao(), self.sessao.arrastando(), espaco))
     }
 
     /// Durante o "grab": os objetos arrastados, desenhados onde o cursor (já resolvido: snap, orto) os põe.
     fn quadro_arrasto(&self, corpo: &[u8]) -> Result<Vec<u8>, String> {
         let m: PedidoQuadroArrasto = ler("quadro_arrasto", corpo)?;
-        let r = self.resolver_mouse(&m.vista, m.x, m.y);
+        let vista = self.doc.vista_de_trabalho(&m.vista);
+        let r = self.resolver_mouse(&vista, m.x, m.y);
         let (dx, dy) = self.sessao.deslocamento_do_arrasto(r.ponto).unwrap_or((0.0, 0.0));
-        Ok(quadro::montar_deslocado(&self.doc, &m.vista, m.fundo_claro, self.sessao.selecao(), dx, dy))
+        Ok(quadro::montar_deslocado(&self.doc, &vista, m.fundo_claro || self.doc.aba().is_some(), self.sessao.selecao(), dx, dy))
     }
 }

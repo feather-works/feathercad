@@ -16,6 +16,7 @@ mod idioma;
 mod inicio;
 mod mcp_vivo;
 mod motor;
+mod papel;
 mod propriedades;
 mod quadro;
 mod recuperacao;

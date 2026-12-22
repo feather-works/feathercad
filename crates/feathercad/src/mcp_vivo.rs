@@ -141,6 +141,8 @@ impl Vivo {
             Some("tools/call") => {
                 let ag = &mut self.agente;
                 std::mem::swap(&mut ag.doc, motor.ponte.documento_mut());
+                // A IA trabalha no Modelo, mesmo com um layout na tela.
+                ag.doc.trabalhar_no_modelo();
                 let versao = ag.doc.versao();
                 ag.tema_claro = Some(tema_claro);
                 ag.arquivo = motor.ponte.caminho_do_arquivo().map(PathBuf::from);
@@ -150,6 +152,7 @@ impl Vivo {
                 *dxf_perderia = ag.dxf_perderia;
                 r.incompleto = ag.incompleto.take();
                 r.mudou_o_desenho = ag.doc.versao() != versao;
+                ag.doc.retomar_aba();
                 std::mem::swap(&mut ag.doc, motor.ponte.documento_mut());
                 if r.mudou_o_desenho {
                     motor.ponte.depois_de_mudanca_externa();

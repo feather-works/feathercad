@@ -92,6 +92,8 @@ de o DXF fechar.
 Pedido original (29/09): "todo projeto tem que estar numa **folha** (moldura, carimbo, escala)" e o app deve ter **layout/espaço do papel como o
 AutoCAD**, com exportar PDF e imagem. Isto estava só na memória; vira item de plano.
 
+**Feito em 22/12/2026:** (1). Detalhes no `CLAUDE.md`, "Espaço do papel".
+
 Ordem: (1) `quadro` desenha a viewport (recorta o modelo pela moldura e aplica `escala_modelo`/`centro_modelo`), (2) `.fcdz` guarda layouts e viewports,
 (3) PDF exporta um layout por página, (4) viewport editável (mover, redimensionar, escala travada, camadas congeladas por viewport), (5) MSPACE/PSPACE,
 (6) carimbo e campos ligados ao layout (a "folha" atual vira o bloco do layout), (7) DXF grava `LAYOUT` + `VIEWPORT` (depende do R2000+), (8) PNG/SVG.
@@ -111,7 +113,7 @@ inventário, não fila.
 | 1a | Pegas, polar/rastreio, chanfro/quebrar/unir/explodir | 3–4 | Fecha o 2D diário. |
 | 1b | Spline, MTEXT, elipse real, cotas restantes, PEDIT | 3–4 | Já alinhado com "últimas entidades". |
 | 2 | DXF: ler tudo (`Bruto`), ida e volta no corpus, gravador R2000+ | 4–5 | DWG adiado. |
-| 3 | Espaço do papel: viewport no quadro, `.fcdz`, PDF, edição | 3–4 | Esqueleto já existe. |
+| 3 | Espaço do papel: viewport no quadro, `.fcdz`, PDF, edição | 3–4 | Em andamento (22/12/2026). |
 | 4 | MCP e engenharia | devagar | Só depois das fases 0–3. |
 
 Cada fase fecha com `cargo test` + `cargo clippy -D warnings` limpos e o número do benchmark anotado no `CLAUDE.md`.

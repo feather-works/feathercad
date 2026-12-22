@@ -250,7 +250,7 @@ fn desenhar(largura_mm: f64, escala: f64, campos: &Campos, numero_da_folha: usiz
 // ---------------------------------------------------------------- no documento
 
 impl Documento {
-    fn milimetros_da_unidade(&self) -> f64 {
+    pub(crate) fn milimetros_da_unidade(&self) -> f64 {
         self.unidade().unwrap_or(Unidade::Milimetro).em_milimetros()
     }
 
@@ -272,7 +272,7 @@ impl Documento {
     pub fn folhas_inseridas(&self) -> Vec<InfoFolha> {
         let em_mm = self.milimetros_da_unidade();
         let mut lista = Vec::new();
-        for e in &self.entidades {
+        for e in self.entidades.iter().filter(|e| e.espaco == Espaco::Modelo) {
             let Geometria::Insercao { bloco, ponto, escala_x, rotacao, .. } = &e.geometria else { continue };
             let Some(b) = self.blocos.get(*bloco).filter(|b| b.nome.starts_with(PREFIXO)) else { continue };
             let Some((min, max)) = self.caixa_guardada_do_bloco(*bloco) else { continue };

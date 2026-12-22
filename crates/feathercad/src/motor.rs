@@ -49,7 +49,9 @@ pub struct Estado {
     pub selecao_rev: u64,
     pub cota_tamanho: Option<f64>,
     pub layouts: Vec<Layout>,
-    pub espaco_ativo: Value,
+    /// O layout na tela (`None` = a aba Modelo) e a viewport em que se entrou.
+    pub aba: Option<String>,
+    pub viewport_aberta: Option<u64>,
     pub fundo: String,
     pub snap: bool,
     pub orto: bool,

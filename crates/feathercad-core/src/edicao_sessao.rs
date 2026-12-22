@@ -148,7 +148,7 @@ impl Sessao {
         }
     }
 
-    pub(crate) fn limpar_selecao(&mut self) {
+    pub fn limpar_selecao(&mut self) {
         if !self.selecao.is_empty() {
             self.selecao.clear();
             self.rev_selecao += 1;

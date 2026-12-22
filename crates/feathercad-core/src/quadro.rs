@@ -24,7 +24,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::documento::{cantos_da_imagem, AlinhaH, AlinhaV, Documento, Geometria, Id, LinhaDePadrao, Propriedades, TipoLinha, PROFUNDIDADE_MAXIMA};
+use crate::documento::{cantos_da_imagem, AlinhaH, AlinhaV, Documento, Espaco, Geometria, Id, LinhaDePadrao, Propriedades, TipoLinha, PROFUNDIDADE_MAXIMA};
 use crate::fundo::{marcas, Marca};
 use crate::geom::{amostrar_arco, segmento_com_bulge, varredura_graus, Ponto, Transf};
 use crate::vista::Vista;
@@ -774,8 +774,8 @@ pub fn montar(doc: &Documento, vista: &Vista, versao_conhecida: Option<u64>, fun
     montar_com_selecao(doc, vista, versao_conhecida, fundo, fundo_claro, &BTreeSet::new(), 0)
 }
 
-/// Como `montar`, para impressão: arcos e círculos com `tolerancia_px` de erro (a tela usa 0,5 px; o papel pede bem menos,
-fn area_de_corte(vista: &Vista) -> (Ponto, Ponto) {
+/// O pedaço do desenho que a vista mostra (girada, tudo).
+pub fn area_de_corte(vista: &Vista) -> (Ponto, Ponto) {
     if vista.rotacao_x.abs() > 1e-4 || vista.rotacao_z.abs() > 1e-4 {
         PLANO_TODO
     } else {
@@ -786,20 +786,21 @@ fn area_de_corte(vista: &Vista) -> (Ponto, Ponto) {
 /// Como `montar`, para impressão: arcos e círculos com `tolerancia_px` de erro (a tela usa 0,5 px; o papel pede bem menos,
 /// senão um círculo pequeno sai como um octógono). Sempre é um quadro novo, sem fundo.
 pub fn montar_fino(doc: &Documento, vista: &Vista, fundo_claro: bool, tolerancia_px: f64) -> Vec<u8> {
-    montar_fino_filtrado(doc, vista, fundo_claro, tolerancia_px, None)
+    montar_fino_filtrado(doc, vista, fundo_claro, tolerancia_px, (&Espaco::Modelo, area_de_corte(vista)), None)
 }
 
 /// Como `montar_fino`, só com as entidades da `camada` (um bloco vai inteiro com a camada da sua inserção):
 /// o PDF desenha camada por camada para o leitor poder ligar e desligar cada uma.
-pub fn montar_fino_da_camada(doc: &Documento, vista: &Vista, fundo_claro: bool, tolerancia_px: f64, camada: usize) -> Vec<u8> {
-    montar_fino_filtrado(doc, vista, fundo_claro, tolerancia_px, Some(camada))
+pub fn montar_fino_da_camada(doc: &Documento, vista: &Vista, fundo_claro: bool, tolerancia_px: f64, camada: usize, onde: (&Espaco, (Ponto, Ponto))) -> Vec<u8> {
+    montar_fino_filtrado(doc, vista, fundo_claro, tolerancia_px, onde, Some(camada))
 }
 
-fn montar_fino_filtrado(doc: &Documento, vista: &Vista, fundo_claro: bool, tolerancia_px: f64, camada: Option<usize>) -> Vec<u8> {
-    let ctx = Contexto { doc, vista, area: area_de_corte(vista), tolerancia: tolerancia_px / vista.escala, fundo_claro, simplificar: false };
+/// `onde` = o espaço e o pedaço dele a desenhar.
+fn montar_fino_filtrado(doc: &Documento, vista: &Vista, fundo_claro: bool, tolerancia_px: f64, (espaco, area): (&Espaco, (Ponto, Ponto)), camada: Option<usize>) -> Vec<u8> {
+    let ctx = Contexto { doc, vista, area, tolerancia: tolerancia_px / vista.escala, fundo_claro, simplificar: false };
     let mut dentro = Saida::default();
     let raiz = Nivel { t: Transf::IDENTIDADE, herdada: None, profundidade: 0, destaque: false };
-    for e in doc.entidades().iter().filter(|e| camada.is_none() || camada == Some(e.camada)) {
+    for e in doc.entidades().iter().filter(|e| (camada.is_none() || camada == Some(e.camada)) && e.espaco == *espaco) {
         desenhar(&ctx, &Peca { camada: e.camada, cor: e.cor, geo: &e.geometria, destaque: false, props: &e.props }, &raiz, &mut dentro);
     }
     escrever_quadro(0, &dentro, vista, None)
@@ -808,28 +809,40 @@ fn montar_fino_filtrado(doc: &Documento, vista: &Vista, fundo_claro: bool, toler
 /// Como `montar`, com os objetos `selecao` na cor de seleção. `revisao` é o contador da seleção: entra
 /// na versão do quadro (`versão do desenho + revisão × 2³²`), porque mudar só a seleção também refaz o quadro.
 pub fn montar_com_selecao(doc: &Documento, vista: &Vista, versao_conhecida: Option<u64>, fundo: Option<f64>, fundo_claro: bool, selecao: &BTreeSet<Id>, revisao: u64) -> Vec<u8> {
-    montar_arrastando(doc, vista, versao_conhecida, fundo, fundo_claro, selecao, revisao, false)
+    montar_arrastando(doc, vista, versao_conhecida, fundo, fundo_claro, selecao, revisao, false, &Espaco::Modelo)
 }
 
 /// Como `montar_com_selecao`; com `ocultar_selecao` os objetos selecionados **não** entram (durante o arrasto
 /// eles são desenhados por `montar_deslocado`, na posição nova). A versão muda ao ligar/desligar isso.
 #[allow(clippy::too_many_arguments)]
-pub fn montar_arrastando(doc: &Documento, vista: &Vista, versao_conhecida: Option<u64>, fundo: Option<f64>, fundo_claro: bool, selecao: &BTreeSet<Id>, revisao: u64, ocultar_selecao: bool) -> Vec<u8> {
+pub fn montar_arrastando(doc: &Documento, vista: &Vista, versao_conhecida: Option<u64>, fundo: Option<f64>, fundo_claro: bool, selecao: &BTreeSet<Id>, revisao: u64, ocultar_selecao: bool, espaco: &Espaco) -> Vec<u8> {
     let versao = doc.versao() + (revisao << 32) + if ocultar_selecao { 1 << 62 } else { 0 };
     if versao_conhecida == Some(versao) {
         return MAGIA_IGUAL.to_vec();
     }
-    let ctx = Contexto { doc, vista, area: area_de_corte(vista), tolerancia: TOLERANCIA_DO_ARCO_PX / vista.escala, fundo_claro, simplificar: true };
+    let dentro = da_tela(doc, vista, area_de_corte(vista), fundo_claro, selecao, ocultar_selecao, espaco);
+    escrever_quadro(versao, &dentro, vista, fundo)
+}
+
+/// O Modelo por uma viewport: `vista` é a de [`Documento::vista_da_viewport`] e `area`, o pedaço do Modelo a desenhar.
+/// O corte exato na moldura é de quem pinta.
+pub fn montar_viewport(doc: &Documento, vista: &Vista, area: (Ponto, Ponto), fundo_claro: bool, selecao: &BTreeSet<Id>, ocultar_selecao: bool) -> Vec<u8> {
+    escrever_quadro(0, &da_tela(doc, vista, area, fundo_claro, selecao, ocultar_selecao, &Espaco::Modelo), vista, None)
+}
+
+/// As entidades de `espaco` na `area`, como a tela as mostra.
+fn da_tela(doc: &Documento, vista: &Vista, area: (Ponto, Ponto), fundo_claro: bool, selecao: &BTreeSet<Id>, ocultar_selecao: bool, espaco: &Espaco) -> Saida {
+    let ctx = Contexto { doc, vista, area, tolerancia: TOLERANCIA_DO_ARCO_PX / vista.escala, fundo_claro, simplificar: true };
     let mut dentro = Saida { lod: true, ..Saida::default() };
     let raiz = Nivel { t: Transf::IDENTIDADE, herdada: None, profundidade: 0, destaque: false };
-    for e in doc.entidades() {
+    for e in doc.entidades().iter().filter(|e| e.espaco == *espaco) {
         let selecionada = selecao.contains(&e.id);
         if selecionada && ocultar_selecao {
             continue;
         }
         desenhar(&ctx, &Peca { camada: e.camada, cor: e.cor, geo: &e.geometria, destaque: selecionada, props: &e.props }, &raiz, &mut dentro);
     }
-    escrever_quadro(versao, &dentro, vista, fundo)
+    dentro
 }
 
 /// Só os objetos `selecao`, movidos de `(dx, dy)`, na cor de seleção e sem fundo: a camada do arrasto ao vivo.

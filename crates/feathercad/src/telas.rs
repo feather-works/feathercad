@@ -141,7 +141,8 @@ impl App {
             arrastados: d.arrastados.as_ref().map(|a| (&a.cena, a.desvio)),
             cursor: d.cursor.as_ref(),
             pegas: &d.pegas,
-            cores: Cores::do_tema(self.claro),
+            papel: d.papel.na_tela.as_ref(),
+            cores: if d.estado.aba.is_some() { Cores::do_papel() } else { Cores::do_tema(self.claro) },
             tamanho: d.tamanho(),
             textos: [t("entrada.distancia"), t("entrada.angulo")],
         });
@@ -195,12 +196,14 @@ impl App {
                 nav("zoom_mais", "navegacao.maisZoom", Msg::Zoom(FATOR_DO_ZOOM)),
                 nav("zoom_menos", "navegacao.menosZoom", Msg::Zoom(1.0 / FATOR_DO_ZOOM)),
                 nav("enquadrar", "navegacao.ajustar", Msg::Ajustar),
-                nav("⟳", "navegacao.orbita", Msg::Vista(d.vista.rotacao_x + 15.0, d.vista.rotacao_z + 15.0)),
             ]
+            .push_maybe(d.estado.aba.is_none().then(|| nav("⟳", "navegacao.orbita", Msg::Vista(d.vista.rotacao_x + 15.0, d.vista.rotacao_z + 15.0))))
             .spacing(1),
         )
         .padding(2)
         .style(|_| Style::default().background(COR_PAINEL().alpha(0.85)).border(Border::rounded(6.0).color(COR_BORDA(), 1.0)));
+        // O papel não gira: sem o cubo nem a órbita.
+        let cubo: Element<'a, Msg> = if d.estado.aba.is_some() { Space::new(0, 0).into() } else { cubo.into() };
         container(column![cubo, barra].spacing(4).align(Align::Center)).width(Length::FILL).align_x(Align::End).padding(10).into()
     }
 
@@ -244,8 +247,7 @@ impl App {
         let fundos = [("nada", "rodape.fundoNada"), ("pontos", "rodape.fundoPontos"), ("grade", "rodape.fundoGrade")];
         let fundo = row(fundos.into_iter().map(|(m, chave)| button(text(t(chave)).size(11)).padding([2u16, 8]).style(estilo_botao_pequeno(e.fundo == m)).on_press(Msg::Fundo(m)).into())).spacing(2);
         // As abas de espaço: Modelo, os layouts e ＋ (o antigo `abas-layout.ts`).
-        let modelo = e.espaco_ativo.as_str() == Some("modelo") || e.espaco_ativo.is_null();
-        let ativo = e.espaco_ativo.get("layout").and_then(|v| v.as_str());
+        let (modelo, ativo) = (e.aba.is_none(), e.aba.as_deref());
         let espacos = row(std::iter::once(button(text(t("rodape.modeloAba")).size(11)).padding([2u16, 8]).style(estilo_aba_faixa(modelo)).on_press(Msg::Espaco("modelo".into())).into())
             .chain(e.layouts.iter().map(|l| button(text(l.nome.clone()).size(11)).padding([2u16, 8]).style(estilo_aba_faixa(ativo == Some(l.nome.as_str()))).on_press(Msg::Espaco(l.nome.clone())).into()))
             .chain([tooltip(button(text("＋").size(11)).padding([2u16, 6]).style(estilo_botao_pequeno(false)).on_press(Msg::NovoLayout), t("rodape.novoLayout"), TooltipPosition::Top).into()]))

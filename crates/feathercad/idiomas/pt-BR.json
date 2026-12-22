@@ -1380,6 +1380,11 @@
       "cancelar": "Cancelar"
     }
   },
+  "papel": {
+    "semNome": "Dê um nome ao layout.",
+    "nomeRepetido": "Já existe uma aba com esse nome.",
+    "semPapel": "Escolha um tamanho de papel da lista."
+  },
   "contar": {
     "clique": "CONTAR Clique num objeto para contar os iguais a ele (Enter termina):",
     "resultado": "{n} objeto(s) iguais a este (mesmo tipo e medida, folga de 1 %) — por camada: {camadas}. Estão selecionados.",
