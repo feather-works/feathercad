@@ -1157,6 +1157,13 @@
       "privacidade": "Everything runs on this machine. The server only opens and writes .dxf, .fcdz and .fct files, and never overwrites an existing file unless the AI explicitly asks."
     }
   },
+  "recuperacao": {
+    "pulada": "A recovered drawing closed FeatherCAD while opening and was skipped. The copy is in {pasta}",
+    "marca": "(recovered)",
+    "voltaram": "FeatherCAD closed without saving last time. Drawings brought back: {n}. Check and save them.",
+    "perdidos": "Recovery copies that could not be opened: {n}.",
+    "falhou": "The recovery copy was not written ({motivo}). Save the drawing with Ctrl+S."
+  },
   "exportar": {
     "titulo": "Export PDF",
     "corpo": "Pick the paper, the orientation and which sheets go into the PDF. Each sheet becomes a page.",

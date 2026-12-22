@@ -24,13 +24,15 @@ use crate::inicio::{Inicio, MsgInicio};
 use crate::mcp_vivo::{self, PedidoMcp, Vivo};
 use crate::motor::ItemDeMenu;
 use crate::propriedades::{MsgProps, Propriedades};
-use crate::arquivos;
+use crate::{arquivos, recuperacao};
 
 pub const ID_COMANDO: &str = "linha-de-comando";
 /// A IA conta como "trabalhando" por este tempo depois da última ferramenta.
 pub const IA_ATIVA_POR: Duration = Duration::from_secs(4);
 /// Quanto tempo um aviso fica na tela.
 const AVISO_POR: Duration = Duration::from_secs(6);
+/// De quanto em quanto tempo os desenhos por salvar ganham cópia de recuperação.
+const COPIAR_A_CADA: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Janela {
@@ -94,6 +96,8 @@ pub enum Msg {
     Fita(MsgProps),
     CamadaAtual(String),
     CamadaChave(&'static str),
+    /// A cópia de recuperação terminou de gravar.
+    Copiado(recuperacao::Gravadas),
 }
 
 impl From<EventoArea> for Msg {
@@ -142,6 +146,13 @@ pub struct App {
     pub camadas_fita: Vec<crate::camadas::Linha>,
     pub nomes_camadas: Vec<String>,
     versao_fita: Option<(u64, u64)>,
+    /// Os desenhos com cópia de recuperação no disco: `Doc::id` → a versão copiada.
+    copias: HashMap<u64, u64>,
+    /// Os que voltaram de uma queda e ainda não têm cópia nova: até lá as da queda ficam.
+    recuperados: Vec<u64>,
+    copiando: bool,
+    ultima_copia: Option<Instant>,
+    avisou_copia: bool,
 }
 
 impl App {
@@ -190,9 +201,19 @@ impl App {
             camadas_fita: Vec::new(),
             nomes_camadas: Vec::new(),
             versao_fita: None,
+            copias: HashMap::new(),
+            recuperados: Vec::new(),
+            copiando: false,
+            ultima_copia: None,
+            avisou_copia: false,
         };
         let abrir = arquivos.into_iter().map(|a| Task::done(Msg::Abrir(Some(a.into()))));
         let mut app = app;
+        let recolhido = recuperacao::recolher();
+        app.receber_recuperados(recolhido.desenhos);
+        for p in recolhido.puladas {
+            app.avisar(tv("recuperacao.pulada", &[("pasta", &p.to_string_lossy())]), true);
+        }
         let miniaturas = app.pedir_miniaturas();
         (app, Task::batch(abrir.chain([miniaturas])))
     }
@@ -268,6 +289,7 @@ impl App {
             }
             None => {
                 let _ = self.config.gravar();
+                recuperacao::apagar_tudo();
                 mcp_vivo::encerrar();
                 Task::window(WindowCmd::Close)
             }
@@ -528,6 +550,10 @@ impl App {
         if mexeu {
             self.ia_em = Some(Instant::now());
             d.invalidar();
+            // O desenho pode ser outro com o mesmo número de versão: a cópia de recuperação é refeita.
+            if let Some(v) = self.copias.get_mut(&d.id) {
+                *v = u64::MAX;
+            }
             // A IA mexeu sem aba aberta: o desenho dela ganha uma aba (sem recarregar: o Ctrl+Z dela fica).
             if sem_aba {
                 let novo = self.doc_novo();
@@ -878,11 +904,106 @@ impl App {
         Task::none()
     }
 
-    fn tique(&mut self) {
+    fn tique(&mut self) -> Task<Msg> {
         self.avisos.retain(|(_, _, quando)| quando.elapsed() < AVISO_POR);
         self.vigiar_disco();
         if self.janelas.aberta(Janela::Monitor) {
             self.monitor.amostrar();
+        }
+        if !self.recuperados.is_empty() {
+            recuperacao::abriu_bem();
+        }
+        self.copiar_para_recuperacao()
+    }
+
+    // ---------------------------------------------------------------- recuperação
+
+    /// Copia os desenhos por salvar que mudaram desde a última cópia; a gravação corre em segundo plano.
+    fn copiar_para_recuperacao(&mut self) -> Task<Msg> {
+        if self.copiando || self.ultima_copia.is_some_and(|t| t.elapsed() < COPIAR_A_CADA) {
+            return Task::none();
+        }
+        let copias = self.a_copiar();
+        if copias.is_empty() {
+            return Task::none();
+        }
+        self.copiando = true;
+        self.ultima_copia = Some(Instant::now());
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || recuperacao::gravar(copias)).await.unwrap_or_else(|e| recuperacao::Gravadas { certas: Vec::new(), erro: Some(e.to_string()) })
+            },
+            Msg::Copiado,
+        )
+    }
+
+    pub(crate) fn a_copiar(&mut self) -> Vec<recuperacao::Copia> {
+        let copias = &self.copias;
+        self.docs
+            .iter_mut()
+            .filter(|d| d.estado.sujo && copias.get(&d.id) != Some(&d.estado.versao))
+            .map(|d| recuperacao::Copia { id: d.id, versao: d.estado.versao, nome: d.nome(), doc: d.motor.ponte.documento_mut().copia_sem_historico() })
+            .collect()
+    }
+
+    fn copiado(&mut self, r: recuperacao::Gravadas) {
+        self.copiando = false;
+        self.copias.extend(r.certas);
+        match r.erro {
+            // Uma vez por falha: de minuto em minuto o mesmo aviso só atrapalharia.
+            Some(e) if !self.avisou_copia => {
+                self.avisou_copia = true;
+                self.avisar(tv("recuperacao.falhou", &[("motivo", &e)]), true);
+            }
+            Some(_) => {}
+            None => self.avisou_copia = false,
+        }
+    }
+
+    /// Apaga a cópia de quem foi salvo ou fechado (e a que terminou de gravar depois disso).
+    fn limpar_copias(&mut self) {
+        let docs = &self.docs;
+        let por_salvar = |id: u64| docs.iter().any(|d| d.id == id && d.estado.sujo);
+        self.copias.retain(|id, _| {
+            let fica = por_salvar(*id);
+            if !fica {
+                recuperacao::apagar(*id);
+            }
+            fica
+        });
+        if !self.recuperados.is_empty() {
+            let copias = &self.copias;
+            self.recuperados.retain(|id| por_salvar(*id) && !copias.contains_key(id));
+            if self.recuperados.is_empty() {
+                recuperacao::apagar_recolhidas();
+            }
+        }
+    }
+
+    /// Os desenhos de uma execução que caiu voltam em abas, sem arquivo e por salvar.
+    pub(crate) fn receber_recuperados(&mut self, desenhos: Vec<(String, Vec<u8>)>) {
+        let total = desenhos.len();
+        for (nome, bytes) in desenhos {
+            let mut d = self.doc_novo();
+            if let Err(e) = d.motor.abrir(&bytes) {
+                self.monitor.registrar(Nivel::Erro, "FeatherCAD", &format!("cópia de recuperação de \"{nome}\": {e}"));
+                continue;
+            }
+            d.motor.ponte.documento_mut().marcar_por_salvar();
+            let sem_extensao = nome.strip_suffix(".dxf").or_else(|| nome.strip_suffix(".fcdz")).unwrap_or(&nome);
+            let marca = t("recuperacao.marca");
+            d.sem_titulo = format!("{} {marca}", sem_extensao.trim_end_matches(marca.as_str()).trim_end());
+            d.invalidar();
+            d.ajustar();
+            self.recuperados.push(d.id);
+            self.acrescentar(d);
+        }
+        let voltaram = self.recuperados.len();
+        if voltaram > 0 {
+            self.avisar(tv("recuperacao.voltaram", &[("n", &voltaram.to_string())]), false);
+        }
+        if voltaram < total {
+            self.avisar(tv("recuperacao.perdidos", &[("n", &(total - voltaram).to_string())]), true);
         }
     }
 }
@@ -946,6 +1067,7 @@ impl pelicano::App for App {
         if let (Some(p), Some(i)) = (self.props.as_mut(), self.ativa) {
             p.recarregar(&mut self.docs[i]);
         }
+        self.limpar_copias();
         self.recarregar_fita();
         let imagens = self.carregar_imagens();
         Task::batch([tarefa, imagens])
@@ -1154,7 +1276,8 @@ impl App {
             Msg::Pagina(m) => return self.inicio_msg(m),
             Msg::Mcp(p) => return self.mcp(p),
             Msg::Monitor(e) => return self.monitor.atualizar(e),
-            Msg::Tique => self.tique(),
+            Msg::Tique => return self.tique(),
+            Msg::Copiado(r) => self.copiado(r),
             Msg::QuadroDoArrasto => {
                 if let Some(d) = self.doc_mut() {
                     d.em_dia();

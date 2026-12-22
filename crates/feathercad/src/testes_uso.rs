@@ -77,3 +77,41 @@ fn espaco_confirma_o_comando_e_o_ponto_e_repete() {
     digitar(&mut a, " ");
     assert_eq!(ferramenta(&a), "linha", "espaço vazio repete, como o Enter");
 }
+
+#[test]
+fn recuperado_volta_sem_arquivo_por_salvar_e_o_salvo_nao_tem_copia() {
+    let mut a = app();
+    linha(&mut a, "0");
+    let copias = a.a_copiar();
+    assert_eq!(copias.len(), 1);
+    let bytes = feathercad_io::gravar(&copias[0].doc, feathercad_io::Formato::Fcdz).unwrap().bytes;
+    a.copiado(recuperacao::Gravadas { certas: vec![(copias[0].id, copias[0].versao)], erro: None });
+    assert!(a.a_copiar().is_empty(), "não mudou: não copia de novo");
+    linha(&mut a, "1");
+    assert_eq!(a.a_copiar().len(), 1);
+
+    let mut b = app();
+    b.docs.clear();
+    b.receber_recuperados(vec![("casa.dxf".into(), bytes), ("ruim".into(), Vec::new())]);
+    assert_eq!(b.docs.len(), 1);
+    let d = &b.docs[0];
+    assert!(d.estado.sujo && d.estado.arquivo.is_none());
+    assert_eq!(d.nome(), "casa (recuperado)");
+    assert_eq!(b.avisos.len(), 2, "o que voltou e o que não abriu: {:?}", b.avisos);
+    assert_eq!(b.a_copiar().len(), 1, "ganha cópia nova");
+    // Salvou: a cópia deixa de valer.
+    let id = b.docs[0].id;
+    b.copias.insert(id, 1);
+    let _ = b.gravar_em(0, arquivos::pasta_de_teste().join("recuperado.dxf"), Formato::Dxf);
+    b.limpar_copias();
+    assert!(b.copias.is_empty() && b.recuperados.is_empty() && b.a_copiar().is_empty());
+}
+
+#[test]
+fn falha_da_copia_avisa_uma_vez() {
+    let mut a = app();
+    let falha = || recuperacao::Gravadas { certas: Vec::new(), erro: Some("disco cheio".into()) };
+    a.copiado(falha());
+    a.copiado(falha());
+    assert_eq!(a.avisos.len(), 1);
+}

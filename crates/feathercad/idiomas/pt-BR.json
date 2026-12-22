@@ -1157,6 +1157,13 @@
       "privacidade": "Tudo roda nesta máquina. O servidor só abre e grava arquivos .dxf, .fcdz e .fct, e não sobrescreve arquivo existente sem a IA pedir explicitamente."
     }
   },
+  "recuperacao": {
+    "pulada": "Um desenho recuperado fechou o FeatherCAD ao abrir e foi pulado. A cópia está em {pasta}",
+    "marca": "(recuperado)",
+    "voltaram": "O FeatherCAD fechou sem salvar da última vez. Desenhos que voltaram: {n}. Confira e salve.",
+    "perdidos": "Cópias de recuperação que não abriram: {n}.",
+    "falhou": "A cópia de recuperação não foi gravada ({motivo}). Salve o desenho com Ctrl+S."
+  },
   "exportar": {
     "titulo": "Exportar PDF",
     "corpo": "Escolha o papel, a orientação e quais folhas entram no PDF. Cada folha vira uma página.",
