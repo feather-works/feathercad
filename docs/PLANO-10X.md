@@ -92,7 +92,7 @@ de o DXF fechar.
 Pedido original (29/09): "todo projeto tem que estar numa **folha** (moldura, carimbo, escala)" e o app deve ter **layout/espaço do papel como o
 AutoCAD**, com exportar PDF e imagem. Isto estava só na memória; vira item de plano.
 
-**Feito em 22/12/2026:** (1), (2) e (3). Detalhes no `CLAUDE.md`, "Espaço do papel".
+**Feito em 22/12/2026:** (1), (2), (3) e, do (4) e do (5), entrar na viewport, mover, dar zoom, escolher e travar a escala (falta mexer na moldura e congelar camadas por viewport). Detalhes no `CLAUDE.md`, "Espaço do papel".
 
 Ordem: (1) `quadro` desenha a viewport (recorta o modelo pela moldura e aplica `escala_modelo`/`centro_modelo`), (2) `.fcdz` guarda layouts e viewports,
 (3) PDF exporta um layout por página, (4) viewport editável (mover, redimensionar, escala travada, camadas congeladas por viewport), (5) MSPACE/PSPACE,

@@ -37,6 +37,8 @@ pub struct Doc {
     pub zoom: String,
     pan: Option<Point>,
     orbita: Option<Point>,
+    /// O último clique com o botão esquerdo num layout (o duplo entra na viewport ou sai dela).
+    ultimo_clique: Option<(Instant, Point)>,
     ultimo_clique_da_roda: Option<Instant>,
     /// Sem comando ativo, apertar sobre um objeto o "pega" (grab): arrastar move, soltar sem andar é um clique.
     pegou: Option<Point>,
@@ -119,6 +121,7 @@ impl Doc {
             zoom: String::new(),
             pan: None,
             orbita: None,
+            ultimo_clique: None,
             ultimo_clique_da_roda: None,
             pegou: None,
             puxando: None,
@@ -242,7 +245,30 @@ impl Doc {
         self.mover_cursor();
     }
 
+    /// Anda ou aproxima o Modelo dentro da viewport em que se entrou. `false` = quem anda é a vista.
+    fn navegar_na_viewport(&mut self, corpo: Value) -> bool {
+        if self.estado.viewport_aberta.is_none() {
+            return false;
+        }
+        match self.motor.json::<Option<Estado>>("viewport_navegar", corpo) {
+            Ok(Some(e)) => {
+                self.estado = e;
+                true
+            }
+            Ok(None) => false,
+            Err(e) => {
+                self.erro = Some(e);
+                false
+            }
+        }
+    }
+
     pub fn zoom_em(&mut self, x: f32, y: f32, fator: f32) {
+        if self.navegar_na_viewport(json!({ "vista": self.vista, "x": x, "y": y, "fator": fator })) {
+            self.redesenhar();
+            self.mover_cursor();
+            return;
+        }
         let v = self.motor.vista("vista_zoom", json!({ "vista": self.vista, "x": x, "y": y, "fator": fator }));
         self.vista_mudou(v);
     }
@@ -282,8 +308,11 @@ impl Doc {
                     self.girar_para(self.vista.rotacao_x + f64::from(p.y - antes.y) * 0.5, self.vista.rotacao_z + f64::from(p.x - antes.x) * 0.5);
                 } else if let Some(antes) = self.pan {
                     self.pan = Some(p);
-                    let v = self.motor.vista("vista_deslocar", json!({ "vista": self.vista, "dx": p.x - antes.x, "dy": p.y - antes.y }));
-                    self.vista = v.unwrap_or(self.vista);
+                    let (dx, dy) = (p.x - antes.x, p.y - antes.y);
+                    if !self.navegar_na_viewport(json!({ "vista": self.vista, "x": p.x, "y": p.y, "dx": dx, "dy": dy })) {
+                        let v = self.motor.vista("vista_deslocar", json!({ "vista": self.vista, "dx": dx, "dy": dy }));
+                        self.vista = v.unwrap_or(self.vista);
+                    }
                     if self.ultimo_quadro_do_pan.is_none_or(|t| t.elapsed() >= QUADRO_DO_ARRASTO) {
                         self.ultimo_quadro_do_pan = Some(Instant::now());
                         self.pan_pendente = false;
@@ -327,6 +356,22 @@ impl Doc {
                 self.pan = Some(p);
             }
             MouseButton::Left => {
+                if self.estado.aba.is_some() && self.estado.ferramenta == "nenhuma" {
+                    let duplo = self.ultimo_clique.take().is_some_and(|(t, a)| t.elapsed() < DUPLO_CLIQUE && (p.x - a.x).hypot(p.y - a.y) < LIMIAR_DO_ARRASTO_PX);
+                    if duplo {
+                        match self.motor.json::<Option<Estado>>("viewport_duplo_clique", json!({ "vista": self.vista, "x": p.x, "y": p.y })) {
+                            Ok(Some(e)) => {
+                                (self.janela_por_arrasto, self.pegou, self.puxando) = (None, None, None);
+                                self.aplicar(e);
+                                return None;
+                            }
+                            Ok(None) => {}
+                            Err(e) => self.erro = Some(e),
+                        }
+                    } else {
+                        self.ultimo_clique = Some((Instant::now(), p));
+                    }
+                }
                 if !shift && self.estado.ferramenta == "nenhuma" {
                     if let Ok(e) = self.motor.mouse("arrasto_iniciar", &self.vista, p.x, p.y, false) {
                         if e.ferramenta == "pega" {

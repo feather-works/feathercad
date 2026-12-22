@@ -301,3 +301,64 @@ fn pega_por_dois_cliques_ou_arrastando_e_o_objeto_inteiro_ainda_arrasta() {
     d.area(Mover(para));
     assert!(d.cursor.as_ref().unwrap().pega.is_none());
 }
+
+#[test]
+fn duplo_clique_entra_no_desenho_da_folha_a_roda_aproxima_e_a_janela_configura() {
+    use crate::area::EventoArea::{Apertar, Mover, Roda, Soltar};
+    use crate::caixas::{Caixa, MsgCaixa};
+    use pelicano::MouseButton::{Left, Middle};
+    let mut a = app();
+    linha(&mut a, "0");
+    let _ = a.update(Msg::Espaco("Layout 1".into()));
+    let no_papel = |a: &App, x: f64, y: f64| {
+        let (x, y) = a.doc().unwrap().vista.para_tela(feathercad_core::geom::Ponto::novo(x, y));
+        Point::new(x as f32, y as f32)
+    };
+    let duplo = |a: &mut App, p: Point| {
+        for _ in 0..2 {
+            let d = a.doc_mut().unwrap();
+            d.area(Mover(p));
+            d.area(Apertar(Left, p, p, false));
+            d.area(Soltar(Left, p));
+        }
+    };
+    let escala = |a: &App| a.doc().unwrap().estado.layouts[0].viewports[0].escala_modelo;
+    let (meio, fora) = (no_papel(&a, 148.0, 160.0), no_papel(&a, 3.0, 3.0));
+    let vista = a.doc().unwrap().vista;
+    duplo(&mut a, meio);
+    let d = a.doc_mut().unwrap();
+    assert!(d.estado.viewport_aberta == Some(1) && !d.estado.janela_pendente, "entrou, sem deixar uma janela de seleção aberta");
+    d.area(Roda(100.0, meio));
+    assert!(d.vista == vista, "a folha fica parada");
+    let depois_da_roda = escala(&a);
+    assert!(depois_da_roda > 0.0);
+    let d = a.doc_mut().unwrap();
+    d.area(Apertar(Middle, meio, meio, false));
+    d.area(Mover(Point::new(meio.x + 20.0, meio.y)));
+    d.area(Soltar(Middle, Point::new(meio.x + 20.0, meio.y)));
+    assert!(d.vista == vista && escala(&a) == depois_da_roda);
+    duplo(&mut a, fora);
+    let d = a.doc_mut().unwrap();
+    assert!(d.estado.viewport_aberta.is_none());
+    d.area(Roda(100.0, meio));
+    assert!(d.vista != vista, "fora do desenho a roda aproxima a folha");
+    // A janela: escala da lista e trava; travada, a roda volta a ser da folha.
+    let _ = a.update(Msg::ConfigurarLayout);
+    let Some(Caixa::Layout { escalas, .. }) = &a.caixa else { panic!() };
+    let um_para_50 = escalas.iter().find(|(e, _)| *e == 50.0).unwrap().1.clone();
+    for m in [MsgCaixa::Campo("nome", "Planta".into()), MsgCaixa::Papel("A3".into()), MsgCaixa::Escala(um_para_50), MsgCaixa::Cobrir(true), MsgCaixa::Aplicar] {
+        let _ = a.update(Msg::Caixa(m));
+    }
+    let l = &a.doc().unwrap().estado.layouts[0];
+    assert_eq!((l.nome.as_str(), l.papel.as_str(), l.viewports[0].escala_modelo, l.viewports[0].bloqueada), ("Planta", "A3", 50.0, true));
+    assert!(a.caixa.is_none() && a.doc().unwrap().estado.aba.as_deref() == Some("Planta"));
+    let _ = a.update(Msg::Viewport);
+    let d = a.doc_mut().unwrap();
+    assert_eq!(d.estado.viewport_aberta, Some(1));
+    d.area(Roda(100.0, meio));
+    assert_eq!(escala(&a), 50.0);
+    let _ = a.update(Msg::ConfigurarLayout);
+    let _ = a.update(Msg::Caixa(MsgCaixa::Descartar));
+    let e = &a.doc().unwrap().estado;
+    assert!(e.aba.is_none() && e.layouts.len() == 1);
+}

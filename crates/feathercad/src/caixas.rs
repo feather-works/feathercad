@@ -69,6 +69,8 @@ pub enum Caixa {
     Hachura { padroes: Vec<String>, nomes: Vec<String>, padrao: String, escalas: Vec<(f64, String)>, rotulos: Vec<String>, escala: f64, previa: Option<Svg> },
     FolhaNova { folhas: Folhas, papel: String, escala: Option<f64>, rotulos: Vec<String>, campos: Value, cobrir: bool, com_selecao: bool },
     FolhaEscala { folhas: Folhas, rotulos: Vec<String>, indice: usize, escala: Option<f64>, rotulos_escala: Vec<String> },
+    /// `viewport` = a em que se entrou, ou a primeira: a escala e a trava são dela.
+    Layout { de: String, nome: String, papel: String, papeis: Vec<String>, em_pe: bool, orientacoes: [String; 2], viewport: Option<u64>, escala: Option<f64>, escalas: Vec<(f64, String)>, rotulos: Vec<String>, bloqueada: bool, unico: bool },
     Carimbo { folhas: Folhas, rotulos: Vec<String>, indice: usize, campos: Value },
     /// `perdas`: o que o PDF não mostra (imagens, textos com letra que a fonte do PDF não tem).
     /// `do_papel`: exporta os `layouts` marcados, cada um no papel dele, em vez das folhas do Modelo.
@@ -155,6 +157,37 @@ impl Caixa {
         Ok(Caixa::FolhaEscala { folhas, rotulos, indice: 0, escala, rotulos_escala })
     }
 
+    /// A janela de configurar o layout que está na tela.
+    pub fn layout(doc: &mut Doc) -> Option<Caixa> {
+        let folhas = Self::folhas(doc).ok()?;
+        let l = doc.estado.layouts.iter().find(|l| Some(&l.nome) == doc.estado.aba.as_ref())?;
+        let v = l.viewports.iter().find(|v| Some(v.id) == doc.estado.viewport_aberta).or(l.viewports.first());
+        let (mut papeis, mut escalas) = (folhas.papeis.clone(), folhas.escalas.clone());
+        if !papeis.contains(&l.papel) {
+            papeis.insert(0, l.papel.clone());
+        }
+        // Quem deu zoom ficou numa escala fora da lista: ela aparece, para aplicar sem mudar.
+        let escala = v.map(|v| v.escala_modelo).filter(|e| *e > 0.0);
+        if let Some(e) = escala.filter(|e| !escalas.iter().any(|(v, _)| (v - e).abs() < 1e-9)) {
+            escalas.insert(0, (e, feathercad_core::folha::texto_da_escala(e)));
+        }
+        let rotulos = std::iter::once(t("papel.automatica")).chain(escalas.iter().map(|(_, s)| s.clone())).collect();
+        Some(Caixa::Layout {
+            de: l.nome.clone(),
+            nome: l.nome.clone(),
+            papel: l.papel.clone(),
+            papeis,
+            em_pe: l.altura_mm > l.largura_mm,
+            orientacoes: [t("papel.deitada"), t("papel.emPe")],
+            viewport: v.map(|v| v.id),
+            escala,
+            escalas,
+            rotulos,
+            bloqueada: v.is_some_and(|v| v.bloqueada),
+            unico: doc.estado.layouts.len() == 1,
+        })
+    }
+
     pub fn carimbo(doc: &mut Doc) -> Result<Caixa, String> {
         let folhas = Self::folhas(doc)?;
         let rotulos = folhas.folhas.iter().map(|f| folhas.rotulo(f)).collect();
@@ -201,6 +234,10 @@ impl Caixa {
             (c @ Caixa::Hachura { .. }, m) => c.update_hachura(m, doc),
             (c @ (Caixa::FolhaNova { .. } | Caixa::FolhaEscala { .. } | Caixa::Carimbo { .. }), m) => match doc {
                 Some(d) => c.update_folha(m, d),
+                None => Saida::Fechar,
+            },
+            (c @ Caixa::Layout { .. }, m) => match doc {
+                Some(d) => c.update_layout(m, d),
                 None => Saida::Fechar,
             },
             (c @ Caixa::Exportar { .. }, m) => match doc {
@@ -287,6 +324,48 @@ impl Caixa {
             _ => {}
         }
         Saida::Nada
+    }
+
+    fn update_layout(&mut self, msg: MsgCaixa, d: &mut Doc) -> Saida {
+        let Caixa::Layout { de, nome, papel, em_pe, viewport, escala, escalas, bloqueada, .. } = self else { return Saida::Nada };
+        let pedido = match msg {
+            MsgCaixa::Campo(_, v) => {
+                *nome = v;
+                return Saida::Nada;
+            }
+            MsgCaixa::Papel(p) => {
+                *papel = p;
+                return Saida::Nada;
+            }
+            MsgCaixa::Orientacao(o) => {
+                *em_pe = o == t("papel.emPe");
+                return Saida::Nada;
+            }
+            MsgCaixa::Escala(s) => {
+                *escala = escalas.iter().find(|(_, r)| *r == s).map(|(v, _)| *v);
+                return Saida::Nada;
+            }
+            MsgCaixa::Cobrir(v) => {
+                *bloqueada = v;
+                return Saida::Nada;
+            }
+            MsgCaixa::Aplicar => {
+                let v = viewport.map(|id| json!({ "id": id, "escala": escala, "bloqueada": bloqueada }));
+                json!({ "acao": "layout_configurar", "de": de, "nome": nome, "papel": papel, "em_pe": em_pe, "viewport": v })
+            }
+            MsgCaixa::Descartar => json!({ "acao": "layout_apagar", "nome": de }),
+            _ => return Saida::Nada,
+        };
+        match d.motor.estado_de("papel_acao", pedido) {
+            Ok(e) => {
+                d.aplicar(e);
+                if d.estado.aba.is_some() {
+                    d.ajustar();
+                }
+                Saida::Fechar
+            }
+            Err(e) => Saida::Erro(t(&e)),
+        }
     }
 
     fn update_exportar(&mut self, msg: MsgCaixa, d: &mut Doc) -> Saida {
@@ -423,6 +502,29 @@ impl Caixa {
                     .secundario(t("folha.escala.fechar"), Some(fechar.clone()))
                     .botao(dialogo::botao_secundario(t("folha.escala.ajustar"), tem.then(|| f(MsgCaixa::Ajustar))))
                     .primario(t("folha.escala.aplicar"), tem.then(|| f(MsgCaixa::Aplicar)))
+            }
+            Caixa::Layout { nome, papel, papeis, em_pe, orientacoes, viewport, escala, escalas, rotulos, bloqueada, unico, .. } => {
+                let orientacao = orientacoes[usize::from(*em_pe)].clone();
+                let atual = escala.and_then(|e| escalas.iter().find(|(v, _)| (v - e).abs() < 1e-9)).map_or_else(|| rotulos[0].clone(), |(_, s)| s.clone());
+                let mut corpo = column![
+                    campo(t("papel.nome"), text_input("", nome).size(12).on_input(move |s| f(MsgCaixa::Campo("nome", s))).on_submit(f(MsgCaixa::Aplicar)).into()),
+                    row![
+                        campo(t("papel.papel"), pick_list(papeis, Some(papel.clone()), move |s| f(MsgCaixa::Papel(s))).width(Length::FILL).into()),
+                        campo(t("papel.orientacao"), pick_list(orientacoes, Some(orientacao), move |s| f(MsgCaixa::Orientacao(s))).width(Length::FILL).into()),
+                    ]
+                    .spacing(10),
+                ]
+                .spacing(10);
+                if viewport.is_some() {
+                    corpo = corpo
+                        .push(campo(t("papel.escala"), pick_list(rotulos, Some(atual), move |s| f(MsgCaixa::Escala(s))).width(Length::FILL).into()))
+                        .push(checkbox(t("papel.travar"), *bloqueada).on_toggle(move |v| f(MsgCaixa::Cobrir(v))))
+                        .push(text(t("papel.comoMover")).size(12).color(COR_TEXTO_MUTED()));
+                }
+                Dialogo::new(t("papel.configurar"), corpo)
+                    .secundario(t("exportar.cancelar"), Some(fechar.clone()))
+                    .botao(dialogo::botao_secundario(t("papel.apagar"), (!unico).then(|| f(MsgCaixa::Descartar))))
+                    .primario(t("papel.aplicar"), Some(f(MsgCaixa::Aplicar)))
             }
             Caixa::Carimbo { folhas, rotulos, indice, campos } => {
                 let corpo: Element<'a, M> = if folhas.folhas.is_empty() {

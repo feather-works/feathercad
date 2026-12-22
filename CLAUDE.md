@@ -132,6 +132,10 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
 - **A viewport é uma `Vista`** (`vista_da_viewport`), sem copiar nada. O mouse passa por `Ponte::mouse`, que troca a vista
   da tela pela do Modelo quando se está dentro de uma. `escala_modelo` é o denominador; `0` = automática (a menor escala
   padrão em que o desenho cabe, calculada na hora e nunca gravada: abrir a aba não suja o arquivo).
+- **Editar (passo 4)**: duplo clique dentro da moldura entra na viewport, fora dela sai (`viewport_duplo_clique`). Dentro, a
+  roda e o botão do meio mexem no Modelo (`viewport_navegar`; devolve `null` quando quem anda é a folha: fora de uma viewport
+  ou com ela travada). Navegação seguida é **um** passo de desfazer. Nome, papel, orientação, escala, trava e apagar ficam em
+  `Caixa::Layout` (`layout_configurar`/`layout_apagar`). Falta: criar, mover, redimensionar e apagar a moldura.
 - **Desempenho**: a cena de cada viewport cobre o dobro da parte à vista e só se translada enquanto a escala e
   `versao_do_modelo()` são as mesmas.
 - **`.fcdz` formato 2** só quando há algo no papel (`papel_de_fabrica()` = não há; aí grava 1 e a versão anterior abre). A

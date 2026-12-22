@@ -64,7 +64,7 @@ compensa.
 | --- | --- | --- |
 | Camadas (criar, cor, tipo/espessura de linha, ligar, congelar, bloquear) | **F1** | painel + lista na Ribbon |
 | Filtros de camada e **estados de camada** | **F2** | estados = instantâneo salvo no documento |
-| Layouts/pranchas e viewports | **F2** | feito em 22/12/2026: a aba mostra a folha e o Modelo pela viewport; o `.fcdz` guarda e o PDF exporta |
+| Layouts/pranchas e viewports | **F2** | feito em 22/12/2026: a aba mostra a folha e o Modelo pela viewport; o `.fcdz` guarda e o PDF exporta; mover e aproximar o desenho na folha, escala e trava, configurar e apagar layout. Falta criar e redimensionar a moldura |
 | **Substituições por viewport** (cor/espessura/tipo de linha por folha) | **F2/F3** | depende de viewport |
 
 ## 7. Coordenadas e precisão

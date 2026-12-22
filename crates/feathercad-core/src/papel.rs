@@ -59,6 +59,23 @@ impl InfoLayout {
     }
 }
 
+/// O que a janela de configurar um layout muda, tudo num passo de desfazer.
+#[derive(Clone, Debug)]
+pub struct AjusteDeLayout {
+    pub nome: String,
+    pub papel: String,
+    pub em_pe: bool,
+    pub viewport: Option<AjusteDeViewport>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AjusteDeViewport {
+    pub id: Id,
+    /// O denominador; `None` = automática.
+    pub escala: Option<f64>,
+    pub bloqueada: bool,
+}
+
 /// Os layouts com que todo desenho nasce.
 pub fn layouts_de_fabrica() -> Vec<InfoLayout> {
     ["Layout 1", "Layout 2"].map(|n| InfoLayout::novo(n, "A4", 297.0, 210.0)).to_vec()
@@ -274,6 +291,117 @@ impl Documento {
         Ok(())
     }
 
+    /// Muda nome, papel e orientação de um layout, e a escala e a trava de uma viewport dele. As molduras acompanham o
+    /// tamanho da folha. O erro é a chave da mensagem.
+    pub fn layout_configurar(&mut self, de: &str, a: &AjusteDeLayout) -> Result<(), &'static str> {
+        let nome = self.nome_de_layout(&a.nome, Some(de))?;
+        let mut novos = self.layouts.clone();
+        let l = novos.iter_mut().find(|l| l.nome == de).ok_or("papel.naoExiste")?;
+        // O mesmo papel fica com a medida que tem: pode ser um que não está na lista.
+        let (w, h) = if a.papel == l.papel { (l.largura_mm.max(l.altura_mm), l.largura_mm.min(l.altura_mm)) } else { papel_mm(&a.papel).ok_or("papel.semPapel")? };
+        let (w, h) = if a.em_pe { (h, w) } else { (w, h) };
+        let (kx, ky) = (w / l.largura_mm, h / l.altura_mm);
+        if let Some(p) = &a.viewport {
+            let escala = match p.escala {
+                Some(e) if !(e.is_finite() && e > 0.0) => return Err("papel.semEscala"),
+                e => e,
+            };
+            let v = l.viewports.iter_mut().find(|v| v.id == p.id).ok_or("papel.naoExiste")?;
+            v.centro_modelo = self.enquadramento(v).0; // a automática passa a fixa sem sair do lugar
+            v.escala_modelo = escala.unwrap_or(0.0);
+            v.bloqueada = p.bloqueada;
+            if escala.is_none() {
+                v.centro_modelo = Ponto::novo(0.0, 0.0);
+            }
+        }
+        for v in &mut l.viewports {
+            v.centro_papel = Ponto::novo(v.centro_papel.x * kx, v.centro_papel.y * ky);
+            v.largura_papel *= kx;
+            v.altura_papel *= ky;
+        }
+        (l.nome, l.papel, l.largura_mm, l.altura_mm) = (nome.clone(), a.papel.clone(), w, h);
+        let mut passos = Vec::new();
+        if nome != de {
+            for e in self.entidades.iter_mut().filter(|e| matches!(&e.espaco, Espaco::Layout(n) if n == de)) {
+                passos.push(Passo::Trocou(e.clone()));
+                e.espaco = Espaco::Layout(nome.clone());
+            }
+        }
+        self.trocar_layouts(novos, passos);
+        if self.aba.as_deref() == Some(de) {
+            self.aba = Some(nome);
+            self.acertar_espaco();
+        }
+        Ok(())
+    }
+
+    /// Apaga um layout e o que foi desenhado nele. O último fica: um desenho sempre tem uma folha.
+    pub fn layout_apagar(&mut self, nome: &str) -> Result<(), &'static str> {
+        if self.layout(nome).is_none() {
+            return Err("papel.naoExiste");
+        }
+        if self.layouts.len() == 1 {
+            return Err("papel.ultimo");
+        }
+        let novos = self.layouts.iter().filter(|l| l.nome != nome).cloned().collect();
+        let (saem, ficam) = std::mem::take(&mut self.entidades).into_iter().partition(|e| matches!(&e.espaco, Espaco::Layout(n) if n == nome));
+        self.entidades = ficam;
+        let saem: Vec<_> = saem;
+        self.trocar_layouts(novos, saem.into_iter().map(Passo::Removeu).collect());
+        if self.aba.as_deref() == Some(nome) {
+            (self.aba, self.viewport_aberta) = (None, None);
+            self.acertar_espaco();
+        }
+        Ok(())
+    }
+
+    /// A viewport do layout na tela que contém o ponto da folha (a de cima, se há mais de uma).
+    pub fn viewport_em(&self, p: Ponto) -> Option<Id> {
+        let dentro = |v: &&Viewport| {
+            let (min, max) = v.caixa();
+            p.x >= min.x && p.x <= max.x && p.y >= min.y && p.y <= max.y
+        };
+        self.layout_da_aba()?.viewports.iter().rev().find(dentro).map(|v| v.id)
+    }
+
+    /// Anda com o Modelo (`dx`, `dy` em pixels) e aproxima por `fator` em volta do pixel (`x`, `y`), na viewport em que se
+    /// entrou. `false` = não há uma, ou a escala dela está travada. Andar e aproximar em seguida é um passo de desfazer só.
+    pub fn viewport_navegar(&mut self, tela: &Vista, (x, y): (f64, f64), (dx, dy): (f64, f64), fator: f64) -> bool {
+        let Some(v) = self.viewport_aberta().filter(|v| !v.bloqueada && fator.is_finite() && fator > 0.0) else { return false };
+        let (id, (centro, escala)) = (v.id, self.enquadramento(v));
+        let vista = self.vista_da_viewport(v, tela);
+        let p = vista.para_mundo(x, y);
+        let nova = escala / fator;
+        if !(1e-6..=1e9).contains(&nova) {
+            return false;
+        }
+        let centro = Ponto::novo(p.x + (centro.x - p.x) / fator - dx / (vista.escala * fator), p.y + (centro.y - p.y) / fator + dy / (vista.escala * fator));
+        let mut novos = self.layouts.clone();
+        let mexer = |ls: &mut [InfoLayout], aba: Option<&str>| {
+            if let Some(v) = ls.iter_mut().find(|l| Some(l.nome.as_str()) == aba).and_then(|l| l.viewports.iter_mut().find(|v| v.id == id)) {
+                (v.centro_modelo, v.escala_modelo) = (centro, nova);
+            }
+        };
+        mexer(&mut novos, self.aba.as_deref());
+        // O passo de antes só difere nesta mesma navegação: ele já desfaz as duas.
+        let continua = match self.desfazer.last() {
+            Some(Passo::Layouts(antes)) => {
+                let mut antes = antes.clone();
+                mexer(&mut antes, self.aba.as_deref());
+                antes == novos
+            }
+            _ => false,
+        };
+        if continua && self.sujo() {
+            self.layouts = novos;
+            self.refazer.clear();
+            self.mudou_so_o_papel();
+        } else {
+            self.trocar_layouts(novos, Vec::new());
+        }
+        true
+    }
+
     /// O nome aparado, se serve para o layout `de` (`None` = um novo): nem vazio, nem repetido, nem o da aba Modelo.
     fn nome_de_layout(&self, nome: &str, de: Option<&str>) -> Result<String, &'static str> {
         let nome = nome.trim();
@@ -312,6 +440,59 @@ mod testes {
         let (a, b) = (vista.para_tela(Ponto::novo(1000.0, 5.0)), vista.para_tela(Ponto::novo(1010.0, 5.0)));
         assert!((b.0 - a.0 - 400.0).abs() < 1e-6, "200 mm a 2 px por mm: {a:?} {b:?}");
         assert!(((a.0 + b.0) / 2.0 - 400.0).abs() < 1e-6 && (a.1 - 300.0).abs() < 1e-6, "no meio da folha, que está no meio da tela");
+    }
+
+    #[test]
+    fn navegar_na_viewport_segura_o_ponto_sob_o_mouse_desfaz_de_uma_vez_e_a_trava_impede() {
+        let mut d = Documento::default().com_unidade(Some(Unidade::Metro));
+        d.adicionar_linha(Ponto::novo(1000.0, 5.0), Ponto::novo(1010.0, 5.0));
+        d.abrir_aba(Some("Layout 1"));
+        let tela = papel();
+        assert!(!d.viewport_navegar(&tela, (0.0, 0.0), (1.0, 1.0), 1.0), "fora da viewport quem anda é a folha");
+        assert_eq!((d.viewport_em(Ponto::novo(148.0, 100.0)), d.viewport_em(Ponto::novo(2.0, 2.0))), (Some(1), None));
+        d.viewport_entrar(Some(1));
+        let (antes, marca) = (d.vista_de_trabalho(&tela), d.marca_do_historico());
+        let p = antes.para_mundo(300.0, 200.0);
+        for _ in 0..3 {
+            assert!(d.viewport_navegar(&tela, (300.0, 200.0), (0.0, 0.0), 1.25));
+        }
+        let v = d.vista_de_trabalho(&tela);
+        assert!(v.para_mundo(300.0, 200.0).distancia(p) < 1e-9 && (v.escala / antes.escala - 1.953125).abs() < 1e-9);
+        assert!(d.viewport_navegar(&tela, (0.0, 0.0), (30.0, -10.0), 1.0));
+        let (x, y) = d.vista_de_trabalho(&tela).para_tela(p);
+        assert!((x - 330.0).abs() < 1e-6 && (y - 190.0).abs() < 1e-6, "{x} {y}");
+        assert!(d.desfazer() && d.marca_do_historico() == marca && d.vista_de_trabalho(&tela) == antes, "um Ctrl+Z só");
+        // Escolher a escala não tira o desenho do lugar, e travada não anda.
+        let a = AjusteDeLayout { nome: "Layout 1".into(), papel: "A4".into(), em_pe: false, viewport: Some(AjusteDeViewport { id: 1, escala: Some(100.0), bloqueada: true }) };
+        d.layout_configurar("Layout 1", &a).unwrap();
+        let v = d.viewport_aberta().unwrap().clone();
+        assert_eq!(d.enquadramento(&v), (Ponto::novo(1005.0, 5.0), 100.0));
+        assert!(!d.viewport_navegar(&tela, (0.0, 0.0), (5.0, 0.0), 1.0));
+    }
+
+    #[test]
+    fn configurar_e_apagar_layout_levam_o_que_foi_desenhado_nele_e_desfazem() {
+        let mut d = Documento::default();
+        d.adicionar_linha(Ponto::novo(0.0, 0.0), Ponto::novo(9.0, 0.0));
+        d.abrir_aba(Some("Layout 1"));
+        let id = d.adicionar_linha(Ponto::novo(0.0, 0.0), Ponto::novo(50.0, 0.0));
+        let inicio = d.layouts().to_vec();
+        let ajuste = |nome: &str, papel: &str| AjusteDeLayout { nome: nome.into(), papel: papel.into(), em_pe: true, viewport: None };
+        assert_eq!(d.layout_configurar("Layout 1", &ajuste("layout 2", "A3")), Err("papel.nomeRepetido"));
+        assert_eq!(d.layout_configurar("Layout 1", &ajuste("Planta", "Z9")), Err("papel.semPapel"));
+        d.layout_configurar("Layout 1", &ajuste("Planta", "A3")).unwrap();
+        let l = d.layout_da_aba().unwrap();
+        assert_eq!((l.nome.as_str(), l.largura_mm, l.altura_mm), ("Planta", 297.0, 420.0));
+        let (min, max) = l.viewports[0].caixa();
+        assert!(min.x > 0.0 && min.y > 0.0 && max.x < 297.0 && max.y < 420.0, "a moldura acompanha a folha");
+        assert!(d.visivel(d.entidade(id).unwrap()), "o que foi desenhado segue a folha que mudou de nome");
+        assert!(d.desfazer());
+        assert!(d.layouts() == inicio && d.aba() == Some("Layout 1") && d.visivel(d.entidade(id).unwrap()));
+        assert!(d.refazer() && d.aba() == Some("Planta") && d.visivel(d.entidade(id).unwrap()));
+        d.layout_apagar("Planta").unwrap();
+        assert!(d.aba().is_none() && d.entidade(id).is_none() && d.entidades().len() == 1);
+        assert_eq!(d.layout_apagar("Layout 2"), Err("papel.ultimo"));
+        assert!(d.desfazer() && d.abrir_aba(Some("Planta")) && d.visivel(d.entidade(id).unwrap()));
     }
 
     #[test]

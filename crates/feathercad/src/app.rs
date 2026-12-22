@@ -95,6 +95,10 @@ pub enum Msg {
     Ajustar,
     Espaco(String),
     NovoLayout,
+    /// Abre a janela de configurar o layout da tela.
+    ConfigurarLayout,
+    /// Entra na primeira viewport do layout, ou volta à folha.
+    Viewport,
     Fita(MsgProps),
     CamadaAtual(String),
     CamadaChave(&'static str),
@@ -1404,6 +1408,30 @@ impl App {
         Task::none()
     }
 
+    fn despachar_layout(&mut self, msg: &Msg) {
+        match msg {
+            Msg::ConfigurarLayout => {
+                if let Some(d) = self.doc_mut() {
+                    self.caixa = Caixa::layout(d);
+                }
+            }
+            Msg::Viewport => {
+                if let Some(d) = self.doc_mut() {
+                    let primeira = d.estado.layouts.iter().find(|l| Some(&l.nome) == d.estado.aba.as_ref()).and_then(|l| l.viewports.first()).map(|v| v.id);
+                    let id = if d.estado.viewport_aberta.is_some() { None } else { primeira };
+                    d.pedir("papel_acao", json!({ "acao": "viewport_entrar", "id": id }));
+                }
+            }
+            Msg::NovoLayout => {
+                if let Some(d) = self.doc_mut() {
+                    let nome = tv("rodape.layout", &[("n", &(d.estado.layouts.len() + 1).to_string())]);
+                    d.pedir("papel_acao", json!({ "acao": "layout_novo", "nome": nome, "papel": "A4", "em_pe": false }));
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn despachar_resto(&mut self, msg: Msg) -> Task<Msg> {
         match msg {
             Msg::Aba(i) => self.ativar(Some(i)),
@@ -1492,12 +1520,7 @@ impl App {
                     self.camada_fita(json!({ "acao": "propriedade", "indices": [i], "propriedade": prop, "valor": valor }));
                 }
             }
-            Msg::NovoLayout => {
-                if let Some(d) = self.doc_mut() {
-                    let nome = tv("rodape.layout", &[("n", &(d.estado.layouts.len() + 1).to_string())]);
-                    d.pedir("papel_acao", json!({ "acao": "layout_novo", "nome": nome, "papel": "A4", "em_pe": false }));
-                }
-            }
+            Msg::ConfigurarLayout | Msg::Viewport | Msg::NovoLayout => self.despachar_layout(&msg),
             _ => {}
         }
         Task::none()

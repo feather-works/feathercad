@@ -71,6 +71,17 @@ pub struct Layout {
     pub papel: String,
     pub largura_mm: f64,
     pub altura_mm: f64,
+    pub viewports: Vec<Viewport>,
+}
+
+/// Por onde o Modelo aparece numa folha.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Viewport {
+    pub id: u64,
+    /// O denominador da escala; 0 = automática.
+    pub escala_modelo: f64,
+    pub bloqueada: bool,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]

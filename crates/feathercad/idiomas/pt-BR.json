@@ -1388,6 +1388,23 @@
     }
   },
   "papel": {
+    "naoExiste": "Esse layout não existe mais.",
+    "semEscala": "Escolha uma escala maior que zero.",
+    "ultimo": "O desenho precisa de pelo menos um layout.",
+    "entrar": "Mover o desenho na folha (ou duplo clique nele)",
+    "voltar": "Voltar à folha (ou duplo clique fora do desenho)",
+    "configurar": "Configurar a folha",
+    "escala": "Escala do desenho",
+    "automatica": "Automática (mostra tudo)",
+    "nome": "Nome",
+    "papel": "Papel",
+    "orientacao": "Orientação",
+    "deitada": "Deitada",
+    "emPe": "Em pé",
+    "travar": "Travar a escala e a posição do desenho",
+    "comoMover": "Para mover ou aproximar o desenho, dê dois cliques nele e use a roda do mouse.",
+    "apagar": "Apagar o layout",
+    "aplicar": "Aplicar",
     "semNome": "Dê um nome ao layout.",
     "nomeRepetido": "Já existe uma aba com esse nome.",
     "semPapel": "Escolha um tamanho de papel da lista."

@@ -38,7 +38,7 @@ const ALCANCE_DA_PEGA_PX: f64 = 6.0;
 const TRECHO_COM_PEGA_PX: f64 = 40.0;
 
 /// Os nomes de comando que a ponte atende.
-pub const COMANDOS_DA_PONTE: [&str; 57] = [
+pub const COMANDOS_DA_PONTE: [&str; 59] = [
     "estado",
     "comandos",
     "comandos_da_ponte",
@@ -96,6 +96,8 @@ pub const COMANDOS_DA_PONTE: [&str; 57] = [
     "papel_ver",
     "papel_acao",
     "quadro_viewport",
+    "viewport_duplo_clique",
+    "viewport_navegar",
 ];
 
 /// O documento vivo + a sessão de trabalho.
@@ -612,6 +614,8 @@ impl Ponte {
             "papel_ver" => self.papel_ver(corpo),
             "papel_acao" => self.papel_acao(corpo),
             "quadro_viewport" => self.quadro_viewport(corpo),
+            "viewport_duplo_clique" => self.viewport_duplo_clique(corpo),
+            "viewport_navegar" => self.viewport_navegar(corpo),
             "layout_alternar" => self.layout_alternar(corpo),
             _ => Err(format!("comando desconhecido na ponte: `{comando}`")),
         }

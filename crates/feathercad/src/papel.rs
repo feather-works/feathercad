@@ -27,6 +27,7 @@ pub struct Viewport {
     escala: f64,
     origem: (f64, f64),
     versao: u64,
+    pub escala_texto: String,
 }
 
 /// O Modelo já montado para uma viewport.
@@ -59,6 +60,8 @@ impl Pronta {
 pub struct NaTela {
     pub ver: Ver,
     prontas: HashMap<u64, Pronta>,
+    /// A viewport em que se entrou.
+    aberta: Option<u64>,
 }
 
 /// O que a aba guarda do espaço do papel.
@@ -70,6 +73,16 @@ pub struct Papel {
 }
 
 impl Papel {
+    /// A escala da viewport em que se entrou, ou a da única do layout.
+    pub fn escala_texto(&self, aberta: Option<u64>) -> Option<String> {
+        let vs = &self.na_tela.as_ref()?.ver.viewports;
+        let v = match aberta {
+            Some(id) => vs.iter().find(|v| v.id == id),
+            None => vs.first().filter(|_| vs.len() == 1),
+        };
+        v.map(|v| v.escala_texto.clone())
+    }
+
     pub fn imagens(&self) -> impl Iterator<Item = &Imagem> {
         self.na_tela.iter().flat_map(|n| n.prontas.values()).flat_map(|p| p.cena.imagens.iter())
     }
@@ -132,7 +145,7 @@ impl Doc {
                 Err(e) => self.erro = Some(e),
             }
         }
-        self.papel.na_tela = Some(NaTela { ver, prontas });
+        self.papel.na_tela = Some(NaTela { ver, prontas, aberta: self.estado.viewport_aberta });
     }
 }
 
@@ -154,7 +167,9 @@ impl NaTela {
                 r.pop_clip();
             }
             if let Some(p) = Path::rect(moldura) {
-                r.stroke_path(&p, &Stroke::new(1.0), Color::hex("#9aa3ad").unwrap_or(Color::BLACK));
+                // A viewport em que se entrou tem a moldura grossa, como no AutoCAD.
+                let (cor, largura) = if self.aberta == Some(v.id) { ("#14746f", 3.0) } else { ("#9aa3ad", 1.0) };
+                r.stroke_path(&p, &Stroke::new(largura), Color::hex(cor).unwrap_or(Color::BLACK));
             }
         }
         r.pop_clip();

@@ -1388,6 +1388,23 @@
     }
   },
   "papel": {
+    "naoExiste": "That layout no longer exists.",
+    "semEscala": "Choose a scale greater than zero.",
+    "ultimo": "The drawing needs at least one layout.",
+    "entrar": "Move the drawing on the sheet (or double-click it)",
+    "voltar": "Back to the sheet (or double-click outside the drawing)",
+    "configurar": "Sheet setup",
+    "escala": "Drawing scale",
+    "automatica": "Automatic (show everything)",
+    "nome": "Name",
+    "papel": "Paper",
+    "orientacao": "Orientation",
+    "deitada": "Landscape",
+    "emPe": "Portrait",
+    "travar": "Lock the drawing's scale and position",
+    "comoMover": "To move or zoom the drawing, double-click it and use the mouse wheel.",
+    "apagar": "Delete layout",
+    "aplicar": "Apply",
     "semNome": "Give the layout a name.",
     "nomeRepetido": "There is already a tab with that name.",
     "semPapel": "Choose a paper size from the list."

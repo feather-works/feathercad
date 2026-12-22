@@ -197,6 +197,12 @@ impl App {
                 nav("zoom_menos", "navegacao.menosZoom", Msg::Zoom(1.0 / FATOR_DO_ZOOM)),
                 nav("enquadrar", "navegacao.ajustar", Msg::Ajustar),
             ]
+            .push_maybe(d.estado.aba.is_some().then(|| {
+                let (chave, icone) = if d.estado.viewport_aberta.is_some() { ("papel.voltar", "folha") } else { ("papel.entrar", "mover") };
+                nav(icone, chave, Msg::Viewport)
+            }))
+            .push_maybe(d.estado.aba.is_some().then(|| nav("configuracoes", "papel.configurar", Msg::ConfigurarLayout)))
+            .push_maybe(d.papel.escala_texto(d.estado.viewport_aberta).map(|e| tooltip(button(text(e).size(11)).padding([2u16, 6]).style(estilo_botao_pequeno(false)).on_press(Msg::ConfigurarLayout), t("papel.escala"), TooltipPosition::Bottom).padding([4, 6]).style(estilo_dica)))
             .push_maybe(d.estado.aba.is_none().then(|| nav("⟳", "navegacao.orbita", Msg::Vista(d.vista.rotacao_x + 15.0, d.vista.rotacao_z + 15.0))))
             .spacing(1),
         )
@@ -270,9 +276,10 @@ impl App {
         .spacing(10)
         .align(Align::Center);
         if let Some(u) = e.unidade.as_ref().filter(|_| !estreita) {
-            // Na folha tudo é em milímetros, qualquer que seja a unidade do Modelo.
-            let nome = t(&format!("unidade.nomes.{}", if e.aba.is_some() { "mm" } else { u.as_str() }));
-            let dica = if e.aba.is_some() { t("unidade.dicaPapel") } else { tv("unidade.dicaRodape", &[("nome", &nome)]) };
+            // Na folha tudo é em milímetros, qualquer que seja a unidade do Modelo (que volta a valer dentro da viewport).
+            let na_folha = e.aba.is_some() && e.viewport_aberta.is_none();
+            let nome = t(&format!("unidade.nomes.{}", if na_folha { "mm" } else { u.as_str() }));
+            let dica = if na_folha { t("unidade.dicaPapel") } else { tv("unidade.dicaRodape", &[("nome", &nome)]) };
             r = r.push(tooltip(text(nome).size(11).no_wrap().color(COR_TEXTO_MUTED()), dica, TooltipPosition::Top).padding([4, 6]).style(estilo_dica));
         }
         container(r).padding([3u16, 10]).width(Length::FILL).style(estilo_container_topo).into()

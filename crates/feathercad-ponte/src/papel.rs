@@ -2,7 +2,7 @@
 
 use feathercad_core::documento::{Espaco, Id, Unidade};
 use feathercad_core::folha::texto_da_escala;
-use feathercad_core::papel::Caixa;
+use feathercad_core::papel::{AjusteDeLayout, AjusteDeViewport, Caixa};
 use feathercad_core::quadro;
 use feathercad_core::vista::Vista;
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,34 @@ struct PedidoQuadroViewport {
 #[serde(tag = "acao", rename_all = "snake_case")]
 enum Acao {
     LayoutNovo { nome: String, papel: String, em_pe: bool },
+    LayoutConfigurar { de: String, nome: String, papel: String, em_pe: bool, viewport: Option<PedidoViewport> },
+    LayoutApagar { nome: String },
+    /// Entra na viewport `id`; sem ele, volta à folha.
+    ViewportEntrar { id: Option<Id> },
+}
+
+#[derive(Deserialize)]
+struct PedidoViewport {
+    id: Id,
+    escala: Option<f64>,
+    bloqueada: bool,
+}
+
+#[derive(Deserialize)]
+struct PedidoNavegar {
+    vista: Vista,
+    x: f64,
+    y: f64,
+    #[serde(default)]
+    dx: f64,
+    #[serde(default)]
+    dy: f64,
+    #[serde(default = "um")]
+    fator: f64,
+}
+
+fn um() -> f64 {
+    1.0
 }
 
 /// O layout na tela, em pixels: `[x, y, largura, altura]`.
@@ -123,6 +151,40 @@ impl Ponte {
     pub(crate) fn papel_acao(&mut self, corpo: &[u8]) -> Result<Vec<u8>, String> {
         match ler("papel_acao", corpo)? {
             Acao::LayoutNovo { nome, papel, em_pe } => self.doc.layout_novo(&nome, &papel, em_pe)?,
+            Acao::LayoutConfigurar { de, nome, papel, em_pe, viewport } => {
+                let viewport = viewport.map(|v| AjusteDeViewport { id: v.id, escala: v.escala, bloqueada: v.bloqueada });
+                self.doc.layout_configurar(&de, &AjusteDeLayout { nome, papel, em_pe, viewport })?;
+            }
+            Acao::LayoutApagar { nome } => {
+                self.largar_o_que_estava_fazendo();
+                self.doc.layout_apagar(&nome)?;
+            }
+            Acao::ViewportEntrar { id } => self.entrar_na_viewport(id),
+        }
+        self.estado()
+    }
+
+    fn entrar_na_viewport(&mut self, id: Option<Id>) {
+        self.largar_o_que_estava_fazendo();
+        self.doc.viewport_entrar(id);
+    }
+
+    /// Duplo clique num layout: dentro de uma viewport entra nela, fora volta à folha. `null` = não muda nada.
+    pub(crate) fn viewport_duplo_clique(&mut self, corpo: &[u8]) -> Result<Vec<u8>, String> {
+        let p: PedidoNavegar = ler("viewport_duplo_clique", corpo)?;
+        let id = self.doc.viewport_em(p.vista.para_mundo(p.x, p.y));
+        if self.doc.aba().is_none() || id == self.doc.viewport_aberta().map(|v| v.id) {
+            return json(&None::<()>);
+        }
+        self.entrar_na_viewport(id);
+        self.estado()
+    }
+
+    /// Anda ou aproxima o Modelo dentro da viewport. `null` = quem anda é a folha.
+    pub(crate) fn viewport_navegar(&mut self, corpo: &[u8]) -> Result<Vec<u8>, String> {
+        let p: PedidoNavegar = ler("viewport_navegar", corpo)?;
+        if !self.doc.viewport_navegar(&p.vista, (p.x, p.y), (p.dx, p.dy), p.fator) {
+            return json(&None::<()>);
         }
         self.estado()
     }
