@@ -588,6 +588,48 @@ fn objeto_embutido_nao_entorta_o_texto() {
     assert_eq!(texto("ATTRIB", ""), (p(5.0, 5.0), 0.0), "o alinhamento de um atributo também não vem do embutido");
 }
 
+/// As linhas de um MTEXT de altura 0,2 em (5, 5), com os códigos `extra` (`41`, `50`, `71`…): texto e ponto.
+fn linhas_do_mtext(texto: &str, extra: &str) -> Vec<(String, Ponto)> {
+    let dxf = format!("0\nSECTION\n2\nENTITIES\n0\nMTEXT\n8\n0\n10\n5\n20\n5\n40\n0.2\n1\n{texto}\n{extra}0\nENDSEC\n0\nEOF\n");
+    let a = abrir(dxf.as_bytes()).unwrap();
+    // Regravado e reaberto, as linhas são as mesmas: não quebram de novo.
+    for f in [Formato::Dxf, Formato::DxfR12] {
+        let conteudos = |d: &Documento| geometrias(d).into_iter().map(|g| match g { Geometria::Texto { conteudo, .. } => conteudo, g => panic!("{g:?}") }).collect::<Vec<_>>();
+        assert_eq!(conteudos(&abrir(&gravar(&a.doc, f).unwrap().bytes).unwrap().doc), conteudos(&a.doc));
+    }
+    geometrias(&a.doc).into_iter().map(|g| match g { Geometria::Texto { conteudo, ponto, .. } => (conteudo, ponto), g => panic!("{g:?}") }).collect()
+}
+
+#[test]
+fn mtext_quebra_as_linhas_pela_largura_da_caixa() {
+    let so_texto = |texto: &str, extra: &str| linhas_do_mtext(texto, extra).into_iter().map(|l| l.0).collect::<Vec<_>>();
+    let notas = "PALAVRA ".repeat(12);
+    let linhas = so_texto(&notas, "41\n4\n");
+    assert!(linhas.len() > 1 && linhas.iter().all(|l| feathercad_io::pdf::largura_do_conteudo(l.trim_end(), 0.2) <= 4.0), "{linhas:?}");
+    assert_eq!(linhas.join(" ").trim_end(), notas.trim_end(), "nenhuma palavra se perde");
+    // Sem largura, nada muda.
+    for extra in ["", "41\n0\n"] {
+        assert_eq!(so_texto(&notas, extra), [notas.clone()]);
+    }
+    // Palavra maior que a caixa fica inteira; `\P` continua valendo; o que cabe não muda, nem os espaços; `\~` não quebra.
+    assert_eq!(so_texto("A PALAVRACOMPRIDADEMAIS B", "41\n1\n"), ["A", "PALAVRACOMPRIDADEMAIS", "B"]);
+    assert_eq!(so_texto("{\\fArial|b0;\\C1;a   b}\\P\\W0.8;c", "41\n4\n"), ["a   b", "c"]);
+    assert_eq!(so_texto("AAAA BBBB\\~CCCC", "41\n1.5\n"), ["AAAA", "BBBB CCCC"]);
+    // A largura só no objeto embutido; e a de uma coluna, menor que a da caixa toda.
+    assert_eq!(so_texto("AAAA BBBB", "101\nEmbedded Object\n40\n1\n"), ["AAAA", "BBBB"]);
+    assert_eq!(so_texto("AAAA BBBB", "41\n9\n101\nEmbedded Object\n40\n9\n44\n1\n71\n2\n72\n2\n"), ["AAAA", "BBBB"]);
+}
+
+/// A ancoragem conta as linhas já quebradas, também com o texto girado.
+#[test]
+fn mtext_quebrado_se_apoia_no_ponto_pelo_numero_de_linhas() {
+    let passo = 0.2 * 5.0 / 3.0;
+    let embaixo = linhas_do_mtext("AAAA BBBB", "41\n1\n71\n7\n");
+    assert!((embaixo[0].1.y - (5.0 + passo)).abs() < 1e-9 && (embaixo[1].1.y - 5.0).abs() < 1e-9, "{embaixo:?}");
+    let girado = linhas_do_mtext("AAAA BBBB", "41\n1\n50\n90\n");
+    assert!((girado[1].1.x - (5.0 + passo)).abs() < 1e-9 && (girado[1].1.y - 5.0).abs() < 1e-9, "{girado:?}");
+}
+
 // ---------- hachura ----------
 
 /// Um quadrado de lado 10 (polilinha) e, opcionalmente, uma ilha de lado 2 (arestas de linha).

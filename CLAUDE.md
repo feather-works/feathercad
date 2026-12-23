@@ -241,7 +241,8 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
 ("blocos (INSERT)"). Não há biblioteca de blocos: só existem os do arquivo aberto (o comando INSERIR pede o nome;
 a lista para escolher entrou: `Estado.blocos` enquanto o Inserir espera o nome, botões na linha de comando). `ATTRIB` visível vira `TEXT` solto
 (sem ligação com o bloco); `ATTDEF` e `ATTRIB` invisível são pulados com `aviso.atributoSolto`. **MTEXT e HATCH (e) FEITOS em 29/09:** `MTEXT` vira um `Texto` por linha (`limpar_mtext`, ancoragem `71`,
-entrelinha 5/3 da altura; sem quebra automática pela largura `41`). `HATCH` = `Geometria::Hachura{contornos, padrao,
+entrelinha 5/3 da altura; quebra nos espaços pela largura `41`, com a medida do PDF, `largura_do_conteudo`; colunas saem uma
+embaixo da outra; o miolo do objeto embutido `101` fica em `Objeto::embutido`, fora das tags da entidade). `HATCH` = `Geometria::Hachura{contornos, padrao,
 nome}` (contorno de polilinha ou arestas linha/arco/elipse/spline-pelo-polígono-de-controle; `padrao` vazio = sólida).
 O quadro ganhou a seção de **preenchimentos** (`FCQ1`: contador após os textos, par-ímpar) — sólida vira área cheia,
 de padrão vira linhas recortadas pelo contorno (linha contínua, tracejado não; se as linhas ficam a < 3 px, vira

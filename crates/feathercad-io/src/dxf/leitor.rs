@@ -8,6 +8,7 @@ use feathercad_core::sessao::Mensagem;
 
 use super::{decodificar_texto, decodificar_u, Objeto};
 use crate::aci::aci_para_rgb;
+use crate::pdf::largura_do_conteudo;
 use crate::Aberto;
 
 const BINARIO: &str = "AutoCAD Binary DXF";
@@ -29,8 +30,8 @@ const OBJETOS_DE_FABRICA: [&str; 21] = [
 ];
 
 /// Divide o texto em objetos (cada um começa numa tag `0`). Comentários (`999`)
-/// somem aqui, e também o miolo de um objeto embutido (`101`), que repete os códigos da entidade com outro
-/// sentido; o XDATA (≥ 1000) fica, para a conta do que se perde. Erro de formato diz a linha.
+/// somem aqui, e o miolo de um objeto embutido (`101`), que repete os códigos da entidade com outro sentido,
+/// fica à parte; o XDATA (≥ 1000) é da entidade. Erro de formato diz a linha.
 fn objetos(texto: &str) -> Result<Vec<Objeto<'_>>, String> {
     let mut linhas = texto.lines();
     let mut lista: Vec<Objeto<'_>> = Vec::new();
@@ -50,13 +51,13 @@ fn objetos(texto: &str) -> Result<Vec<Objeto<'_>>, String> {
                     break;
                 }
                 embutido = false;
-                lista.push(Objeto { tipo: valor.trim(), tags: Vec::new() });
+                lista.push(Objeto { tipo: valor.trim(), tags: Vec::new(), embutido: Vec::new() });
             }
             101 if valor.trim() == "Embedded Object" => embutido = true,
-            _ if embutido && codigo < 1000 => {}
             _ => {
                 if let Some(o) = lista.last_mut() {
-                    o.tags.push((codigo, valor.trim_end_matches('\r')));
+                    let onde = if embutido && codigo < 1000 { &mut o.embutido } else { &mut o.tags };
+                    onde.push((codigo, valor.trim_end_matches('\r')));
                 }
             }
         }
@@ -504,6 +505,7 @@ fn multileader(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<Vec<NovaEntidade
     if let (Some(texto), Some(altura), (Some(x), Some(y))) = (conteudo, altura.filter(|a| *a > 0.0), lugar) {
         let passo = altura * ENTRELINHA_MTEXT;
         for (i, conteudo) in limpar_mtext(&decodificar_texto(&texto)).into_iter().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+            let conteudo = conteudo.replace(SEM_QUEBRA, " ");
             feitas.push(NovaEntidade {
                 camada,
                 cor,
@@ -693,6 +695,9 @@ const INSERCOES_MAXIMAS: usize = 200_000;
 /// Espaço entre linhas de um `MTEXT`, em alturas de texto (o "espaçamento simples" do AutoCAD).
 const ENTRELINHA_MTEXT: f64 = 5.0 / 3.0;
 
+/// O espaço de `\~`, onde a linha não quebra.
+const SEM_QUEBRA: char = '\u{A0}';
+
 /// O texto de um `MTEXT` sem os códigos de formatação, uma `String` por linha (`\P`).
 /// Tira fonte/cor/altura (`\f…;`, `\C…;`), grupos `{}`, sublinhado etc.; fração empilhada `\S1/2;` vira `1/2`.
 fn limpar_mtext(bruto: &str) -> Vec<String> {
@@ -704,7 +709,7 @@ fn limpar_mtext(bruto: &str) -> Vec<String> {
             '{' | '}' => {}
             '\\' => match it.next() {
                 Some('P' | 'N') => linhas.push(String::new()),
-                Some('~') => linha.push(' '),
+                Some('~') => linha.push(SEM_QUEBRA),
                 Some(c @ ('\\' | '{' | '}')) => linha.push(c),
                 Some('S') => {
                     let mut pilha = String::new();
@@ -743,6 +748,35 @@ fn limpar_mtext(bruto: &str) -> Vec<String> {
     linhas
 }
 
+/// A largura da caixa de um `MTEXT` (`41`), se ele quebra linha. Num texto em colunas (`71` do objeto embutido) vale a de uma.
+/// shortcut: as colunas saem uma embaixo da outra; pôr lado a lado se aparecer desenho que precise.
+fn largura_da_caixa(o: &Objeto<'_>) -> Option<f64> {
+    let embutido = |c: i32| o.embutido.iter().find(|t| t.0 == c).and_then(|t| numero(t.1));
+    let coluna = embutido(44).filter(|l| *l > 0.0 && embutido(71).is_some_and(|tipo| tipo != 0.0));
+    coluna.or_else(|| o.numero(41)).or_else(|| embutido(40)).filter(|l| *l > 0.0)
+}
+
+/// Quebra um parágrafo nos espaços para caber em `largura`; palavra maior que ela fica inteira, como no AutoCAD.
+/// A medida é a do texto como o app o desenha (sem fator de largura nem troca de altura), para a linha caber na tela e no PDF.
+fn quebrar(paragrafo: &str, altura: f64, largura: f64) -> Vec<String> {
+    let medir = |t: &str| largura_do_conteudo(&t.replace(SEM_QUEBRA, " "), altura);
+    let mut linhas = vec![String::new()];
+    let mut usado = 0.0;
+    for pedaco in paragrafo.split_inclusive(' ') {
+        let palavra = pedaco.trim_end_matches(' ');
+        let linha = linhas.last_mut().expect("sempre há uma linha");
+        if !palavra.is_empty() && !linha.trim().is_empty() && usado + medir(palavra) > largura * (1.0 + 1e-9) {
+            linha.truncate(linha.trim_end().len());
+            linhas.push(pedaco.to_string());
+            usado = medir(pedaco);
+        } else {
+            linha.push_str(pedaco);
+            usado += medir(pedaco);
+        }
+    }
+    linhas
+}
+
 /// Um `MTEXT` vira uma entidade `Texto` por linha (o motor só tem texto de uma linha).
 /// O ponto de ancoragem (`71`: 1–9) decide como o bloco de linhas se apoia no ponto `10`/`20`.
 fn mtext(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<Vec<NovaEntidade>> {
@@ -754,7 +788,10 @@ fn mtext(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<Vec<NovaEntidade>> {
             bruto.push_str(v);
         }
     }
-    let linhas = limpar_mtext(&decodificar_texto(&bruto));
+    let mut linhas = limpar_mtext(&decodificar_texto(&bruto));
+    if let Some(largura) = largura_da_caixa(o) {
+        linhas = linhas.iter().flat_map(|l| quebrar(l, altura, largura)).collect();
+    }
     let rotacao = o.numero(50).or_else(|| Some(o.numero(21)?.atan2(o.numero(11)?).to_degrees())).unwrap_or(0.0);
     let ancora = (o.numero(71).map_or(1, |a| a as i32) - 1).clamp(0, 8);
     let h = [AlinhaH::Esquerda, AlinhaH::Centro, AlinhaH::Direita][(ancora % 3) as usize];
@@ -769,6 +806,7 @@ fn mtext(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<Vec<NovaEntidade>> {
         .enumerate()
         .filter(|(_, l)| !l.trim().is_empty())
         .map(|(i, conteudo)| {
+            let conteudo = conteudo.replace(SEM_QUEBRA, " ");
             // Quanto esta linha fica abaixo do ponto (para baixo do texto = (sen, -cos)).
             let abaixo = match v {
                 AlinhaV::Meio => i as f64 - (n - 1.0) / 2.0,
