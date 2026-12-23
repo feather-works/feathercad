@@ -261,7 +261,7 @@ impl NaTela {
                 let d = p.desvio(v);
                 r.push_clip(na_janela(moldura), [0.0; 4]);
                 r.push_transform(Transform::translate(d.x, d.y));
-                p.cena.pintar_com_imagens(r, Rect { x: moldura.x - d.x, y: moldura.y - d.y, ..moldura }, imagens);
+                p.cena.pintar(r, Rect { x: moldura.x - d.x, y: moldura.y - d.y, ..moldura }, Color::WHITE, imagens);
                 r.pop_transform();
                 r.pop_clip();
             }

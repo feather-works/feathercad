@@ -10,7 +10,7 @@ use pelicano::{
 };
 
 use crate::motor::{Cursor, Pega, Segmento};
-use crate::quadro::{Imagem, Quadro, Texto};
+use crate::quadro::{Imagem, Preenchimento, Quadro, Texto};
 
 const TAMANHO_DA_MIRA: f32 = 10.0;
 /// Metade do lado da pega; a de sob o mouse e a ativa são um pouco maiores (não é só a cor que as distingue).
@@ -107,82 +107,111 @@ fn cor(c: u32) -> Color {
 #[derive(Default)]
 pub struct Cena {
     pub versao: Option<u64>,
-    tracos: Vec<(Color, f32, Path)>,
-    preenchimentos: Vec<(Color, Path)>,
     grade: Vec<(bool, Path)>,
     pontos: Option<Path>,
+    /// Uma só, a menos que haja máscaras: cada uma começa outra.
+    faixas: Vec<Faixa>,
+    pub imagens: Vec<Imagem>,
+}
+
+/// O que se pinta entre uma máscara e a seguinte: imagens, áreas cheias, traços e textos, nessa ordem.
+struct Faixa {
+    /// A máscara que cobre as faixas anteriores.
+    mascara: Option<Path>,
+    /// Quais das `Cena::imagens`.
+    imagens: std::ops::Range<usize>,
+    preenchimentos: Vec<(Color, Path)>,
+    tracos: Vec<(Color, f32, Path)>,
     textos: Vec<Texto>,
     /// Os contornos dos textos, montados na primeira pintura (precisam do `Renderer`).
     textos_prontos: RefCell<Option<Vec<(Color, Path)>>>,
-    pub imagens: Vec<Imagem>,
+}
+
+/// Um caminho por cor e espessura (como o `stroke` por cor do canvas): poucos caminhos, muitos segmentos.
+fn juntar_tracos(segmentos: &[([f32; 4], u32, f32)]) -> Vec<(Color, f32, Path)> {
+    let mut tracos: Vec<(Color, f32, PathBuilder)> = Vec::new();
+    for ([x1, y1, x2, y2], c, e) in segmentos {
+        let (c, e) = (cor(*c), e.max(1.0));
+        let i = match tracos.iter().position(|(k, w, _)| *k == c && *w == e) {
+            Some(i) => i,
+            None => {
+                tracos.push((c, e, PathBuilder::new()));
+                tracos.len() - 1
+            }
+        };
+        tracos[i].2.move_to(Point::new(*x1, *y1)).line_to(Point::new(*x2, *y2));
+    }
+    tracos.into_iter().filter_map(|(c, e, b)| Some((c, e, b.build()?))).collect()
+}
+
+fn caminho_dos_lacos(lacos: &[Vec<(f32, f32)>]) -> Option<Path> {
+    let mut b = PathBuilder::new();
+    for laco in lacos {
+        let mut pts = laco.iter();
+        let Some(&(x, y)) = pts.next() else { continue };
+        b.move_to(Point::new(x, y));
+        for &(x, y) in pts {
+            b.line_to(Point::new(x, y));
+        }
+        b.close();
+    }
+    b.build()
 }
 
 impl Cena {
     /// `modo` = o fundo pedido (`nada`, `pontos`, `grade`); `tamanho` = o da área.
     pub fn nova(q: Quadro, modo: &str, tamanho: Size, vista: &feathercad_core::vista::Vista) -> Cena {
-        let mut tracos: Vec<(Color, f32, PathBuilder)> = Vec::new();
-        // Um caminho por cor e espessura (como o `stroke` por cor do canvas): poucos caminhos, muitos segmentos.
-        for ([x1, y1, x2, y2], c, e) in &q.segmentos {
-            let (c, e) = (cor(*c), e.max(1.0));
-            let i = match tracos.iter().position(|(k, w, _)| *k == c && *w == e) {
-                Some(i) => i,
-                None => {
-                    tracos.push((c, e, PathBuilder::new()));
-                    tracos.len() - 1
-                }
-            };
-            tracos[i].2.move_to(Point::new(*x1, *y1)).line_to(Point::new(*x2, *y2));
-        }
-        let preenchimentos = q
-            .preenchimentos
-            .iter()
-            .filter_map(|p| {
-                let mut b = PathBuilder::new();
-                for laco in &p.lacos {
-                    let mut pts = laco.iter();
-                    let Some(&(x, y)) = pts.next() else { continue };
-                    b.move_to(Point::new(x, y));
-                    for &(x, y) in pts {
-                        b.line_to(Point::new(x, y));
-                    }
-                    b.close();
-                }
-                Some((cor(p.cor), b.build()?))
-            })
-            .collect();
         let (grade, pontos) = if vista.rotacao_x.abs() > 1e-4 || vista.rotacao_z.abs() > 1e-4 { (grade_3d(modo, tamanho, vista), None) } else { fundo(&q, modo, tamanho) };
-        Cena {
-            versao: Some(q.versao),
-            tracos: tracos.into_iter().filter_map(|(c, e, b)| Some((c, e, b.build()?))).collect(),
-            preenchimentos,
-            grade,
-            pontos,
-            textos: q.textos,
-            textos_prontos: RefCell::new(None),
-            imagens: q.imagens,
-        }
+        let textos_total = q.textos.len();
+        let (mut mascara, mut antes, mut textos) = (None, [0; 3], q.textos.into_iter());
+        let mut faixa = |ate: [usize; 4], proxima: Option<Path>| {
+            let [s, t, p, i] = ate;
+            let [s0, p0, i0] = std::mem::replace(&mut antes, [s, p, i]);
+            let ja_foram = textos_total - textos.len();
+            Faixa {
+                mascara: std::mem::replace(&mut mascara, proxima),
+                imagens: i0..i,
+                preenchimentos: q.preenchimentos[p0..p].iter().filter_map(|p: &Preenchimento| Some((cor(p.cor), caminho_dos_lacos(&p.lacos)?))).collect(),
+                tracos: juntar_tracos(&q.segmentos[s0..s]),
+                textos: textos.by_ref().take(t - ja_foram).collect(),
+                textos_prontos: RefCell::new(None),
+            }
+        };
+        let mut faixas: Vec<Faixa> = q.cortes.iter().map(|c| faixa([c.segmentos, c.textos, c.preenchimentos, c.imagens], caminho_dos_lacos(&c.lacos))).collect();
+        faixas.push(faixa([q.segmentos.len(), textos_total, q.preenchimentos.len(), q.imagens.len()], None));
+        Cena { versao: Some(q.versao), grade, pontos, faixas, imagens: q.imagens }
     }
 
     #[cfg(test)]
     pub fn caixa_dos_tracos(&self) -> Option<Rect> {
-        self.tracos.first().map(|(_, _, p)| p.bounds())
-    }
-
-    /// As imagens por baixo e o resto por cima (ver `pintar`).
-    pub fn pintar_com_imagens(&self, r: &mut Renderer, area: Rect, imagens: &Imagens) {
-        for im in &self.imagens {
-            let Some(Some(img)) = imagens.get(&im.caminho) else { continue };
-            let t = img.size();
-            // O retângulo da imagem esticado no paralelogramo do motor: (x, y) + u·s + v·t.
-            r.push_transform(Transform::from_row(im.u.0 / t.width, im.u.1 / t.width, im.v.0 / t.height, im.v.1 / t.height, im.x, im.y));
-            r.draw_image(img, Rect { x: 0.0, y: 0.0, width: t.width, height: t.height }, [0.0; 4]);
-            r.pop_transform();
-        }
-        self.pintar(r, area);
+        self.faixas.iter().flat_map(|f| &f.tracos).next().map(|(_, _, p)| p.bounds())
     }
 
     /// `area` = o pedaço à vista, nas coordenadas da cena. O texto fora dele não é pintado (o arrasto traz a seleção
-    /// inteira, e cada texto é um caminho à parte).
+    /// inteira, e cada texto é um caminho à parte). As máscaras saem na cor do `fundo`.
+    pub fn pintar(&self, r: &mut Renderer, area: Rect, fundo: Color, imagens: &Imagens) {
+        for f in &self.faixas {
+            if let Some(m) = f.mascara.as_ref().filter(|m| toca(area, m.bounds())) {
+                r.fill_path(m, fundo, FillRule::EvenOdd);
+            }
+            pintar_imagens(r, &self.imagens[f.imagens.clone()], imagens);
+            f.pintar(r, area);
+        }
+    }
+}
+
+fn pintar_imagens(r: &mut Renderer, quais: &[Imagem], imagens: &Imagens) {
+    for im in quais {
+        let Some(Some(img)) = imagens.get(&im.caminho) else { continue };
+        let t = img.size();
+        // O retângulo da imagem esticado no paralelogramo do motor: (x, y) + u·s + v·t.
+        r.push_transform(Transform::from_row(im.u.0 / t.width, im.u.1 / t.width, im.v.0 / t.height, im.v.1 / t.height, im.x, im.y));
+        r.draw_image(img, Rect { x: 0.0, y: 0.0, width: t.width, height: t.height }, [0.0; 4]);
+        r.pop_transform();
+    }
+}
+
+impl Faixa {
     fn pintar(&self, r: &mut Renderer, area: Rect) {
         for (c, p) in &self.preenchimentos {
             r.fill_path(p, *c, FillRule::EvenOdd);
@@ -407,10 +436,13 @@ where
         if let Some(p) = self.papel {
             p.pintar(r, b, self.imagens);
         }
-        self.cena.pintar_com_imagens(r, Rect { x: 0.0, y: 0.0, ..b }, self.imagens);
+        // No layout, o que as máscaras imitam é a folha, não a mesa em volta dela.
+        let fundo = if self.papel.is_some() { Color::WHITE } else { self.cores.fundo };
+        self.cena.pintar(r, Rect { x: 0.0, y: 0.0, ..b }, fundo, self.imagens);
         if let Some((cena, desvio)) = self.arrastados {
             r.push_transform(Transform::translate(desvio.x, desvio.y));
-            cena.pintar(r, Rect { x: -desvio.x, y: -desvio.y, ..b });
+            // Sem imagens: a arrastada mostra só o contorno.
+            cena.pintar(r, Rect { x: -desvio.x, y: -desvio.y, ..b }, fundo, &Imagens::new());
             r.pop_transform();
         }
         self.pintar_pegas(r);
@@ -576,6 +608,96 @@ fn marca_de_snap(tipo: Option<&str>, x: f32, y: f32) -> Option<Path> {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    /// A área do desenho aberto como a janela a pinta (PNG), sem o cursor.
+    fn capturar(d: &crate::doc::Doc, r: &mut Renderer) -> Vec<u8> {
+        let papel = d.estado.aba.is_some();
+        let imagens = Imagens::new();
+        let area = pelicano::program(Area {
+            cena: &d.cena,
+            imagens: &imagens,
+            arrastados: d.arrastados.as_ref().map(|a| (&a.cena, a.desvio)),
+            cursor: None,
+            pegas: &[],
+            papel: d.papel.na_tela.as_ref(),
+            cores: if papel { Cores::do_papel() } else { Cores::do_tema(d.claro) },
+            tamanho: d.tamanho(),
+            textos: Default::default(),
+        });
+        let e = pelicano::Element::<crate::app::Msg>::from(area);
+        pelicano::capture(&e, d.tamanho(), 1.0, &Theme::dark(), r, None)
+    }
+
+    /// Uma linha vermelha e um texto azul, a máscara de 0 a 80, e por cima uma linha verde e um texto amarelo.
+    const COM_MASCARA: &str = "0\nLINE\n8\n0\n62\n1\n10\n-40\n20\n20\n11\n120\n21\n20\n0\nTEXT\n8\n0\n62\n5\n10\n10\n20\n30\n40\n12\n1\nHHHH\n\
+0\nWIPEOUT\n8\n0\n10\n0\n20\n0\n11\n80\n21\n0\n12\n0\n22\n80\n13\n1\n23\n1\n70\n7\n280\n1\n71\n1\n91\n2\n14\n-0.5\n24\n-0.5\n14\n0.5\n24\n0.5\n\
+0\nLINE\n8\n0\n62\n3\n10\n-40\n20\n60\n11\n120\n21\n60\n0\nTEXT\n8\n0\n62\n2\n10\n10\n20\n40\n40\n12\n1\nHHHH\n";
+
+    fn aberto(entidades: &str) -> crate::doc::Doc {
+        let mut d = crate::doc::Doc::novo(crate::idioma::para_o_motor(&Default::default()), &crate::config::Config::default(), String::new(), false);
+        let dxf = format!("0\nSECTION\n2\nENTITIES\n{entidades}0\nENDSEC\n0\nEOF\n");
+        d.motor.ponte.chamar("documento_abrir", dxf.as_bytes()).unwrap();
+        d.invalidar();
+        d
+    }
+
+    /// Quantos pixels vermelhos, verdes, azuis e amarelos a área mostra de `x0` a `x1`.
+    fn cores_entre(d: &crate::doc::Doc, x0: f32, x1: f32) -> [usize; 4] {
+        let foto = pelicano::Image::from_png(&capturar(d, &mut Renderer::new())).unwrap();
+        let mut n = [0; 4];
+        for x in x0 as u32..x1 as u32 {
+            for y in 0..d.tamanho().height as u32 {
+                let [r, g, b, _] = foto.pixel(x, y).unwrap();
+                let aceso = [r, g, b].map(|c| c > 170);
+                for (i, cor) in [[true, false, false], [false, true, false], [false, false, true], [true, true, false]].into_iter().enumerate() {
+                    n[i] += usize::from(aceso == cor);
+                }
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn a_mascara_cobre_o_que_veio_antes_e_deixa_o_que_vem_depois() {
+        let mut d = aberto(COM_MASCARA);
+        let x = |d: &crate::doc::Doc, x: f64| d.vista.para_tela(feathercad_core::geom::Ponto::novo(x, 0.0)).0 as f32;
+        let [vermelho, verde, azul, amarelo] = cores_entre(&d, x(&d, 1.0), x(&d, 79.0));
+        assert_eq!((vermelho, azul), (0, 0), "a linha e o texto de antes ficam cobertos");
+        assert!(verde > 0 && amarelo > 0, "os de depois aparecem: {verde} {amarelo}");
+        assert!(cores_entre(&d, x(&d, -39.0), x(&d, -1.0))[0] > 0, "fora da máscara a linha segue");
+        // Na viewport de um layout, igual: a máscara é da cor da folha.
+        d.pedir("layout_alternar", serde_json::json!({ "nome": "Layout 1" }));
+        let (largura, com) = (d.tamanho().width, |e: &str| {
+            let mut d = aberto(e);
+            d.pedir("layout_alternar", serde_json::json!({ "nome": "Layout 1" }));
+            cores_entre(&d, 0.0, d.tamanho().width)
+        });
+        let [vermelho, _, azul, amarelo] = cores_entre(&d, 0.0, largura);
+        let sem = com(&COM_MASCARA.replace("280\n1", "280\n0"));
+        assert_eq!(azul, 0);
+        assert!(vermelho > 0 && vermelho < sem[0] && sem[2] > 0 && amarelo > 0, "{vermelho} {amarelo} {sem:?}");
+    }
+
+    #[test]
+    fn a_mascara_arrastada_cobre_so_onde_esta_e_o_quadro_errado_nao_derruba_o_app() {
+        let mut d = aberto(COM_MASCARA);
+        let borda = d.vista.para_tela(feathercad_core::geom::Ponto::novo(0.0, 50.0));
+        let borda = Point::new(borda.0 as f32, borda.1 as f32);
+        let e = d.motor.mouse("clique", &d.vista, f64::from(borda.x) as _, f64::from(borda.y) as _, false).unwrap();
+        d.aplicar(e);
+        assert_eq!(d.estado.selecionados, 1);
+        d.mouse = Some(borda);
+        d.area(EventoArea::Apertar(MouseButton::Left, borda, borda, false));
+        d.area(EventoArea::Mover(Point::new(borda.x + 10_000.0, borda.y)));
+        assert!(d.arrastados.is_some());
+        let [vermelho, _, azul, _] = cores_entre(&d, 0.0, d.tamanho().width);
+        assert!(vermelho > 0 && azul > 0, "levada para longe, o que ela cobria aparece");
+        // Um corte que conta mais segmentos do que há é erro, não pânico.
+        let doc = feathercad_core::documento::Documento::default();
+        let mut q = feathercad_core::quadro::montar(&doc, &d.vista, None, None, false);
+        q.extend([1u32, 0, 9, 0, 0, 0, 0].into_iter().flat_map(u32::to_le_bytes));
+        assert!(crate::quadro::ler(&q).is_err());
+    }
 
     #[test]
     fn textos_vizinhos_da_mesma_cor_viram_uma_forma_sem_mudar_de_lugar_e_o_comprido_guarda_a_vez() {

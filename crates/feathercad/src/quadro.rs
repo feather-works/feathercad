@@ -1,5 +1,5 @@
 //! Ler os bytes do quadro (formato em `crates/feathercad-core/src/quadro.rs`): `FCQ0` = nada mudou, `FCQ1` = segmentos,
-//! textos, preenchimentos, marcas do fundo e imagens, tudo já em pixels da área de desenho e com a cor resolvida.
+//! textos, preenchimentos, marcas do fundo, imagens e máscaras, tudo já em pixels da área de desenho e com a cor resolvida.
 
 /// Um texto, na posição, tamanho e giro (radianos) que o motor mandou.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +33,16 @@ pub struct Imagem {
     pub caminho: String,
 }
 
+/// Uma máscara: cobre com a cor do fundo o que veio antes dela — os primeiros `segmentos`, `textos`… do quadro.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Corte {
+    pub segmentos: usize,
+    pub textos: usize,
+    pub preenchimentos: usize,
+    pub imagens: usize,
+    pub lacos: Vec<Vec<(f32, f32)>>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Quadro {
     pub versao: u64,
@@ -44,6 +54,7 @@ pub struct Quadro {
     pub fundo_x: Vec<(f32, bool)>,
     pub fundo_y: Vec<(f32, bool)>,
     pub imagens: Vec<Imagem>,
+    pub cortes: Vec<Corte>,
 }
 
 struct Leitor<'a> {
@@ -80,6 +91,14 @@ impl Leitor<'_> {
         }
         Ok(n)
     }
+    fn lacos(&mut self) -> Result<Vec<Vec<(f32, f32)>>, String> {
+        (0..self.contagem(4)?)
+            .map(|_| {
+                let nv = self.contagem(8)?;
+                (0..nv).map(|_| Ok((self.f32()?, self.f32()?))).collect()
+            })
+            .collect()
+    }
     fn marcas(&mut self, n: usize) -> Result<Vec<(f32, bool)>, String> {
         (0..n).map(|_| Ok((self.f32()?, self.u8()? == 1))).collect()
     }
@@ -106,14 +125,7 @@ pub fn ler(bytes: &[u8]) -> Result<Option<Quadro>, String> {
         q.textos.push(Texto { x, y, altura, giro, h, base, cor, conteudo: l.texto(tamanho)? });
     }
     for _ in 0..l.contagem(8)? {
-        let cor = l.u32()?;
-        let lacos = (0..l.contagem(4)?)
-            .map(|_| {
-                let nv = l.contagem(8)?;
-                (0..nv).map(|_| Ok((l.f32()?, l.f32()?))).collect::<Result<Vec<_>, String>>()
-            })
-            .collect::<Result<_, String>>()?;
-        q.preenchimentos.push(Preenchimento { cor, lacos });
+        q.preenchimentos.push(Preenchimento { cor: l.u32()?, lacos: l.lacos()? });
     }
     let (nx, ny) = (l.u32()? as usize, l.u32()? as usize);
     if (nx + ny) * 5 > bytes.len() - l.o {
@@ -121,12 +133,26 @@ pub fn ler(bytes: &[u8]) -> Result<Option<Quadro>, String> {
     }
     q.fundo_x = l.marcas(nx)?;
     q.fundo_y = l.marcas(ny)?;
-    // A seção de imagens é a última e pode faltar (quadro mais antigo).
+    // As seções de imagens e de máscaras podem faltar.
     if l.o + 4 <= bytes.len() {
         for _ in 0..l.contagem(26)? {
             let (x, y, ux, uy, vx, vy) = (l.f32()?, l.f32()?, l.f32()?, l.f32()?, l.f32()?, l.f32()?);
             let tamanho = l.u16()? as usize;
             q.imagens.push(Imagem { x, y, u: (ux, uy), v: (vx, vy), caminho: l.texto(tamanho)? });
+        }
+    }
+    if l.o + 4 <= bytes.len() {
+        for _ in 0..l.contagem(24)? {
+            l.u32()?; // a camada: só o PDF usa
+            let [segmentos, textos, preenchimentos, imagens] = [l.u32()?, l.u32()?, l.u32()?, l.u32()?].map(|n| n as usize);
+            q.cortes.push(Corte { segmentos, textos, preenchimentos, imagens, lacos: l.lacos()? });
+        }
+        // Quem pinta fatia as listas pelos cortes: fora de ordem ou além do fim seria pânico.
+        let contas = |c: &Corte| [c.segmentos, c.textos, c.preenchimentos, c.imagens];
+        let fim = [q.segmentos.len(), q.textos.len(), q.preenchimentos.len(), q.imagens.len()];
+        let em_ordem = |a: [usize; 4], b: [usize; 4]| a.iter().zip(b).all(|(a, b)| *a <= b);
+        if !q.cortes.windows(2).all(|w| em_ordem(contas(&w[0]), contas(&w[1]))) || !q.cortes.last().map_or(true, |c| em_ordem(contas(c), fim)) {
+            return Err("quadro com máscaras fora de ordem".into());
         }
     }
     Ok(Some(q))
