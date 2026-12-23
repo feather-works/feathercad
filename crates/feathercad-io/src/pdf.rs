@@ -568,7 +568,7 @@ fn por_camadas(doc: &Documento, vista: &Vista, altura_pt: f64, papel: bool, onde
         if !c.visivel() || !doc.entidades().iter().any(|e| e.camada == i && e.espaco == *onde.0) {
             continue;
         }
-        let q = ler_quadro(&quadro::montar_fino_da_camada(doc, vista, true, TOLERANCIA_DO_ARCO_NO_PAPEL_PX, i, onde))?;
+        let q = ler_quadro(&quadro::montar_fino_da_camada(doc, vista, true, TOLERANCIA_DO_ARCO_NO_PAPEL_PX, i, onde, None))?;
         if q.segmentos.is_empty() && q.preenchimentos.is_empty() && q.textos.is_empty() {
             continue;
         }

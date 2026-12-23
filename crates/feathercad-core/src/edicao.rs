@@ -165,8 +165,8 @@ fn distancia_no_nivel(doc: &Documento, geo: &Geometria, p: Ponto, nivel: u8) -> 
         }
         Geometria::Hachura { contornos, .. } => {
             let lacos: Vec<Vec<Ponto>> = contornos.iter().map(|c| pontos_da_polilinha(c, true)).collect();
-            // Sólida ou de padrão, clicar dentro da área conta como estar em cima.
-            let cheia = lacos.iter().filter(|l| dentro_do_laco(p, l)).count() % 2 == 1;
+            // Sólida ou de padrão, clicar dentro da área conta como estar em cima; a máscara, como a imagem, só pela moldura.
+            let cheia = !geo.eh_mascara() && lacos.iter().filter(|l| dentro_do_laco(p, l)).count() % 2 == 1;
             if cheia {
                 return 0.0;
             }

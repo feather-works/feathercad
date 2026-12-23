@@ -15,6 +15,12 @@
 //!        u32 ni  ni × Imagem                      imagens raster, desenhadas por baixo de tudo
 //! Imagem   = f32 x, y (pixels, canto de cima à esquerda) · f32 ux, uy (largura inteira, pixels) ·
 //!            f32 vx, vy (altura inteira, de cima para baixo, pixels) · u16 n · n bytes UTF-8 (caminho do arquivo)
+//!        u32 nk  nk × Corte                       as máscaras, na ordem de desenho (sem máscara, a seção não existe)
+//! Corte    = u32 camada (a do objeto do desenho que a traz; na tela, 0) · u32 segmentos, textos, preenchimentos, imagens (quantos
+//!            vieram antes dela) · os laços, como no Preenchimento (sem a cor)
+//!
+//! Sem máscara, quem pinta faz: imagens, áreas cheias, traços, textos. Cada corte separa duas faixas: pinta-se a faixa de
+//! antes nessa ordem, cobre-se a máscara com a cor do fundo e segue-se com a faixa de depois.
 //!
 //! Polilinha: cada segmento vira um `Segmento`; os arcos (bulge) já vêm em cordas que
 //! não se afastam mais que meio pixel da curva.
@@ -221,6 +227,10 @@ struct Saida {
     np: u32,
     imagens: Vec<u8>,
     ni: u32,
+    cortes: Vec<u8>,
+    nk: u32,
+    /// A camada do objeto do desenho que está sendo escrito (a de quem insere, dentro de um bloco).
+    camada: usize,
     /// LOD da tela: um traço que cabe num pixel só é escrito uma vez por pixel e cor (senão um mapa denso, com o
     /// desenho todo na tela, manda centenas de milhares de riscos que se sobrepõem no mesmo pixel).
     lod: bool,
@@ -236,6 +246,17 @@ struct Contexto<'a> {
     fundo_claro: bool,
     /// Tela: descarta o que não se enxerga (`sem_traco_invisivel`). Impressão (PDF) não: o leitor dá zoom.
     simplificar: bool,
+    /// Só as máscaras contam, descendo só nestes blocos ([`Documento::blocos_com_mascara`]).
+    so_mascaras: Option<&'a [bool]>,
+}
+
+impl Contexto<'_> {
+    fn interessa(&self, geo: &Geometria) -> bool {
+        self.so_mascaras.map_or(true, |blocos| match geo {
+            Geometria::Insercao { bloco, .. } => blocos.get(*bloco) == Some(&true),
+            g => g.eh_mascara(),
+        })
+    }
 }
 
 /// A cor de um objeto selecionado.
@@ -406,16 +427,51 @@ pub fn lacos_da_hachura(contornos: &[Vec<crate::geom::Vertice>], tolerancia: f64
 /// Um preenchimento sólido (par-ímpar) dos `lacos`, já em pixels.
 fn preencher(saida: &mut Saida, ctx: &Contexto<'_>, lacos: &[Vec<Ponto>], t: &Transf, cor: u32) {
     saida.preenchimentos.extend_from_slice(&cor.to_le_bytes());
-    saida.preenchimentos.extend_from_slice(&(lacos.len() as u32).to_le_bytes());
+    escrever_lacos(&mut saida.preenchimentos, ctx, lacos, t);
+    saida.np += 1;
+}
+
+fn escrever_lacos(saida: &mut Vec<u8>, ctx: &Contexto<'_>, lacos: &[Vec<Ponto>], t: &Transf) {
+    saida.extend_from_slice(&(lacos.len() as u32).to_le_bytes());
     for laco in lacos {
-        saida.preenchimentos.extend_from_slice(&(laco.len() as u32).to_le_bytes());
+        saida.extend_from_slice(&(laco.len() as u32).to_le_bytes());
         for p in laco {
             let (x, y) = ctx.vista.para_tela(t.aplicar(*p));
-            escrever_f32(&mut saida.preenchimentos, x);
-            escrever_f32(&mut saida.preenchimentos, y);
+            escrever_f32(saida, x);
+            escrever_f32(saida, y);
         }
     }
-    saida.np += 1;
+}
+
+/// A caixa dos `lacos` depois de transformados (`None` = não há ponto nenhum).
+fn caixa_dos_lacos(lacos: &[Vec<Ponto>], t: &Transf) -> Option<(Ponto, Ponto)> {
+    let primeiro = t.aplicar(*lacos.first()?.first()?);
+    Some(lacos.iter().flatten().map(|p| t.aplicar(*p)).fold((primeiro, primeiro), |(min, max), q| (Ponto::novo(min.x.min(q.x), min.y.min(q.y)), Ponto::novo(max.x.max(q.x), max.y.max(q.y)))))
+}
+
+/// Máscara: o que já foi escrito fica por baixo dela. Selecionada, mostra a moldura.
+fn desenhar_mascara(ctx: &Contexto<'_>, contornos: &[Vec<crate::geom::Vertice>], t: &Transf, destaque: bool, saida: &mut Saida) {
+    let lacos = lacos_da_hachura(contornos, ctx.tolerancia / t.escala_maxima().max(1e-12));
+    let Some((min, max)) = caixa_dos_lacos(&lacos, t).filter(|(min, max)| toca(ctx.area, *min, *max)) else { return };
+    let miuda = ctx.simplificar && (max.x - min.x).min(max.y - min.y) * ctx.vista.escala < 1.0;
+    // Com a vista girada, o que foi desenhado antes pode estar na frente: a máscara só vale de cima.
+    if !miuda && !girada(ctx.vista) {
+        for n in [saida.camada as u32, saida.n, saida.nt, saida.np, saida.ni] {
+            saida.cortes.extend_from_slice(&n.to_le_bytes());
+        }
+        escrever_lacos(&mut saida.cortes, ctx, &lacos, t);
+        saida.nk += 1;
+        // O traço miúdo de antes ficou coberto: o próximo no mesmo pixel tem de sair. Um conjunto novo, porque limpar custa
+        // o tamanho do maior que ele já foi.
+        saida.ocupados = PixelsOcupados::default();
+    }
+    if destaque {
+        for laco in &lacos {
+            for (a, b) in laco.iter().zip(laco.iter().cycle().skip(1)) {
+                escrever_segmento(saida, ctx.vista, t.aplicar(*a), t.aplicar(*b), COR_DA_SELECAO);
+            }
+        }
+    }
 }
 
 /// Uma família com mais traços que isto (por causa de pontos e vãos) não se desenha: vira preenchimento.
@@ -618,14 +674,7 @@ pub fn tracos_do_padrao(lacos: &[Vec<Ponto>], padrao: &[LinhaDePadrao]) -> Optio
 /// (e, se ficarem coladas demais na tela, vira preenchimento — é o que se enxergaria).
 fn desenhar_hachura(ctx: &Contexto<'_>, contornos: &[Vec<crate::geom::Vertice>], padrao: &[LinhaDePadrao], t: &Transf, cor: u32, saida: &mut Saida) {
     let lacos = lacos_da_hachura(contornos, ctx.tolerancia / t.escala_maxima().max(1e-12));
-    let Some(primeiro) = lacos.first().and_then(|l| l.first()) else { return };
-    let (mut min, mut max) = (t.aplicar(*primeiro), t.aplicar(*primeiro));
-    for p in lacos.iter().flatten() {
-        let q = t.aplicar(*p);
-        min = Ponto::novo(min.x.min(q.x), min.y.min(q.y));
-        max = Ponto::novo(max.x.max(q.x), max.y.max(q.y));
-    }
-    if !toca(ctx.area, min, max) {
+    if !caixa_dos_lacos(&lacos, t).is_some_and(|(min, max)| toca(ctx.area, min, max)) {
         return;
     }
     let escala_tela = ctx.vista.escala * t.escala_media();
@@ -705,7 +754,7 @@ fn decimar(tracos: &mut Vec<TracoPx>) {
 /// Desenha uma entidade (do desenho ou de dentro de um bloco).
 fn desenhar(ctx: &Contexto<'_>, peca: &Peca<'_>, nivel: &Nivel, saida: &mut Saida) {
     let Some(c) = ctx.doc.camadas().get(peca.camada) else { return };
-    if !c.visivel() {
+    if !c.visivel() || !ctx.interessa(peca.geo) {
         return;
     }
     // A camada `0` é especial: dentro de um bloco ela adota a cor do `INSERT` (regra do DXF).
@@ -724,6 +773,7 @@ fn desenhar(ctx: &Contexto<'_>, peca: &Peca<'_>, nivel: &Nivel, saida: &mut Said
                 escrever_segmento(saida, ctx.vista, Ponto::novo(c.x, c.y - d), Ponto::novo(c.x, c.y + d), cor_na_tela);
             }
         }
+        Geometria::Hachura { contornos, .. } if peca.geo.eh_mascara() => desenhar_mascara(ctx, contornos, t, destaque, saida),
         Geometria::Hachura { contornos, padrao, .. } => desenhar_hachura(ctx, contornos, padrao, t, cor_na_tela, saida),
         Geometria::Imagem { origem, u, v, arquivo } => {
             let c = cantos_da_imagem(*origem, *u, *v).map(|p| t.aplicar(p));
@@ -774,9 +824,14 @@ pub fn montar(doc: &Documento, vista: &Vista, versao_conhecida: Option<u64>, fun
     montar_com_selecao(doc, vista, versao_conhecida, fundo, fundo_claro, &BTreeSet::new(), 0)
 }
 
+/// Não é a vista de cima?
+fn girada(vista: &Vista) -> bool {
+    vista.rotacao_x.abs() > 1e-4 || vista.rotacao_z.abs() > 1e-4
+}
+
 /// O pedaço do desenho que a vista mostra (girada, tudo).
 pub fn area_de_corte(vista: &Vista) -> (Ponto, Ponto) {
-    if vista.rotacao_x.abs() > 1e-4 || vista.rotacao_z.abs() > 1e-4 {
+    if girada(vista) {
         PLANO_TODO
     } else {
         vista.area_visivel()
@@ -786,22 +841,30 @@ pub fn area_de_corte(vista: &Vista) -> (Ponto, Ponto) {
 /// Como `montar`, para impressão: arcos e círculos com `tolerancia_px` de erro (a tela usa 0,5 px; o papel pede bem menos,
 /// senão um círculo pequeno sai como um octógono). Sempre é um quadro novo, sem fundo.
 pub fn montar_fino(doc: &Documento, vista: &Vista, fundo_claro: bool, tolerancia_px: f64) -> Vec<u8> {
-    montar_fino_filtrado(doc, vista, fundo_claro, tolerancia_px, (&Espaco::Modelo, area_de_corte(vista)), None)
+    montar_fino_filtrado(doc, vista, fundo_claro, tolerancia_px, (&Espaco::Modelo, area_de_corte(vista)), None, None)
 }
 
 /// Como `montar_fino`, só com as entidades da `camada` (um bloco vai inteiro com a camada da sua inserção):
-/// o PDF desenha camada por camada para o leitor poder ligar e desligar cada uma.
-pub fn montar_fino_da_camada(doc: &Documento, vista: &Vista, fundo_claro: bool, tolerancia_px: f64, camada: usize, onde: (&Espaco, (Ponto, Ponto))) -> Vec<u8> {
-    montar_fino_filtrado(doc, vista, fundo_claro, tolerancia_px, onde, Some(camada))
+/// o PDF desenha camada por camada para o leitor poder ligar e desligar cada uma. Com `mascaras`
+/// ([`Documento::blocos_com_mascara`]), os cortes são os de **todas** as camadas, os mesmos no quadro de cada uma.
+pub fn montar_fino_da_camada(doc: &Documento, vista: &Vista, fundo_claro: bool, tolerancia_px: f64, camada: usize, onde: (&Espaco, (Ponto, Ponto)), mascaras: Option<&[bool]>) -> Vec<u8> {
+    montar_fino_filtrado(doc, vista, fundo_claro, tolerancia_px, onde, Some(camada), mascaras)
 }
 
 /// `onde` = o espaço e o pedaço dele a desenhar.
-fn montar_fino_filtrado(doc: &Documento, vista: &Vista, fundo_claro: bool, tolerancia_px: f64, (espaco, area): (&Espaco, (Ponto, Ponto)), camada: Option<usize>) -> Vec<u8> {
-    let ctx = Contexto { doc, vista, area, tolerancia: tolerancia_px / vista.escala, fundo_claro, simplificar: false };
+fn montar_fino_filtrado(doc: &Documento, vista: &Vista, fundo_claro: bool, tolerancia_px: f64, (espaco, area): (&Espaco, (Ponto, Ponto)), camada: Option<usize>, mascaras: Option<&[bool]>) -> Vec<u8> {
+    let ctx = Contexto { doc, vista, area, tolerancia: tolerancia_px / vista.escala, fundo_claro, simplificar: false, so_mascaras: None };
+    let das_outras = Contexto { so_mascaras: mascaras, ..ctx };
     let mut dentro = Saida::default();
     let raiz = Nivel { t: Transf::IDENTIDADE, herdada: None, profundidade: 0, destaque: false };
-    for e in doc.entidades().iter().filter(|e| (camada.is_none() || camada == Some(e.camada)) && e.espaco == *espaco) {
-        desenhar(&ctx, &Peca { camada: e.camada, cor: e.cor, geo: &e.geometria, destaque: false, props: &e.props }, &raiz, &mut dentro);
+    for e in doc.entidades().iter().filter(|e| e.espaco == *espaco) {
+        let ctx = match camada {
+            Some(c) if c != e.camada && mascaras.is_none() => continue,
+            Some(c) if c != e.camada => &das_outras,
+            _ => &ctx,
+        };
+        dentro.camada = e.camada;
+        desenhar(ctx, &Peca { camada: e.camada, cor: e.cor, geo: &e.geometria, destaque: false, props: &e.props }, &raiz, &mut dentro);
     }
     escrever_quadro(0, &dentro, vista, None)
 }
@@ -832,7 +895,7 @@ pub fn montar_viewport(doc: &Documento, vista: &Vista, area: (Ponto, Ponto), fun
 
 /// As entidades de `espaco` na `area`, como a tela as mostra.
 fn da_tela(doc: &Documento, vista: &Vista, area: (Ponto, Ponto), fundo_claro: bool, selecao: &BTreeSet<Id>, ocultar_selecao: bool, espaco: &Espaco) -> Saida {
-    let ctx = Contexto { doc, vista, area, tolerancia: TOLERANCIA_DO_ARCO_PX / vista.escala, fundo_claro, simplificar: true };
+    let ctx = Contexto { doc, vista, area, tolerancia: TOLERANCIA_DO_ARCO_PX / vista.escala, fundo_claro, simplificar: true, so_mascaras: None };
     let mut dentro = Saida { lod: true, ..Saida::default() };
     let raiz = Nivel { t: Transf::IDENTIDADE, herdada: None, profundidade: 0, destaque: false };
     for e in doc.entidades().iter().filter(|e| e.espaco == *espaco) {
@@ -849,7 +912,7 @@ fn da_tela(doc: &Documento, vista: &Vista, area: (Ponto, Ponto), fundo_claro: bo
 /// Sempre é um quadro novo. Sem recorte pela janela: a tela reaproveita este quadro transladado até soltar, e o que
 /// começou fora pode entrar.
 pub fn montar_deslocado(doc: &Documento, vista: &Vista, fundo_claro: bool, selecao: &BTreeSet<Id>, dx: f64, dy: f64) -> Vec<u8> {
-    let ctx = Contexto { doc, vista, area: PLANO_TODO, tolerancia: TOLERANCIA_DO_ARCO_PX / vista.escala, fundo_claro, simplificar: true };
+    let ctx = Contexto { doc, vista, area: PLANO_TODO, tolerancia: TOLERANCIA_DO_ARCO_PX / vista.escala, fundo_claro, simplificar: true, so_mascaras: None };
     let mut dentro = Saida::default();
     let raiz = Nivel { t: Transf::mover(dx, dy), herdada: None, profundidade: 0, destaque: false };
     for e in doc.entidades().iter().filter(|e| selecao.contains(&e.id)) {
@@ -875,6 +938,10 @@ fn escrever_quadro(versao: u64, dentro: &Saida, vista: &Vista, fundo: Option<f64
     escrever_marcas(&mut saida, &ys);
     saida.extend_from_slice(&dentro.ni.to_le_bytes());
     saida.extend_from_slice(&dentro.imagens);
+    if dentro.nk > 0 {
+        saida.extend_from_slice(&dentro.nk.to_le_bytes());
+        saida.extend_from_slice(&dentro.cortes);
+    }
     saida
 }
 

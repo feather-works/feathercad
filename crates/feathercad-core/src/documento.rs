@@ -107,10 +107,19 @@ pub fn cantos_da_imagem(origem: Ponto, u: Ponto, v: Ponto) -> [Ponto; 4] {
     [origem, s(origem, u), s(s(origem, u), v), s(origem, v)]
 }
 
+/// O nome da hachura que é uma máscara (o `WIPEOUT` do DXF): em vez de aparecer, cobre com a cor do fundo o que foi
+/// desenhado antes dela.
+pub const MASCARA: &str = "WIPEOUT";
+
 /// Largura aproximada de um caractere, em alturas (só para enquadrar e recortar).
 pub const LARGURA_DO_CARACTERE: f64 = 0.6;
 
 impl Geometria {
+    /// É uma máscara ([`MASCARA`]), e não uma área cheia?
+    pub fn eh_mascara(&self) -> bool {
+        matches!(self, Geometria::Hachura { padrao, nome, .. } if padrao.is_empty() && nome == MASCARA)
+    }
+
     /// Chama `f` em cada ponto onde o cursor pode grudar (extremidades, vértices, pontos de inserção).
     pub fn para_cada_ponto_notavel(&self, f: &mut impl FnMut(Ponto)) {
         match self {
@@ -551,6 +560,22 @@ impl Documento {
 
     pub fn blocos(&self) -> &[Bloco] {
         &self.blocos
+    }
+
+    /// Quais blocos têm máscara, também nos blocos de dentro deles; `None` = não há máscara no documento.
+    pub fn blocos_com_mascara(&self) -> Option<Vec<bool>> {
+        let mut tem: Vec<bool> = self.blocos.iter().map(|b| b.entidades.iter().any(|n| n.geometria.eh_mascara())).collect();
+        if !tem.contains(&true) && !self.entidades.iter().any(|e| e.geometria.eh_mascara()) {
+            return None;
+        }
+        loop {
+            let insere_um = |b: &Bloco| b.entidades.iter().any(|n| matches!(n.geometria, Geometria::Insercao { bloco, .. } if tem.get(bloco) == Some(&true)));
+            let novos: Vec<usize> = (0..tem.len()).filter(|i| !tem[*i] && insere_um(&self.blocos[*i])).collect();
+            if novos.is_empty() {
+                return Some(tem);
+            }
+            novos.into_iter().for_each(|i| tem[i] = true);
+        }
     }
 
     /// O índice do bloco de nome `nome` (sem diferenciar maiúscula de minúscula).
