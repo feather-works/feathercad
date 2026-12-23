@@ -151,6 +151,10 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   barram o gravar por cima. Cota arquitetônica (5'-3") não existe.
 - **PDF**: `pdf::exportar_layouts` (uma página por layout, no papel dele, 1:1; a moldura da viewport não sai). O das folhas
   do Modelo não mudou e não vê o papel.
+- **DXF lido** (`leitor::montar_layout`, 23/12/2026): o papel ativo entra com nome, tamanho e as `VIEWPORT` dele (escala, centro,
+  trava); o canto dos limites do LAYOUT é o canto da folha, e o que é de papel vai junto para mm. Fica como antes, com aviso, a
+  janela girada, em perspectiva, recortada, desligada ou com camada congelada só nela (o motor não tem isso), e os outros
+  papéis do arquivo (`*Paper_Space0`…). A gravação em DXF ainda não leva layout (`aviso.layoutNaoGravado`).
 - O MCP ao vivo trabalha sempre no Modelo (`trabalhar_no_modelo`/`retomar_aba` no `mcp_vivo.rs`).
 
 ## Onde está cada coisa
@@ -249,7 +253,8 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
 ("blocos (INSERT)"). Não há biblioteca de blocos: só existem os do arquivo aberto (o comando INSERIR pede o nome;
 a lista para escolher entrou: `Estado.blocos` enquanto o Inserir espera o nome, botões na linha de comando). `ATTRIB` visível vira `TEXT` solto
 (sem ligação com o bloco); `ATTDEF` e `ATTRIB` invisível são pulados com `aviso.atributoSolto`. **MTEXT e HATCH (e) FEITOS em 29/09:** `MTEXT` vira um `Texto` por linha (`limpar_mtext`, ancoragem `71`,
-entrelinha 5/3 da altura; sem quebra automática pela largura `41`). `HATCH` = `Geometria::Hachura{contornos, padrao,
+entrelinha 5/3 da altura; quebra nos espaços pela largura `41`, com a medida do PDF, `largura_do_conteudo`; colunas saem uma
+embaixo da outra; o miolo do objeto embutido `101` fica em `Objeto::embutido`, fora das tags da entidade). `HATCH` = `Geometria::Hachura{contornos, padrao,
 nome}` (contorno de polilinha ou arestas linha/arco/elipse/spline-pelo-polígono-de-controle; `padrao` vazio = sólida).
 O quadro ganhou a seção de **preenchimentos** (`FCQ1`: contador após os textos, par-ímpar) — sólida vira área cheia,
 de padrão vira linhas recortadas pelo contorno (linha contínua, tracejado não; se as linhas ficam a < 3 px, vira
@@ -261,7 +266,9 @@ DXF e `.fcdz` e reabram; relatório por arquivo: `cargo test --manifest-path cra
 -- --nocapture --ignored`. Lidos desde 29/09 (tarde): ELLIPSE e SPLINE (viram `Polilinha` amostrada; spline = B-spline racional, de Boor),
 SOLID/TRACE (viram `Hachura` sólida, cantos na ordem 1-2-4-3), 3DFACE (contorno fechado, Z some), POINT
 (`Geometria::Ponto`, cruz de 3 px), MINSERT (matriz expandida, máx. 5000), ACAD_TABLE / ARC_DIMENSION /
-LARGE_RADIAL_DIMENSION (INSERT do bloco anônimo). MULTILEADER (linhas até o pouso + dogleg + texto; sem ponta de seta). Ainda de fora (aviso): WIPEOUT,
+LARGE_RADIAL_DIMENSION (INSERT do bloco anônimo). MULTILEADER (linhas até o pouso + dogleg + texto) e
+LEADER (polilinha pelos vértices, reta também no trajeto spline), os dois sem ponta de seta. Ainda de fora (aviso): WIPEOUT (o quadro
+pinta áreas, traços e textos em três passadas, sem a ordem do arquivo: falta a ordem no FCQ1, na tela e no PDF), REGION, OLE2FRAME,
 RAY/XLINE (linhas infinitas), 3DSOLID, MESH. **DXF R12 gravado:** elipse/spline saem como POLYLINE; hachura de padrão
 sai como `LINE`s (traço contínuo) e sólida sem ilha como triângulos `SOLID` (`geom::triangular`, corte de orelhas) —
 avisa `aviso.hachuraDecomposta`; sólida com ilha sai em trapézios `SOLID` (`geom::faixas_cheias`), e a que passa do
@@ -316,8 +323,7 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
 - **O que o DXF perde é contado** (`leitor::Perdas`, `escritor::avisos`), uma mensagem por tipo: largura de polilinha, fonte/
   largura/inclinação de texto, tipo de linha e `$LTSCALE`, convertidos, atributos, elevação/3D, transparência, XDATA, GROUP; na
   gravação, layout, grupo, camada sem plotar/transparente. O Z de círculo, arco e bloco e a linha contínua própria agora
-  ficam. `o_dxf_do_proprio_app_reabre_e_regrava_sem_aviso` impede alarme falso. **Não avisa:** estilos de cota (DIMSTYLE) e
-  layouts/viewports do arquivo lido.
+  ficam. `o_dxf_do_proprio_app_reabre_e_regrava_sem_aviso` impede alarme falso. **Não avisa:** estilos de cota (DIMSTYLE).
 - **Folha automática do PDF** (sem folha no desenho): caixa do que se vê, com blocos e textos inteiros (`pdf::caixa_do_desenho`).
 - **Exportar PDF avisa antes** quantas imagens e textos com letra fora da fonte (sairia `?`) não aparecem (`pdf::perdas`).
 - As páginas do PDF saem comprimidas (`flate2`, que o `zip` já trazia), e o mouse procura o snap uma vez só.

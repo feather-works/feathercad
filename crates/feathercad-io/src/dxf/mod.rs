@@ -13,6 +13,8 @@ pub mod leitor;
 pub(crate) struct Objeto<'a> {
     pub tipo: &'a str,
     pub tags: Vec<(i32, &'a str)>,
+    /// O miolo do objeto embutido (`101`): os mesmos códigos, com outro sentido.
+    pub embutido: Vec<(i32, &'a str)>,
 }
 
 impl<'a> Objeto<'a> {

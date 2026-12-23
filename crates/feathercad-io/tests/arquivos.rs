@@ -38,6 +38,7 @@ fn geometrias(d: &Documento) -> Vec<Geometria> {
 
 /// Os dois desenhos têm os mesmos objetos (na mesma ordem, com as mesmas propriedades), camadas, blocos e unidade.
 fn assert_mesmo_desenho(volta: &Documento, original: &Documento, quem: &str) {
+    use feathercad_core::documento::Espaco;
     assert_eq!(volta.entidades().len(), original.entidades().len(), "{quem}");
     // O número do grupo é só um rótulo (muda se o arquivo tinha grupos vazios): vale quem está com quem.
     let com_grupos_em_ordem = |d: &Documento| {
@@ -49,6 +50,10 @@ fn assert_mesmo_desenho(volta: &Documento, original: &Documento, quem: &str) {
                 numeros.len() - 1
             });
             *g = i as u32;
+        }
+        // O DXF ainda não leva o nome do layout (e avisa): vale o que é de papel continuar de papel.
+        if volta.layouts() != original.layouts() {
+            v.iter_mut().filter(|e| e.espaco != Espaco::Modelo).for_each(|e| e.espaco = Espaco::Layout(String::new()));
         }
         v
     };
@@ -572,6 +577,64 @@ fn mtext_vira_uma_linha_de_texto_por_paragrafo_sem_codigos_de_formatacao() {
     assert_eq!(chaves(&a.avisos), ["aviso.convertidos"]);
 }
 
+/// O objeto embutido do AutoCAD 2018+ (`101`) repete o `11`/`21` e o `72` com outro sentido.
+#[test]
+fn objeto_embutido_nao_entorta_o_texto() {
+    let embutido = "101\nEmbedded Object\n70\n1\n10\n1\n20\n0\n30\n0\n11\n13.03\n21\n35.13\n31\n0\n40\n4\n72\n2\n";
+    let texto = |tipo: &str, proprio: &str| {
+        let dxf = format!("0\nSECTION\n2\nENTITIES\n0\n{tipo}\n8\n0\n10\n5\n20\n5\n40\n0.2\n1\nNOTA\n{proprio}{embutido}0\nENDSEC\n0\nEOF\n");
+        let a = abrir(dxf.as_bytes()).unwrap();
+        let Geometria::Texto { ponto, rotacao, .. } = a.doc.entidades()[0].geometria else { panic!() };
+        (ponto, rotacao)
+    };
+    assert_eq!(texto("MTEXT", ""), (p(5.0, 5.0), 0.0));
+    let (_, girado) = texto("MTEXT", "11\n0\n21\n1\n");
+    assert!((girado - 90.0).abs() < 1e-9, "a direção do próprio MTEXT vale: {girado}");
+    assert_eq!(texto("ATTRIB", ""), (p(5.0, 5.0), 0.0), "o alinhamento de um atributo também não vem do embutido");
+}
+
+/// As linhas de um MTEXT de altura 0,2 em (5, 5), com os códigos `extra` (`41`, `50`, `71`…): texto e ponto.
+fn linhas_do_mtext(texto: &str, extra: &str) -> Vec<(String, Ponto)> {
+    let dxf = format!("0\nSECTION\n2\nENTITIES\n0\nMTEXT\n8\n0\n10\n5\n20\n5\n40\n0.2\n1\n{texto}\n{extra}0\nENDSEC\n0\nEOF\n");
+    let a = abrir(dxf.as_bytes()).unwrap();
+    // Regravado e reaberto, as linhas são as mesmas: não quebram de novo.
+    for f in [Formato::Dxf, Formato::DxfR12] {
+        let conteudos = |d: &Documento| geometrias(d).into_iter().map(|g| match g { Geometria::Texto { conteudo, .. } => conteudo, g => panic!("{g:?}") }).collect::<Vec<_>>();
+        assert_eq!(conteudos(&abrir(&gravar(&a.doc, f).unwrap().bytes).unwrap().doc), conteudos(&a.doc));
+    }
+    geometrias(&a.doc).into_iter().map(|g| match g { Geometria::Texto { conteudo, ponto, .. } => (conteudo, ponto), g => panic!("{g:?}") }).collect()
+}
+
+#[test]
+fn mtext_quebra_as_linhas_pela_largura_da_caixa() {
+    let so_texto = |texto: &str, extra: &str| linhas_do_mtext(texto, extra).into_iter().map(|l| l.0).collect::<Vec<_>>();
+    let notas = "PALAVRA ".repeat(12);
+    let linhas = so_texto(&notas, "41\n4\n");
+    assert!(linhas.len() > 1 && linhas.iter().all(|l| feathercad_io::pdf::largura_do_conteudo(l.trim_end(), 0.2) <= 4.0), "{linhas:?}");
+    assert_eq!(linhas.join(" ").trim_end(), notas.trim_end(), "nenhuma palavra se perde");
+    // Sem largura, nada muda.
+    for extra in ["", "41\n0\n"] {
+        assert_eq!(so_texto(&notas, extra), [notas.as_str()]);
+    }
+    // Palavra maior que a caixa fica inteira; `\P` continua valendo; o que cabe não muda, nem os espaços; `\~` não quebra.
+    assert_eq!(so_texto("A PALAVRACOMPRIDADEMAIS B", "41\n1\n"), ["A", "PALAVRACOMPRIDADEMAIS", "B"]);
+    assert_eq!(so_texto("{\\fArial|b0;\\C1;a   b}\\P\\W0.8;c", "41\n4\n"), ["a   b", "c"]);
+    assert_eq!(so_texto("AAAA BBBB\\~CCCC", "41\n1.5\n"), ["AAAA", "BBBB CCCC"]);
+    // A largura só no objeto embutido; e a de uma coluna, menor que a da caixa toda.
+    assert_eq!(so_texto("AAAA BBBB", "101\nEmbedded Object\n40\n1\n"), ["AAAA", "BBBB"]);
+    assert_eq!(so_texto("AAAA BBBB", "41\n9\n101\nEmbedded Object\n40\n9\n44\n1\n71\n2\n72\n2\n"), ["AAAA", "BBBB"]);
+}
+
+/// A ancoragem conta as linhas já quebradas, também com o texto girado.
+#[test]
+fn mtext_quebrado_se_apoia_no_ponto_pelo_numero_de_linhas() {
+    let passo = 0.2 * 5.0 / 3.0;
+    let embaixo = linhas_do_mtext("AAAA BBBB", "41\n1\n71\n7\n");
+    assert!((embaixo[0].1.y - (5.0 + passo)).abs() < 1e-9 && (embaixo[1].1.y - 5.0).abs() < 1e-9, "{embaixo:?}");
+    let girado = linhas_do_mtext("AAAA BBBB", "41\n1\n50\n90\n");
+    assert!((girado[1].1.x - (5.0 + passo)).abs() < 1e-9 && (girado[1].1.y - 5.0).abs() < 1e-9, "{girado:?}");
+}
+
 // ---------- hachura ----------
 
 /// Um quadrado de lado 10 (polilinha) e, opcionalmente, uma ilha de lado 2 (arestas de linha).
@@ -924,6 +987,26 @@ fn multileader_vira_linha_ate_o_pouso_mais_o_dogleg_e_o_texto() {
 }
 
 #[test]
+fn leader_vira_polilinha_solto_e_dentro_de_bloco() {
+    // O `11` é da direção horizontal, não um vértice; `72` = 1 é trajeto spline, que passa pelos mesmos vértices.
+    let leader = |trajeto: u8| format!("0\nLEADER\n8\nCHAMADA\n62\n1\n71\n1\n72\n{trajeto}\n73\n0\n76\n3\n10\n0\n20\n0\n30\n0\n10\n5\n20\n5\n30\n0\n10\n9\n20\n5\n30\n0\n211\n1\n221\n0\n231\n0\n");
+    let dxf = format!(
+        "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nB\n10\n0\n20\n0\n{}0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{}0\nENDSEC\n0\nEOF\n",
+        leader(0),
+        leader(1)
+    );
+    let a = abrir(dxf.as_bytes()).unwrap();
+    assert_eq!(chaves(&a.avisos), ["aviso.convertidos"], "{:?}", a.avisos);
+    assert_eq!((a.doc.camadas()[a.doc.entidades()[0].camada].nome.as_str(), a.doc.entidades()[0].cor), ("CHAMADA", Some(0xFF0000)));
+    for g in [&a.doc.entidades()[0].geometria, &a.doc.blocos()[0].entidades[0].geometria] {
+        let Geometria::Polilinha { vertices, fechada: false } = g else { panic!("{g:?}") };
+        assert_eq!(vertices.iter().map(|v| v.p).collect::<Vec<_>>(), [p(0.0, 0.0), p(5.0, 5.0), p(9.0, 5.0)]);
+    }
+    let curto = abrir(b"0\nSECTION\n2\nENTITIES\n0\nLEADER\n8\n0\n10\n0\n20\n0\n0\nENDSEC\n0\nEOF\n").unwrap();
+    assert!(curto.avisos.iter().any(|m| m.chave == "aviso.entidadesIgnoradas"), "{:?}", curto.avisos);
+}
+
+#[test]
 fn circuit_diagram_grava_todas_as_hachuras_no_dxf() {
     let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testes/amostras-terceiros/Circuit diagram_OXB_T.dxf");
     let a = abrir(&fs::read(raiz).unwrap()).unwrap();
@@ -1219,6 +1302,57 @@ fn definicoes_layouts_e_grupos_do_arquivo_que_nao_ficam_viram_aviso() {
     ] {
         assert_eq!(chaves(&arquivo(tabelas, objetos).avisos), [chave], "{tabelas} {objetos}");
     }
+}
+
+/// O papel ativo de um arquivo em pés ou metros, com margem de impressora: a folha tem o canto em (-5, -7) nas coordenadas dele.
+#[test]
+fn layout_do_arquivo_e_montado_com_as_janelas_dele() {
+    use feathercad_core::documento::Espaco;
+    let t = |s: &str| s.split('|').filter(|t| !t.is_empty()).map(|t| t.replacen(' ', "\n", 1) + "\n").collect::<String>();
+    let folha = "0 VIEWPORT|330 1B|100 AcDbEntity|67 1|8 0|10 0|20 0|40 900|41 600|69 1|12 0|22 0|45 600";
+    let janela = |extra: &str| format!("0 VIEWPORT|102 {{ACAD_REACTORS|330 FF|102 }}|330 1b|100 AcDbEntity|67 1|8 0|100 AcDbViewport|10 195|20 143|40 200|41 100|68 2|69 2|12 30|22 40|17 1000|27 0|45 10|90 16384{extra}");
+    let abrir_com = |janelas: &str, limites: &str| {
+        let dxf = t(&format!(
+            "0 SECTION|2 HEADER|9 $INSUNITS|70 6|0 ENDSEC|0 SECTION|2 ENTITIES|0 LINE|67 1|8 0|10 -5|20 -7|11 5|21 -7|0 LINE|8 0|10 0|20 0|11 9|21 0|{folha}|{janelas}|0 ENDSEC|\
+             0 SECTION|2 OBJECTS|0 LAYOUT|100 AcDbPlotSettings|2 none_device|44 297|45 420|72 1|73 1|100 AcDbLayout|1 Prancha|{limites}|330 1B|0 ENDSEC|0 EOF"
+        ));
+        abrir(dxf.as_bytes()).unwrap()
+    };
+    let limites = "10 -5|20 -7|11 415|21 290";
+    let a = abrir_com(&janela(""), limites);
+    assert!(a.avisos.is_empty() && !a.doc.sujo(), "{:?}", a.avisos);
+    let [l] = a.doc.layouts() else { panic!("{:?}", a.doc.layouts()) };
+    assert_eq!((l.nome.as_str(), l.papel.as_str(), l.largura_mm, l.altura_mm), ("Prancha", "A3", 420.0, 297.0));
+    let [v] = &l.viewports[..] else { panic!("{l:?}") };
+    // 10 m de altura em 100 mm = 1:100; o alvo soma no centro da vista.
+    assert_eq!((v.centro_papel, v.largura_papel, v.altura_papel), (p(200.0, 150.0), 200.0, 100.0));
+    assert_eq!((v.centro_modelo, v.escala_modelo, v.bloqueada), (p(1030.0, 40.0), 100.0, true));
+    // O que é de papel acompanha a folha; o Modelo não se mexe.
+    assert_eq!(a.doc.entidades()[0].espaco, Espaco::Layout("Prancha".into()));
+    assert_eq!(geometrias(&a.doc), [Geometria::Linha { a: p(0.0, 0.0), b: p(10.0, 0.0) }, Geometria::Linha { a: p(0.0, 0.0), b: p(9.0, 0.0) }]);
+    assert!(gravar(&a.doc, Formato::Dxf).unwrap().avisos.iter().any(|m| m.chave == "aviso.layoutNaoGravado"), "o DXF ainda não leva o layout, e diz");
+    // O que não dá para mostrar como é fica como antes, com aviso: girada, recortada, desligada, com camada congelada só nela…
+    for extra in ["|51 30", "|90 65536", "|68 0", "|331 A1"] {
+        let j = if extra.starts_with("|51") || extra.starts_with("|331") { janela(extra) } else { janela("").replace(if extra.starts_with("|90") { "|90 16384" } else { "|68 2" }, extra) };
+        let a = abrir_com(&j, limites);
+        assert!(chaves(&a.avisos).contains(&"aviso.entidadesIgnoradas"), "{extra}: {:?}", a.avisos);
+        assert_eq!((a.doc.layouts().len(), &a.doc.entidades()[0].espaco), (2, &Espaco::Layout("Layout 1".into())), "{extra}");
+    }
+    // … e também quando os limites não são a folha.
+    assert_eq!(abrir_com(&janela(""), "10 0|20 0|11 12|21 9").doc.layouts().len(), 2);
+    // Uma que dá e outra que não: a que não dá é avisada.
+    let a = abrir_com(&format!("{}|{}", janela(""), janela("|51 30")), limites);
+    assert_eq!((a.doc.layouts()[0].viewports.len(), chaves(&a.avisos)), (1, vec!["aviso.entidadesIgnoradas"]));
+}
+
+/// O que fica de fora com efeito no desenho diz qual é o efeito, solto ou dentro de bloco, uma vez só.
+#[test]
+fn mascara_regiao_e_objeto_colado_tem_aviso_proprio() {
+    let tres = "0\nWIPEOUT\n8\n0\n0\nREGION\n8\n0\n0\nOLE2FRAME\n8\n0\n";
+    let dxf = format!("0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nB\n10\n0\n20\n0\n{tres}0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{tres}0\nENDSEC\n0\nEOF\n");
+    let a = abrir(dxf.as_bytes()).unwrap();
+    assert_eq!(chaves(&a.avisos), ["aviso.mascaraIgnorada", "aviso.objetoColadoIgnorado", "aviso.regiaoIgnorada"]);
+    assert!(a.avisos.iter().all(|m| m.vars["n"] == "2"), "{:?}", a.avisos);
 }
 
 /// Um `.fcdz` com o manifesto e o desenho dados.
