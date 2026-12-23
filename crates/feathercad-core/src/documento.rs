@@ -359,17 +359,21 @@ pub enum Unidade {
     Milimetro,
     Centimetro,
     Metro,
+    Polegada,
+    Pe,
 }
 
 impl Unidade {
-    pub const TODAS: [Unidade; 3] = [Self::Milimetro, Self::Centimetro, Self::Metro];
+    pub const TODAS: [Unidade; 5] = [Self::Milimetro, Self::Centimetro, Self::Metro, Self::Polegada, Self::Pe];
 
-    /// O nome curto (`mm`, `cm`, `m`), o mesmo da ponte e do `.fcdz`.
+    /// O nome curto (`mm`, `cm`, `m`, `in`, `ft`), o mesmo da ponte e do `.fcdz`.
     pub fn nome(self) -> &'static str {
         match self {
             Self::Milimetro => "mm",
             Self::Centimetro => "cm",
             Self::Metro => "m",
+            Self::Polegada => "in",
+            Self::Pe => "ft",
         }
     }
 
@@ -383,7 +387,14 @@ impl Unidade {
             Self::Milimetro => 1.0,
             Self::Centimetro => 10.0,
             Self::Metro => 1000.0,
+            Self::Polegada => 25.4,
+            Self::Pe => 304.8,
         }
+    }
+
+    /// Polegada ou pé.
+    pub fn imperial(self) -> bool {
+        matches!(self, Self::Polegada | Self::Pe)
     }
 
     /// O código do `$INSUNITS` do DXF.
@@ -392,10 +403,12 @@ impl Unidade {
             Self::Milimetro => 4,
             Self::Centimetro => 5,
             Self::Metro => 6,
+            Self::Polegada => 1,
+            Self::Pe => 2,
         }
     }
 
-    /// Códigos que o app não trata (polegada, pé…) ou `0` (sem unidade) viram `None`.
+    /// Códigos que o app não trata (milha, jarda…) ou `0` (sem unidade) viram `None`.
     pub fn de_codigo_dxf(codigo: i32) -> Option<Self> {
         Self::TODAS.into_iter().find(|u| u.codigo_dxf() == codigo)
     }
@@ -411,8 +424,22 @@ mod testes_unidade {
             assert_eq!(Unidade::de_nome(u.nome()), Some(u));
             assert_eq!(Unidade::de_codigo_dxf(u.codigo_dxf()), Some(u));
         }
+        assert_eq!((Unidade::de_codigo_dxf(1), Unidade::de_codigo_dxf(2)), (Some(Unidade::Polegada), Some(Unidade::Pe)));
         assert_eq!(Unidade::de_codigo_dxf(0), None);
         assert_eq!(Unidade::de_nome("pol"), None);
+    }
+
+    #[test]
+    fn distancia_digitada_e_passo_do_f9_em_pes_e_polegadas() {
+        use crate::sessao::{passo_da_grade, Sessao};
+        let mut s = Sessao::default();
+        s.unidade = Some(Unidade::Pe);
+        for (texto, pes) in [("6in", 0.5), ("2ft", 2.0), ("3048mm", 10.0), ("3", 3.0)] {
+            assert!((s.ler_distancia(texto).unwrap() - pes).abs() < 1e-12, "{texto}");
+        }
+        assert_eq!(passo_da_grade(Some(Unidade::Polegada)), 0.5);
+        assert!((passo_da_grade(Some(Unidade::Pe)) * 24.0 - 1.0).abs() < 1e-12, "o F9 cai no pé inteiro");
+        assert_eq!(passo_da_grade(Some(Unidade::Metro)), 0.01);
     }
 
     #[test]

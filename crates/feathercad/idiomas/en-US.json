@@ -452,7 +452,7 @@
       },
       "geren_unidades": {
         "rotulo": "Units",
-        "dica": "Configures drawing units (mm, cm, m)"
+        "dica": "Configures drawing units (mm, cm, m, in, ft)"
       },
       "geren_limpar": {
         "rotulo": "Purge",
@@ -758,7 +758,9 @@
     "espessuraNaoGravada": "{n} lineweight(s) (layer or object) are left out of the DXF.",
     "hachuraDecomposta": "{n} hatch(es) become loose lines and filled pieces in the DXF.",
     "nuvemCarregada": "Point cloud loaded: {pontos} points processed, {curvas} contour lines generated.",
-    "papelNoModelo": "{n} object(s) drawn with a layout tab open in an earlier version were moved to the Model."
+    "papelNoModelo": "{n} object(s) drawn with a layout tab open in an earlier version were moved to the Model.",
+    "conferirPolegada": "This DXF is marked as inches (in), and the mark may be wrong: measure something of known size. If it does not match, change it in Units. Nothing was converted.",
+    "conferirPe": "This DXF is marked as feet (ft), and the mark may be wrong: measure something of known size. If it does not match, change it in Units. Nothing was converted."
   },
   "navegacao": {
     "maisZoom": "Zoom in",
@@ -1251,7 +1253,9 @@
     "nomes": {
       "mm": "millimeters",
       "cm": "centimeters",
-      "m": "meters"
+      "m": "meters",
+      "in": "inches",
+      "ft": "feet"
     },
     "cancelar": "Cancel",
     "rotulo": "Drawing units",
@@ -1262,14 +1266,18 @@
     "uso": {
       "mm": "Parts, mechanics, small details",
       "cm": "Woodworking, furniture, interiors",
-      "m": "Floor plans, land, large works"
+      "m": "Floor plans, land, large works",
+      "in": "US parts and details",
+      "ft": "US floor plans"
     },
     "regua": {
       "mm": "10 mm",
       "cm": "10 cm",
-      "m": "1 m"
+      "m": "1 m",
+      "in": "1 in",
+      "ft": "1 ft"
     },
-    "trocarDepois": "You can change it later in Settings. Keys: 1, 2, 3 · Esc cancels."
+    "trocarDepois": "You can change it later in Settings. Keys: 1 to 5 · Esc cancels."
   },
   "menu": {
     "repetir": "Repeat {nome}",

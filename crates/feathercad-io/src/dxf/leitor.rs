@@ -1060,7 +1060,7 @@ fn variavel<'a>(o: &Objeto<'a>, nome: &str, codigo: i32) -> Option<&'a str> {
     None
 }
 
-/// O `$INSUNITS` do cabeçalho, se for uma unidade que o app trata (mm, cm, m).
+/// O `$INSUNITS` do cabeçalho, se for uma unidade que o app trata (`Unidade`).
 fn unidade_do_cabecalho(o: &Objeto<'_>) -> Option<Unidade> {
     variavel(o, "$INSUNITS", 70)?.parse().ok().and_then(Unidade::de_codigo_dxf)
 }

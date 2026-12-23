@@ -539,6 +539,15 @@ mod testes {
     }
 
     #[test]
+    fn folha_em_pes_e_polegadas_tem_o_tamanho_do_papel() {
+        // A1 (841 mm) a 1:100 = 84,1 m de desenho.
+        for (u, largura) in [(Unidade::Pe, 84_100.0 / 304.8), (Unidade::Polegada, 84_100.0 / 25.4)] {
+            let f = com_linha(u, 10.0).folha_inserir("A1", Some(100.0), &Campos::default()).unwrap();
+            assert!((f.max.x - f.min.x - largura).abs() < 1e-6, "{u:?}: {}", f.max.x - f.min.x);
+        }
+    }
+
+    #[test]
     fn trocar_a_escala_mantem_o_centro_e_atualiza_o_carimbo() {
         let mut d = com_linha(Unidade::Metro, 200.0);
         let a = d.folha_inserir("A1", Some(500.0), &Campos::default()).unwrap();

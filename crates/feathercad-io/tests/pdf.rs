@@ -252,7 +252,7 @@ fn papel_folha_vale_a_unidade_do_desenho() {
     let opcoes = Opcoes { papel: Papel::de_nome("FOLHA").unwrap(), ..Opcoes::default() };
     assert!(contem(&exportar_folhas(&doc, &opcoes).unwrap(), b"MediaBox [0 0 2383.937 1683.78]"));
     // Moldura solta de 0,42 x 0,297 m = A3; em milímetros, 420 x 297 também.
-    for (u, w, h) in [(Unidade::Metro, 0.42, 0.297), (Unidade::Milimetro, 420.0, 297.0)] {
+    for (u, w, h) in [(Unidade::Metro, 0.42, 0.297), (Unidade::Milimetro, 420.0, 297.0), (Unidade::Polegada, 420.0 / 25.4, 297.0 / 25.4), (Unidade::Pe, 420.0 / 304.8, 297.0 / 304.8)] {
         let mut doc = Documento::default().com_unidade(Some(u));
         let folha = doc.nova_camada("FOLHA", None).unwrap();
         doc.definir_camada_atual(folha).unwrap();

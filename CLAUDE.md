@@ -92,7 +92,8 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   apelidos do AutoCAD valem também em pt-BR; `U`/Ctrl+Z no meio do comando tira só o último ponto; `C` fecha a linha.
   O foco do campo não chega ao app: `App::no_comando` o deduz para um só Esc cancelar e limpar.
 - **Escolher objeto** (`Sessao::escolhendo_objeto`) usa o ponto cru do mouse; só quem marca ponto usa snap, grade e orto. Em
-  "Selecione os objetos" o clique soma e Shift tira (Esticar segue com a última janela). Passo do F9: 10 mm em toda unidade.
+  "Selecione os objetos" o clique soma e Shift tira (Esticar segue com a última janela). Passo do F9: 10 mm em mm, cm e
+  m; meia polegada em `in` e `ft`.
 - **Recuperação** (`recuperacao.rs`): cópia `.fcdz` por minuto de cada desenho por salvar que mudou, em
   `<dados>/recuperacao/<execução>/` com trava; a cópia do documento sai na janela, compactar e gravar em segundo plano.
   Salvar ou fechar apaga; depois de uma queda os desenhos voltam em abas, sem arquivo e por salvar.
@@ -144,6 +145,10 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
 - **`.fcdz` formato 2** só quando há algo no papel (`papel_de_fabrica()` = não há; aí grava 1 e a versão anterior abre). A
   versão anterior **recusa** o 2 com aviso: ela ignoraria o que não conhece e misturaria o papel no desenho. Formato 1 lido:
   o que foi desenhado com a aba aberta vem para o Modelo, onde aparecia (`aviso.papelNoModelo`).
+  **Formato 3** só com o desenho em polegada ou pé (a versão anterior o abriria como sem unidade).
+- **Unidades**: `mm`, `cm`, `m`, `in`, `ft` (`Unidade`, com o fator e o `$INSUNITS`). Abrir nunca converte a geometria. DXF em
+  `in`/`ft` pede para conferir a escala (`feathercad_io::conferir_unidade`), fora de `Aberto::avisos`: esses são perdas e
+  barram o gravar por cima. Cota arquitetônica (5'-3") não existe.
 - **PDF**: `pdf::exportar_layouts` (uma página por layout, no papel dele, 1:1; a moldura da viewport não sai). O das folhas
   do Modelo não mudou e não vê o papel.
 - O MCP ao vivo trabalha sempre no Modelo (`trabalhar_no_modelo`/`retomar_aba` no `mcp_vivo.rs`).
@@ -180,7 +185,7 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   anterior (linha, polilinha, mover/copiar, retângulo…), um número solto vira ponto **a essa
   distância, na direção do cursor** (já com orto/snap, guardado pela ponte em `ultimo_cursor`);
   no círculo, com o centro marcado, é o raio. O número vale na unidade do desenho; aceita
-  sufixo (`10cm`, `2,5m`, `300mm`) e converte. Sem direção (cursor parado na base) a linha de
+  sufixo (`10cm`, `2,5m`, `300mm`, `6in`, `2ft`) e converte. Sem direção (cursor parado na base) a linha de
   comando avisa (`comando.semDirecao`).
 - **Tamanho da cota**: Configurações → Desenho; `cota_tamanho_definir` (Rust, `Sessao::altura_cota`,
   `None` = o do texto). A preferência fica no `localStorage` (`feathercad.cota`, na unidade do

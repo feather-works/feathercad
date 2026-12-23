@@ -452,7 +452,7 @@
       },
       "geren_unidades": {
         "rotulo": "Unidades",
-        "dica": "Configura as unidades do desenho (mm, cm, m)"
+        "dica": "Configura as unidades do desenho (mm, cm, m, in, ft)"
       },
       "geren_limpar": {
         "rotulo": "Limpar",
@@ -758,7 +758,9 @@
     "espessuraNaoGravada": "{n} espessura(s) de linha (de camada ou de objeto) ficam de fora do DXF.",
     "hachuraDecomposta": "{n} hachura(s) viram linhas e pedaços cheios soltos no DXF.",
     "nuvemCarregada": "Nuvem de pontos carregada: {pontos} pontos processados, {curvas} curvas de nível geradas.",
-    "papelNoModelo": "{n} objeto(s) desenhado(s) com a aba de layout aberta, numa versão anterior, vieram para o Modelo."
+    "papelNoModelo": "{n} objeto(s) desenhado(s) com a aba de layout aberta, numa versão anterior, vieram para o Modelo.",
+    "conferirPolegada": "Este DXF está marcado em polegadas (in), e a marca pode estar errada: meça algo de tamanho conhecido. Se não bater, troque em Unidades. Nada foi convertido.",
+    "conferirPe": "Este DXF está marcado em pés (ft), e a marca pode estar errada: meça algo de tamanho conhecido. Se não bater, troque em Unidades. Nada foi convertido."
   },
   "navegacao": {
     "maisZoom": "Aproximar",
@@ -1251,7 +1253,9 @@
     "nomes": {
       "mm": "milímetros",
       "cm": "centímetros",
-      "m": "metros"
+      "m": "metros",
+      "in": "polegadas",
+      "ft": "pés"
     },
     "cancelar": "Cancelar",
     "rotulo": "Unidade do desenho",
@@ -1262,14 +1266,18 @@
     "uso": {
       "mm": "Peças, mecânica, detalhes pequenos",
       "cm": "Marcenaria, móveis, interiores",
-      "m": "Plantas, terrenos, obras grandes"
+      "m": "Plantas, terrenos, obras grandes",
+      "in": "Peças e projetos americanos",
+      "ft": "Plantas americanas"
     },
     "regua": {
       "mm": "10 mm",
       "cm": "10 cm",
-      "m": "1 m"
+      "m": "1 m",
+      "in": "1 in",
+      "ft": "1 ft"
     },
-    "trocarDepois": "Dá para mudar depois em Configurações. Teclas: 1, 2, 3 · Esc cancela."
+    "trocarDepois": "Dá para mudar depois em Configurações. Teclas: 1 a 5 · Esc cancela."
   },
   "menu": {
     "repetir": "Repetir {nome}",

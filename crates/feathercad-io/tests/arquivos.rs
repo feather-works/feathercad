@@ -975,6 +975,27 @@ fn a_unidade_do_desenho_faz_ida_e_volta_nos_dois_formatos() {
 }
 
 #[test]
+fn dxf_em_pes_ou_polegadas_abre_na_unidade_dele_sem_converter() {
+    use feathercad_core::documento::Unidade;
+    for (codigo, unidade, chave) in [("1", Some(Unidade::Polegada), Some("aviso.conferirPolegada")), ("2", Some(Unidade::Pe), Some("aviso.conferirPe")), ("6", Some(Unidade::Metro), None), ("3", None, None)] {
+        let dxf = format!("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n{codigo}\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n10\n21\n0\n0\nENDSEC\n0\nEOF\n");
+        let a = abrir(dxf.as_bytes()).unwrap();
+        assert_eq!(a.doc.unidade(), unidade);
+        assert_eq!(a.doc.entidades()[0].geometria, Geometria::Linha { a: Ponto::novo(0.0, 0.0), b: Ponto::novo(10.0, 0.0) });
+        assert_eq!(feathercad_io::conferir_unidade(&a.doc).map(|m| m.chave).as_deref(), chave);
+        // Só a unidade que o app não conhece é perda.
+        assert_eq!(a.avisos.is_empty(), unidade.is_some(), "{codigo}: {:?}", a.avisos);
+        if unidade.is_some() {
+            for formato in [Formato::Dxf, Formato::DxfR12] {
+                let g = String::from_utf8_lossy(&gravar(&a.doc, formato).unwrap().bytes).replace("\r\n", "\n");
+                let depois = g.split("$INSUNITS\n").nth(1).unwrap();
+                assert_eq!(depois.lines().nth(1).unwrap().trim(), codigo);
+            }
+        }
+    }
+}
+
+#[test]
 fn abrir_nuvem_de_pontos_como_levantamento_topografico() {
     let csv = "E,N,Z\n0,0,10\n10,0,12\n10,10,14\n0,10,11\n5,5,15\n";
     let aberto = abrir(csv.as_bytes()).unwrap();
@@ -1229,6 +1250,9 @@ fn fcdz_guarda_os_layouts_e_so_ai_as_versoes_anteriores_o_recusam() {
     let a = abrir(&bytes).unwrap();
     assert!(a.avisos.is_empty() && a.doc.aba().is_none());
     assert_eq!((a.doc.layouts(), a.doc.entidades()), (d.layouts(), d.entidades()));
+    // Em pés, mesmo sem papel: a versão anterior abriria como "sem unidade".
+    let pes = Documento::default().com_unidade(Some(feathercad_core::documento::Unidade::Pe));
+    assert_eq!(formato_do(&gravar(&pes, Formato::Fcdz).unwrap().bytes), 3);
 }
 
 #[test]
