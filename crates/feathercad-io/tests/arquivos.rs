@@ -1424,6 +1424,73 @@ fn mascara_regiao_e_objeto_colado_tem_aviso_proprio() {
     assert!(a.avisos.iter().all(|m| m.vars["n"] == "2"), "{:?}", a.avisos);
 }
 
+/// Um SAB mínimo: cada registro é uma lista de campos já em bytes.
+fn sab(registros: &[Vec<Vec<u8>>]) -> String {
+    let mut b = b"ASM BinaryFile4".to_vec();
+    b.extend([0u8; 16]);
+    for r in registros {
+        b.extend(r.iter().flatten());
+        b.push(17);
+    }
+    b.extend(b"\x0e\x03End\x0e\x02of\x0e\x03ASM\x0d\x04data");
+    b.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+/// A `REGION` do R2013+: o contorno vem da seção ACDSDATA, em arcos exatos, retas e NURBS; o que não se lê fica com o aviso.
+#[test]
+fn regiao_sai_com_o_contorno_dela() {
+    let nome = |s: &str| [&[13, s.len() as u8], s.as_bytes()].concat();
+    let r = |n: i32| [&[12u8][..], &n.to_le_bytes()].concat();
+    let i = |n: i32| [&[4u8][..], &n.to_le_bytes()].concat();
+    let d = |n: f64| [&[6u8][..], &n.to_le_bytes()].concat();
+    let v = |x: f64, y: f64, z: f64| [&[19u8][..], &x.to_le_bytes(), &y.to_le_bytes(), &z.to_le_bytes()].concat();
+    let base = |s: &str, resto: Vec<Vec<u8>>| [vec![nome(s), r(-1), i(-1), r(-1)], resto].concat();
+    let coedge = |prox: i32, aresta: i32| base("coedge", vec![r(prox), r(prox), r(-1), r(aresta), vec![11], r(1)]);
+    let edge = |a: i32, t0: f64, b: i32, t1: f64, curva: i32| base("edge", vec![r(a), d(t0), r(b), d(t1), r(2), r(curva), vec![11]]);
+    let vertice = |p: i32| base("vertex", vec![r(4), i(2), r(p)]);
+    let ponto = |x: f64, y: f64| base("point", vec![v(x, y, 0.0)]);
+    let pi = std::f64::consts::PI;
+    // Círculo de raio 2 em (10, 5): duas metades, com a normal para baixo.
+    let elipse = || base("ellipse", vec![v(10.0, 5.0, 0.0), v(0.0, 0.0, -1.0), v(2.0, 0.0, 0.0), d(1.0)]);
+    let circulo = sab(&[
+        vec![nome("asmheader")], base("loop", vec![r(-1), r(2), r(-1)]), coedge(3, 4), coedge(2, 5),
+        edge(6, 0.0, 7, pi, 8), edge(7, pi, 6, 2.0 * pi, 8), vertice(9), vertice(10), elipse(), ponto(12.0, 5.0), ponto(8.0, 5.0),
+    ]);
+    // Meia-lua: uma reta e uma NURBS quadrática de (0,0) a (4,0) com o meio puxado para (2,4); a aresta dela vem ao contrário.
+    let nubs = base("intcurve", vec![nome("nubs"), i(2), i(0), i(2), d(0.0), i(2), d(1.0), i(2),
+        d(0.0), d(0.0), d(0.0), d(2.0), d(4.0), d(0.0), d(4.0), d(0.0), d(0.0)]);
+    let lua = |curva: Vec<Vec<u8>>| sab(&[
+        vec![nome("asmheader")], base("loop", vec![r(-1), r(2), r(-1)]), coedge(3, 4), coedge(2, 5),
+        edge(6, 0.0, 7, 4.0, 8), edge(6, 0.0, 7, 1.0, 11), vertice(9), vertice(10),
+        base("straight", vec![v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0)]), ponto(0.0, 0.0), ponto(4.0, 0.0), curva,
+    ]);
+    let abrir_com = |dados: &str| {
+        let pedacos: String = dados.as_bytes().chunks(254).map(|p| format!("310\n{}\n", std::str::from_utf8(p).unwrap())).collect();
+        abrir(format!("0\nSECTION\n2\nENTITIES\n0\nREGION\n5\n1ab\n8\n0\n0\nENDSEC\n0\nSECTION\n2\nACDSDATA\n0\nACDSRECORD\n320\n1AB\n{pedacos}0\nENDSEC\n0\nEOF\n").as_bytes()).unwrap()
+    };
+    let area = |a: &feathercad_io::Aberto| {
+        let [e] = a.doc.entidades() else { panic!("{:?}", a.avisos) };
+        let Geometria::Polilinha { vertices, fechada: true } = &e.geometria else { panic!("{e:?}") };
+        let n = vertices.len();
+        (0..n).map(|k| {
+            let (a, b) = (vertices[k], vertices[(k + 1) % n].p);
+            let (corda, ang) = ((b.x - a.p.x).hypot(b.y - a.p.y), 4.0 * a.bulge.atan());
+            let raio = if ang == 0.0 { 0.0 } else { corda / 2.0 / (ang / 2.0).sin() };
+            (a.p.x * b.y - b.x * a.p.y) / 2.0 + raio * raio * (ang - ang.sin()) / 2.0
+        }).sum::<f64>().abs()
+    };
+    let a = abrir_com(&circulo);
+    assert!((area(&a) - 4.0 * pi).abs() < 1e-9, "{}", area(&a));
+    assert_eq!(chaves(&a.avisos), ["aviso.convertidos"]);
+    let a = abrir_com(&lua(nubs));
+    assert!((area(&a) - 16.0 / 3.0).abs() < 0.02, "{}", area(&a));
+    // Curva que não se conhece, dado cortado: fica de fora, com o aviso.
+    for ruim in [lua(base("helix", vec![])), circulo[..circulo.len() / 2].to_string(), "ZZ".into()] {
+        let a = abrir_com(&ruim);
+        assert_eq!((a.doc.entidades().len(), chaves(&a.avisos)), (0, vec!["aviso.regiaoIgnorada"]));
+    }
+}
+
 /// Um `WIPEOUT` retangular, com o handle `h`: vetores de um pixel de tamanho 1, imagem de 100 x 100, `extra` com `|` entre as tags.
 fn wipeout(h: &str, x: f64, y: f64, l: f64, a: f64, extra: &str) -> String {
     let (x1, y1) = (x + l - 0.5, 99.5 - y - a);

@@ -487,7 +487,7 @@ fn elipse(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
 }
 
 /// O ponto da B-spline (racional) em `u`, pelo algoritmo de de Boor. `pesos` = 1 se não racional.
-fn de_boor(grau: usize, nos: &[f64], controles: &[Ponto], pesos: &[f64], u: f64) -> Ponto {
+pub(super) fn de_boor(grau: usize, nos: &[f64], controles: &[Ponto], pesos: &[f64], u: f64) -> Ponto {
     let n = controles.len();
     // O intervalo `k` com nos[k] <= u < nos[k+1] (o último intervalo vale para u no fim).
     let k = (grau..n).rev().find(|k| nos[*k] <= u).unwrap_or(grau);
@@ -1161,7 +1161,7 @@ impl Perdas {
     }
 
     /// O que a entidade `objs[i]` tem e o desenho não guarda.
-    fn da_entidade(&mut self, objs: &[Objeto<'_>], i: usize) {
+    fn da_entidade(&mut self, objs: &[Objeto<'_>], i: usize, regiao_lida: bool) {
         let o = &objs[i];
         if invisivel(o) {
             return self.contar("aviso.invisivelIgnorado", true);
@@ -1178,12 +1178,13 @@ impl Perdas {
             "WIPEOUT" if contorno_da_mascara(o).is_some() => false,
             // Ficam de fora inteiras, com um aviso próprio que diz o efeito (ver `entidade`).
             "WIPEOUT" => return self.contar("aviso.mascaraIgnorada", true),
+            "REGION" if regiao_lida => true,
             "REGION" => return self.contar("aviso.regiaoIgnorada", true),
             "OLE2FRAME" => return self.contar("aviso.objetoColadoIgnorado", true),
             _ => return, // fica de fora inteira: já é contada em `Ignorados`
         };
         if convertida {
-            let nome = ["MTEXT", "ACAD_TABLE", "ELLIPSE", "SPLINE", "LEADER", "MULTILEADER", "INSERT", "HATCH", "POLYLINE"].into_iter().find(|t| *t == o.tipo).unwrap_or("DIMENSION");
+            let nome = ["MTEXT", "ACAD_TABLE", "ELLIPSE", "SPLINE", "LEADER", "MULTILEADER", "INSERT", "HATCH", "POLYLINE", "REGION"].into_iter().find(|t| *t == o.tipo).unwrap_or("DIMENSION");
             *self.convertidas.entry(nome).or_default() += 1;
         }
         if matches!(o.tipo, "LWPOLYLINE" | "POLYLINE") {
@@ -1254,6 +1255,8 @@ struct Leitura {
     /// Handle do `IMAGEDEF` → arquivo (`IMAGE` aponta para ele pelo código 340).
     imagens: BTreeMap<String, String>,
     setas: Setas,
+    /// Handle da `REGION` → os contornos dela, lidos da seção `ACDSDATA`.
+    regioes: HashMap<String, Vec<Vec<Vertice>>>,
     ignorados: Ignorados,
     /// O que foi ignorado **dentro** de definições de bloco (aviso à parte).
     ignorados_de_blocos: Ignorados,
@@ -1269,6 +1272,7 @@ impl Leitura {
             blocos: numerar_blocos(objs),
             imagens: arquivos_de_imagem(objs),
             setas: Setas::default(),
+            regioes: super::regiao::regioes(objs),
             ignorados: Ignorados::default(),
             ignorados_de_blocos: Ignorados::default(),
             perdas: Perdas::default(),
@@ -1399,7 +1403,8 @@ fn ignorar(ig: &mut Ignorados, tipo: &str) {
 /// como ignorada. Devolve quantos objetos **seguintes** ela consumiu (os `VERTEX` de uma `POLYLINE`).
 fn entidade(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<NovaEntidade>, dentro: bool) -> usize {
     let o = &objs[i];
-    l.perdas.da_entidade(objs, i);
+    let regiao = if o.tipo == "REGION" { o.primeiro(5).and_then(|h| l.regioes.get(&h.trim().to_uppercase())) } else { None };
+    l.perdas.da_entidade(objs, i, regiao.is_some());
     if invisivel(o) {
         // As partes dela (vértices, atributos) vão junto.
         return objs[i + 1..].iter().take_while(|p| matches!(p.tipo, "VERTEX" | "ATTRIB" | "SEQEND")).count();
@@ -1467,7 +1472,15 @@ fn entidade(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<Nova
             }
             None => return 0,
         },
-        "REGION" | "OLE2FRAME" => return 0,
+        // Como o AutoCAD mostra: só o contorno de cada laço (a ilha é um contorno a mais).
+        "REGION" => {
+            for vertices in regiao.into_iter().flatten() {
+                let geometria = Geometria::Polilinha { vertices: vertices.clone(), fechada: true };
+                saida.push(NovaEntidade { camada: camada_da(o, camadas), cor: cor_da_entidade(o), geometria, props: props_da(o), espaco: espaco_do(o) });
+            }
+            return 0;
+        }
+        "OLE2FRAME" => return 0,
         "LEADER" | "MULTILEADER" => {
             match if o.tipo == "LEADER" { leader(o, camadas, &l.setas) } else { multileader(o, camadas, &l.setas) } {
                 Some(v) => saida.extend(v),

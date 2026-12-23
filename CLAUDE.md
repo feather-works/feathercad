@@ -280,7 +280,7 @@ depois. O FCQ1 guarda os cortes no fim (sem máscara a seção não existe) e qu
 faixa a faixa; no PDF cada pedaço sai no `/OC` da sua camada, e o quadro de cada camada traz os cortes de todas. Na vista girada
 não corta. A ordem vem do `SORTENTSTABLE` (`Ordem`, no leitor), usado só se o arquivo tem máscara (sem ela, aviso como antes);
 invertida ou com o recorte desligado fica de fora (`aviso.mascaraIgnorada`). Grava no R2004; o R12 não tem
-(`aviso.mascaraNaoGravada`). Ainda de fora (aviso): REGION, OLE2FRAME, RAY/XLINE (linhas infinitas), 3DSOLID, MESH. **DXF R12 gravado:** elipse/spline saem como POLYLINE; hachura de padrão
+(`aviso.mascaraNaoGravada`). REGION do R2013+: `dxf/regiao.rs` lê o contorno do SAB na seção `ACDSDATA` (reta, círculo, elipse, NURBS) e ela entra como polilinha fechada, uma por laço; a de R2010 para trás e a que não se reconhece ficam com o aviso. Ainda de fora (aviso): OLE2FRAME, RAY/XLINE (linhas infinitas), 3DSOLID, MESH. **DXF R12 gravado:** elipse/spline saem como POLYLINE; hachura de padrão
 sai como `LINE`s (traço contínuo) e sólida sem ilha como triângulos `SOLID` (`geom::triangular`, corte de orelhas) —
 avisa `aviso.hachuraDecomposta`; sólida com ilha sai em trapézios `SOLID` (`geom::faixas_cheias`), e a que passa do
 teto (ou padrão com > 20 mil traços) sai só com o contorno: `aviso.hachuraSoContorno`. O `.fcdz` guarda a hachura de verdade. Não há `.dwg` (formato fechado).
