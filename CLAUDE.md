@@ -270,7 +270,7 @@ DXF e `.fcdz` e reabram; relatório por arquivo: `cargo test --manifest-path cra
 SOLID/TRACE (viram `Hachura` sólida, cantos na ordem 1-2-4-3), 3DFACE (contorno fechado, Z some), POINT
 (`Geometria::Ponto`, cruz de 3 px), MINSERT (matriz expandida, máx. 5000), ACAD_TABLE / ARC_DIMENSION /
 LARGE_RADIAL_DIMENSION (INSERT do bloco anônimo). MULTILEADER (linhas até o pouso + dogleg + texto, com o topo no ponto, o lado do `171` e o giro do `42`) e
-LEADER (polilinha pelos vértices, reta também no trajeto spline), os dois sem ponta de seta. **Máscara (WIPEOUT):** é uma
+LEADER (polilinha pelos vértices, reta também no trajeto spline), os dois com a ponta de seta (`Setas`: cheia, `_Dot`, `_Open*`, `_None`; outros blocos saem cheios). No PDF a ponta pequena sai na cor da linha (`ponta_de_seta`), sem o clareamento dos fundos de peça. **Máscara (WIPEOUT):** é uma
 `Hachura` sem padrão de nome `documento::MASCARA` (`Geometria::eh_mascara`): cobre o que vem antes dela na lista e nada do que vem
 depois. O FCQ1 guarda os cortes no fim (sem máscara a seção não existe) e quem pinta (`area.rs`, `imagem.rs` do MCP, `pdf.rs`) vai
 faixa a faixa; no PDF cada pedaço sai no `/OC` da sua camada, e o quadro de cada camada traz os cortes de todas. Na vista girada

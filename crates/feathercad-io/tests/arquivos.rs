@@ -1038,6 +1038,40 @@ fn leader_vira_polilinha_solto_e_dentro_de_bloco() {
 }
 
 #[test]
+fn as_chamadas_ganham_a_ponta_de_seta_do_estilo_ou_a_delas() {
+    let tabelas = "0\nSECTION\n2\nTABLES\n0\nBLOCK_RECORD\n5\nA1\n2\n_Dot\n0\nBLOCK_RECORD\n5\nA2\n2\n_Open30\n0\nBLOCK_RECORD\n5\nA3\n2\n_None\n\
+0\nDIMSTYLE\n105\n9\n2\nEst\n40\n2\n41\n0.5\n341\n0\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n";
+    let geos = |entidade: &str| geometrias(&abrir(format!("{tabelas}{entidade}0\nENDSEC\n0\nEOF\n").as_bytes()).unwrap().doc);
+    let leader = |seta: u8, x: u8, extra: &str| geos(&format!("0\nLEADER\n8\n0\n3\nEst\n71\n{seta}\n10\n0\n20\n0\n10\n{x}\n20\n0\n10\n20\n20\n5\n{extra}"));
+    let sobre = |pares: &str| format!("1001\nACAD\n1000\nDSTYLE\n1002\n{{\n{pares}1002\n}}\n");
+    let contorno = |g: &[Geometria]| match &g[1] { Geometria::Hachura { contornos, .. } => contornos[0].clone(), g => panic!("{g:?}") };
+    let perto = |a: Ponto, b: Ponto| assert!(a.distancia(b) < 1e-9, "{a:?} {b:?}");
+
+    // Do estilo: a cheia, 0,5 × 2 = 1 de comprimento, com a ponta no primeiro vértice.
+    let c = contorno(&leader(1, 10, ""));
+    assert_eq!(c.len(), 3);
+    perto(c[0].p, p(0.0, 0.0));
+    assert!((c[1].p.x - 1.0).abs() < 1e-9 && (c[2].p.x - 1.0).abs() < 1e-9);
+    // Trocada no próprio objeto: a bolinha de diâmetro 3 × 2, centrada no vértice.
+    let c = contorno(&leader(1, 20, &sobre("1070\n41\n1040\n3\n1070\n341\n1005\nA1\n")));
+    assert_eq!((c.len(), c[0].bulge, c[1].bulge), (2, 1.0, 1.0));
+    perto(c[0].p, p(-3.0, 0.0));
+    perto(c[1].p, p(3.0, 0.0));
+    // Sem ponta: desligada, `_None`, e a linha curta demais para ela.
+    for g in [leader(0, 10, ""), leader(1, 10, &sobre("1070\n341\n1005\nA3\n")), leader(1, 1, "")] {
+        assert_eq!(g.len(), 1, "{g:?}");
+    }
+
+    // MULTILEADER: o tamanho é o do contexto (2), não o `42` de fora (45); a aberta de 30° são dois traços.
+    let g = geos("0\nMULTILEADER\n8\n0\n300\nCONTEXT_DATA{\n40\n1\n41\n2\n140\n2\n302\nLEADER{\n10\n0\n20\n10\n11\n1\n21\n0\n40\n0\n304\nLEADER_LINE{\n10\n0\n20\n0\n305\n}\n303\n}\n301\n}\n342\nA2\n42\n45\n");
+    let Geometria::Polilinha { vertices, fechada: false } = &g[1] else { panic!("{g:?}") };
+    let lado = 2.0 * 15f64.to_radians().tan();
+    for (v, q) in vertices.iter().zip([p(-lado, 2.0), p(0.0, 0.0), p(lado, 2.0)]) {
+        perto(v.p, q);
+    }
+}
+
+#[test]
 fn circuit_diagram_grava_todas_as_hachuras_no_dxf() {
     let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testes/amostras-terceiros/Circuit diagram_OXB_T.dxf");
     let a = abrir(&fs::read(raiz).unwrap()).unwrap();

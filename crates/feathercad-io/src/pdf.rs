@@ -402,6 +402,28 @@ fn cor_do_preenchimento(cor: u32, papel: bool) -> (f64, f64, f64) {
     }
 }
 
+/// O maior lado (pontos do PDF, 3,5 mm) de um triângulo ou círculo cheio que ainda é ponta de seta, não fundo de peça.
+const PONTA_MAXIMA: f64 = 10.0;
+
+/// É a ponta de uma seta ou a bolinha de uma chamada? Ela sai na cor da linha dela, sem clarear.
+fn ponta_de_seta(lacos: &[Vec<(f64, f64)>]) -> bool {
+    let [laco] = lacos else { return false };
+    let mut pts = laco.clone();
+    pts.dedup();
+    if pts.len() > 1 && pts.first() == pts.last() {
+        pts.pop();
+    }
+    let lado = |eixo: fn(&(f64, f64)) -> f64| pts.iter().map(eixo).fold(f64::MIN, f64::max) - pts.iter().map(eixo).fold(f64::MAX, f64::min);
+    let (largura, altura) = (lado(|p| p.0), lado(|p| p.1));
+    if pts.len() < 3 || largura.max(altura) > PONTA_MAXIMA {
+        return false;
+    }
+    let n = pts.len() as f64;
+    let centro = (pts.iter().map(|p| p.0).sum::<f64>() / n, pts.iter().map(|p| p.1).sum::<f64>() / n);
+    let raio = largura.max(altura) / 2.0;
+    pts.len() == 3 || (pts.len() > 6 && pts.iter().all(|p| ((p.0 - centro.0).hypot(p.1 - centro.1) - raio).abs() < raio * 0.1))
+}
+
 /// Larguras da Helvetica (por mil do corpo) para ASCII de 32 a 126.
 const LARGURAS: [u16; 95] = [
     278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667,
@@ -545,7 +567,8 @@ fn conteudo(q: &Faixa<'_>, altura_pt: f64, papel: bool) -> Vec<u8> {
     let mut o: Vec<u8> = Vec::new();
     let y = |v: f64| altura_pt - v;
     for p in q.preenchimentos {
-        encher(&p.lacos, cor_do_preenchimento(p.cor, papel), altura_pt, &mut o);
+        let cor = if ponta_de_seta(&p.lacos) { cor_do_traco(p.cor, papel) } else { cor_do_preenchimento(p.cor, papel) };
+        encher(&p.lacos, cor, altura_pt, &mut o);
     }
     o.extend(b"1 J 1 j\n");
     let mut atual: Option<(u32, i64)> = None;

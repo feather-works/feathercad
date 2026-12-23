@@ -535,9 +535,68 @@ fn spline(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
         geometria: Geometria::Polilinha { vertices: vertices.into_iter().map(|p| Vertice { p, bulge: 0.0 }).collect(), fechada }, props: props_da(o), espaco: espaco_do(o) })
 }
 
-/// Um `LEADER` (a chamada antiga): os vértices viram uma polilinha, sem a ponta de seta. O texto é outra entidade do arquivo.
+/// O que as pontas de seta das chamadas precisam das tabelas.
+#[derive(Default)]
+struct Setas {
+    /// Handle do `BLOCK_RECORD` → nome (`_Dot`, `_Open30`…).
+    blocos: BTreeMap<String, String>,
+    /// Nome do `DIMSTYLE` (minúsculo) → tamanho da seta (`41`), escala (`40`) e o bloco da seta das chamadas (`341`).
+    estilos: BTreeMap<String, (f64, f64, String)>,
+}
+
+impl Setas {
+    fn da_tabela(&mut self, o: &Objeto<'_>) {
+        let nome = decodificar_u(o.primeiro(2).unwrap_or(""));
+        if o.tipo == "BLOCK_RECORD" {
+            self.blocos.insert(o.primeiro(5).unwrap_or("").trim().to_uppercase(), nome);
+        } else {
+            self.estilos.insert(nome.to_lowercase(), (o.numero(41).unwrap_or(0.18), o.numero(40).unwrap_or(1.0), o.primeiro(341).unwrap_or("0").trim().to_string()));
+        }
+    }
+
+    /// Tamanho e bloco da seta de um `LEADER`: os do estilo, trocados pelos do próprio objeto (XDATA `DSTYLE`: `1070` código, valor).
+    fn do_leader(&self, o: &Objeto<'_>) -> Option<(f64, String)> {
+        if o.numero(71) == Some(0.0) {
+            return None;
+        }
+        let (mut tamanho, mut escala, mut bloco) = self.estilos.get(&decodificar_u(o.primeiro(3)?).to_lowercase())?.clone();
+        let mut dados = o.tags.iter().skip_while(|(c, v)| !(*c == 1000 && v.trim() == "DSTYLE")).filter(|(c, _)| *c != 1000 && *c != 1002);
+        while let (Some((1070, codigo)), Some((_, v))) = (dados.next(), dados.next()) {
+            match codigo.trim() {
+                "40" => escala = numero(v)?,
+                "41" => tamanho = numero(v)?,
+                "341" => bloco = v.trim().to_string(),
+                _ => {}
+            }
+        }
+        // Escala 0 = "pela viewport": no Modelo vale 1.
+        Some((tamanho * if escala > 0.0 { escala } else { 1.0 }, bloco))
+    }
+
+    /// A ponta em `ponta`, com a linha indo para `de`. Como no AutoCAD, a linha com menos de duas setas de comprimento fica sem ela.
+    /// shortcut: os outros blocos (oblíqua, quadrado, próprios) saem como a seta cheia; desenhar o bloco se alguém sentir falta.
+    fn ponta(&self, bloco: &str, tamanho: f64, ponta: Ponto, de: Ponto) -> Option<Geometria> {
+        let d = ponta.distancia(de);
+        if tamanho <= 0.0 || d < 2.0 * tamanho {
+            return None;
+        }
+        let (ux, uy) = ((de.x - ponta.x) / d * tamanho, (de.y - ponta.y) / d * tamanho);
+        let v = |ao_longo: f64, ao_lado: f64, bulge: f64| Vertice { p: Ponto::novo(ponta.x + ux * ao_longo - uy * ao_lado, ponta.y + uy * ao_longo + ux * ao_lado), bulge };
+        let aberta = |ao_longo: f64, ao_lado: f64| Geometria::Polilinha { vertices: vec![v(ao_longo, ao_lado, 0.0), v(0.0, 0.0, 0.0), v(ao_longo, -ao_lado, 0.0)], fechada: false };
+        Some(match self.blocos.get(&bloco.trim().to_uppercase()).map_or(String::new(), |n| n.to_uppercase()).as_str() {
+            "_NONE" => return None,
+            "_DOT" => Geometria::Hachura { contornos: vec![vec![v(-0.5, 0.0, 1.0), v(0.5, 0.0, 1.0)]], padrao: Vec::new(), nome: "SOLID".into() },
+            "_OPEN" => aberta(1.0, 1.0 / 6.0),
+            "_OPEN30" => aberta(1.0, 15f64.to_radians().tan()),
+            "_OPEN90" => aberta(0.5, 0.5),
+            _ => feathercad_core::anotacao::seta(ponta, de, tamanho)?,
+        })
+    }
+}
+
+/// Um `LEADER` (a chamada antiga): os vértices viram uma polilinha, mais a ponta de seta. O texto é outra entidade do arquivo.
 /// shortcut: o trajeto spline (`72` = 1) sai reto de vértice a vértice; suavizar quando o motor tiver spline.
-fn leader(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
+fn leader(o: &Objeto<'_>, camadas: &mut Camadas, setas: &Setas) -> Option<Vec<NovaEntidade>> {
     let mut vertices: Vec<Vertice> = Vec::new();
     for (c, v) in &o.tags {
         match (*c, numero(v), vertices.last_mut()) {
@@ -547,7 +606,13 @@ fn leader(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
             _ => {}
         }
     }
-    (vertices.len() >= 2).then(|| NovaEntidade { camada: camada_da(o, camadas), cor: cor_da_entidade(o), geometria: Geometria::Polilinha { vertices, fechada: false }, props: props_da(o), espaco: espaco_do(o) })
+    if vertices.len() < 2 {
+        return None;
+    }
+    let ponta = setas.do_leader(o).and_then(|(tamanho, bloco)| setas.ponta(&bloco, tamanho, vertices[0].p, vertices[1].p));
+    let (camada, cor) = (camada_da(o, camadas), cor_da_entidade(o));
+    let nova = |geometria| NovaEntidade { camada, cor, geometria, props: props_da(o), espaco: espaco_do(o) };
+    Some(std::iter::once(Geometria::Polilinha { vertices, fechada: false }).chain(ponta).map(nova).collect())
 }
 
 /// Uma chamada de um `MULTILEADER`: linhas até o ponto de pouso e o pedaço horizontal (dogleg).
@@ -570,6 +635,9 @@ struct Coleta {
     giro: Option<f64>,
     /// De que lado do ponto o texto fica (`171`): 1 esquerda, 2 centro, 3 direita. O ponto é o topo dele.
     alinhamento: Option<f64>,
+    /// O tamanho da seta (`140` do contexto: o `42` de fora é o número antes da escala) e o bloco dela (`342`).
+    seta: f64,
+    bloco_da_seta: String,
 }
 
 fn numero(v: &str) -> Option<f64> {
@@ -609,6 +677,8 @@ fn coletar_multileader(o: &Objeto<'_>) -> Option<Coleta> {
             (20, _) if linha.is_some() => linha.as_mut()?.last_mut()?.y = numero(v)?,
             (_, _) if atual.is_some() => tag_da_chamada(atual.as_mut()?, *codigo, v)?,
             (41, _) if c.altura.is_none() => c.altura = numero(v),
+            (140, _) if c.seta == 0.0 => c.seta = numero(v).unwrap_or(0.0),
+            (342, _) => c.bloco_da_seta = v.to_string(),
             (12, _) => c.lugar.0 = numero(v),
             (22, _) => c.lugar.1 = numero(v),
             // Só depois do texto (`304`): fora do contexto os mesmos códigos são outra coisa.
@@ -622,9 +692,9 @@ fn coletar_multileader(o: &Objeto<'_>) -> Option<Coleta> {
 }
 
 /// Um `MULTILEADER` (chamada): as linhas de cada seta até o ponto de pouso, o dogleg e o texto.
-/// Sem a ponta de seta e sem estilo; chamada com bloco no lugar do texto só mostra as linhas.
-fn multileader(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<Vec<NovaEntidade>> {
-    let Coleta { chamadas, altura, lugar, conteudo, giro, alinhamento } = coletar_multileader(o)?;
+/// Sem estilo; chamada com bloco no lugar do texto só mostra as linhas.
+fn multileader(o: &Objeto<'_>, camadas: &mut Camadas, setas: &Setas) -> Option<Vec<NovaEntidade>> {
+    let Coleta { chamadas, altura, lugar, conteudo, giro, alinhamento, seta, bloco_da_seta } = coletar_multileader(o)?;
     let camada = camada_da(o, camadas);
     let cor = cor_da_entidade(o);
     let mut feitas = Vec::new();
@@ -637,7 +707,9 @@ fn multileader(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<Vec<NovaEntidade
                 }
             }
             if traco.len() >= 2 {
-                feitas.push(NovaEntidade { camada, cor, geometria: Geometria::Polilinha { vertices: traco.into_iter().map(|p| Vertice { p, bulge: 0.0 }).collect(), fechada: false }, props: props_da(o), espaco: espaco_do(o) });
+                let ponta = setas.ponta(&bloco_da_seta, seta, traco[0], traco[1]);
+                let linha = Geometria::Polilinha { vertices: traco.into_iter().map(|p| Vertice { p, bulge: 0.0 }).collect(), fechada: false };
+                feitas.extend(std::iter::once(linha).chain(ponta).map(|geometria| NovaEntidade { camada, cor, geometria, props: props_da(o), espaco: espaco_do(o) }));
             }
         }
     }
@@ -1167,6 +1239,7 @@ struct Leitura {
     blocos: BTreeMap<String, usize>,
     /// Handle do `IMAGEDEF` → arquivo (`IMAGE` aponta para ele pelo código 340).
     imagens: BTreeMap<String, String>,
+    setas: Setas,
     ignorados: Ignorados,
     /// O que foi ignorado **dentro** de definições de bloco (aviso à parte).
     ignorados_de_blocos: Ignorados,
@@ -1181,6 +1254,7 @@ impl Leitura {
             camadas: Camadas { lista: Vec::new(), por_nome: BTreeMap::new() },
             blocos: numerar_blocos(objs),
             imagens: arquivos_de_imagem(objs),
+            setas: Setas::default(),
             ignorados: Ignorados::default(),
             ignorados_de_blocos: Ignorados::default(),
             perdas: Perdas::default(),
@@ -1367,7 +1441,6 @@ fn entidade(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<Nova
         "IMAGE" => (imagem(o, &l.imagens, camadas), 0),
         "ELLIPSE" => (elipse(o, camadas), 0),
         "SPLINE" => (spline(o, camadas), 0),
-        "LEADER" => (leader(o, camadas), 0),
         // Os que ficam de fora já foram contados em `Perdas::da_entidade`.
         "WIPEOUT" => match contorno_da_mascara(o) {
             Some(contorno) => {
@@ -1377,12 +1450,12 @@ fn entidade(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<Nova
             None => return 0,
         },
         "REGION" | "OLE2FRAME" => return 0,
-        "MULTILEADER" => {
-            match multileader(o, camadas) {
+        "LEADER" | "MULTILEADER" => {
+            match if o.tipo == "LEADER" { leader(o, camadas, &l.setas) } else { multileader(o, camadas, &l.setas) } {
                 Some(v) => saida.extend(v),
                 None => {
                     let ig = if dentro { &mut l.ignorados_de_blocos } else { &mut l.ignorados };
-                    ignorar(ig, "MULTILEADER (incompleta)");
+                    ignorar(ig, &format!("{} (incompleta)", o.tipo));
                 }
             }
             return 0;
@@ -1567,7 +1640,13 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
                 l.perdas.contar("aviso.linhaTrocada", trocado);
                 l.perdas.contar("aviso.dadosExtras", o.tags.iter().any(|(c, v)| *c == 1001 && v.trim() != TRANSPARENCIA_DA_CAMADA));
             }
-            "STYLE" | "DIMSTYLE" | "LTYPE" if secao == "TABLES" => l.perdas.da_tabela(o),
+            "BLOCK_RECORD" if secao == "TABLES" => l.setas.da_tabela(o),
+            "STYLE" | "DIMSTYLE" | "LTYPE" if secao == "TABLES" => {
+                l.perdas.da_tabela(o);
+                if o.tipo == "DIMSTYLE" {
+                    l.setas.da_tabela(o);
+                }
+            }
             t @ ("VIEW" | "UCS") if secao == "TABLES" => ignorar(&mut l.ignorados, t),
             "GROUP" if secao == "OBJECTS" => {
                 grupos += 1;

@@ -263,7 +263,7 @@ fn papel_folha_vale_a_unidade_do_desenho() {
 }
 
 #[test]
-fn camadas_viram_camadas_do_pdf_e_a_sem_plotar_comeca_desligada() {
+fn camadas_viram_camadas_do_pdf_e_a_sem_plotar_azul_vivo_desligada() {
     let mut doc = com_folhas(1);
     let fios = doc.nova_camada("Fiação", None).unwrap();
     doc.definir_camada_atual(fios).unwrap();
@@ -392,4 +392,26 @@ fn a_mascara_sai_entre_o_que_cobre_e_o_que_vem_depois_na_camada_dela() {
     let svg = feathercad_io::pdf::miniatura_svg(&doc(true), 100.0, 100.0).unwrap();
     assert_eq!(svg.matches("stroke=").count(), 2);
     assert!(svg.find("stroke=").unwrap() < svg.rfind("fill=\"#1F252C\"").unwrap() && svg.rfind("fill=\"#1F252C\"").unwrap() < svg.rfind("stroke=").unwrap());
+}
+
+#[test]
+fn a_ponta_da_seta_sai_na_cor_da_linha_e_o_fundo_de_peca_clareia() {
+    // A folha de 100 × 50 vira um A3: cada unidade sai com 4,2 mm no papel.
+    let v = |x, y, bulge| Vertice { p: Ponto::novo(x, y), bulge };
+    let cheia = |contorno: Vec<Vertice>| {
+        let mut doc = com_folhas(1);
+        doc.definir_camada_atual(0).unwrap();
+        let id = doc.adicionar_geometria(Geometria::Hachura { contornos: vec![contorno], padrao: Vec::new(), nome: "SOLID".into() });
+        doc.aplicar_mudancas(vec![Mudanca::Alterar { id, camada: None, cor: Some(Some(0x0000FF)), props: None }]);
+        exportar_folhas(&doc, &Opcoes::default()).unwrap()
+    };
+    let triangulo = |l: f64| vec![v(30.0, 20.0, 0.0), v(30.0 + l, 20.0, 0.0), v(30.0, 20.0 + l / 3.0, 0.0)];
+    let bolinha = |r: f64| vec![v(30.0 - r, 20.0, 1.0), v(30.0 + r, 20.0, 1.0)];
+    let quadrado = vec![v(30.0, 20.0, 0.0), v(30.6, 20.0, 0.0), v(30.6, 20.6, 0.0), v(30.0, 20.6, 0.0)];
+    let azul_vivo = |pdf: &[u8]| contem(pdf, b"0 0 1 rg");
+    assert!(azul_vivo(&cheia(triangulo(0.6))), "a ponta da seta");
+    assert!(azul_vivo(&cheia(bolinha(0.3))), "a bolinha");
+    for fundo in [triangulo(10.0), bolinha(5.0), quadrado] {
+        assert!(!azul_vivo(&cheia(fundo.clone())), "fundo de peça: {fundo:?}");
+    }
 }

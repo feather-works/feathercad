@@ -62,7 +62,7 @@ escala, espelhar, esticar, matriz, aparar, estender, concordância (fillet), des
 Decisão do usuário (07/10): **ler todos os DXF**; DWG fica para ver depois (o `acadrust` é ideia guardada, não compromisso).
 
 Estado: **lê** LINE, LWPOLYLINE, POLYLINE/VERTEX 2D, CIRCLE, ARC, POINT, TEXT, MTEXT, HATCH, INSERT/MINSERT/BLOCK, ATTRIB, ELLIPSE, SPLINE,
-SOLID/TRACE, 3DFACE, DIMENSION (pelo bloco `*D`), LEADER e MULTILEADER (sem a seta), ACAD_TABLE. **Grava R2004** (desde 22/12: também HATCH, IMAGE, LWPOLYLINE, 3DFACE, GROUP, cor verdadeira e espessura), com o R12 como opção.
+SOLID/TRACE, 3DFACE, DIMENSION (pelo bloco `*D`), LEADER e MULTILEADER (com a seta), ACAD_TABLE. **Grava R2004** (desde 22/12: também HATCH, IMAGE, LWPOLYLINE, 3DFACE, GROUP, cor verdadeira e espessura), com o R12 como opção.
 Tudo o mais cai em `ignorar()` (`leitor.rs`) e vira um aviso "N objetos de fora".
 
 **A ideia que resolve de vez: preservar o que não sabemos mostrar.** Hoje o desconhecido é jogado fora; passa a ser guardado como
