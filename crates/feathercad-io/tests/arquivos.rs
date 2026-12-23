@@ -572,6 +572,22 @@ fn mtext_vira_uma_linha_de_texto_por_paragrafo_sem_codigos_de_formatacao() {
     assert_eq!(chaves(&a.avisos), ["aviso.convertidos"]);
 }
 
+/// O objeto embutido do AutoCAD 2018+ (`101`) repete o `11`/`21` e o `72` com outro sentido.
+#[test]
+fn objeto_embutido_nao_entorta_o_texto() {
+    let embutido = "101\nEmbedded Object\n70\n1\n10\n1\n20\n0\n30\n0\n11\n13.03\n21\n35.13\n31\n0\n40\n4\n72\n2\n";
+    let texto = |tipo: &str, proprio: &str| {
+        let dxf = format!("0\nSECTION\n2\nENTITIES\n0\n{tipo}\n8\n0\n10\n5\n20\n5\n40\n0.2\n1\nNOTA\n{proprio}{embutido}0\nENDSEC\n0\nEOF\n");
+        let a = abrir(dxf.as_bytes()).unwrap();
+        let Geometria::Texto { ponto, rotacao, .. } = a.doc.entidades()[0].geometria else { panic!() };
+        (ponto, rotacao)
+    };
+    assert_eq!(texto("MTEXT", ""), (p(5.0, 5.0), 0.0));
+    let (_, girado) = texto("MTEXT", "11\n0\n21\n1\n");
+    assert!((girado - 90.0).abs() < 1e-9, "a direção do próprio MTEXT vale: {girado}");
+    assert_eq!(texto("ATTRIB", ""), (p(5.0, 5.0), 0.0), "o alinhamento de um atributo também não vem do embutido");
+}
+
 // ---------- hachura ----------
 
 /// Um quadrado de lado 10 (polilinha) e, opcionalmente, uma ilha de lado 2 (arestas de linha).

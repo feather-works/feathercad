@@ -29,11 +29,13 @@ const OBJETOS_DE_FABRICA: [&str; 21] = [
 ];
 
 /// Divide o texto em objetos (cada um começa numa tag `0`). Comentários (`999`)
-/// somem aqui. Erro de formato diz a linha.
+/// somem aqui, e também o miolo de um objeto embutido (`101`), que repete os códigos da entidade com outro
+/// sentido; o XDATA (≥ 1000) fica, para a conta do que se perde. Erro de formato diz a linha.
 fn objetos(texto: &str) -> Result<Vec<Objeto<'_>>, String> {
     let mut linhas = texto.lines();
     let mut lista: Vec<Objeto<'_>> = Vec::new();
     let mut numero = 0usize;
+    let mut embutido = false;
     while let Some(codigo) = linhas.next() {
         numero += 2;
         if codigo.trim().is_empty() && linhas.clone().all(|l| l.trim().is_empty()) {
@@ -47,8 +49,11 @@ fn objetos(texto: &str) -> Result<Vec<Objeto<'_>>, String> {
                 if valor.trim() == "EOF" {
                     break;
                 }
+                embutido = false;
                 lista.push(Objeto { tipo: valor.trim(), tags: Vec::new() });
             }
+            101 if valor.trim() == "Embedded Object" => embutido = true,
+            _ if embutido && codigo < 1000 => {}
             _ => {
                 if let Some(o) = lista.last_mut() {
                     o.tags.push((codigo, valor.trim_end_matches('\r')));
