@@ -385,15 +385,26 @@ fn cor_do_traco(cor: u32, papel: bool) -> (f64, f64, f64) {
     }
 }
 
-/// A cor de um preenchimento: no modo papel, o claro vira preto (símbolo cheio) e o escuro clareia (fundo de peça).
-fn cor_do_preenchimento(cor: u32, papel: bool) -> (f64, f64, f64) {
+/// Largura e altura dos laços juntos.
+fn lados(lacos: &[Vec<(f64, f64)>]) -> (f64, f64) {
+    let lado = |eixo: fn(&(f64, f64)) -> f64| {
+        let (menor, maior) = lacos.iter().flatten().map(eixo).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
+        maior - menor
+    };
+    (lado(|p| p.0), lado(|p| p.1))
+}
+
+/// A cor de um preenchimento: no modo papel, o claro vira preto se é símbolo cheio ou tira fina (o menor lado até `PONTA_MAXIMA`; na área maior a cor fica) e o escuro
+/// clareia (fundo de peça). O branco puro é a cor 7 do AutoCAD, que imprime preta em qualquer tamanho.
+fn cor_do_preenchimento(cor: u32, lacos: &[Vec<(f64, f64)>], papel: bool) -> (f64, f64, f64) {
     let c = canais(cor);
     if !papel {
         return c;
     }
     let l = luminancia(c);
     if l > 0.8 {
-        (0.0, 0.0, 0.0)
+        let (largura, altura) = lados(lacos);
+        if cor & 0xFF_FF_FF == 0xFF_FF_FF || largura.min(altura) <= PONTA_MAXIMA { (0.0, 0.0, 0.0) } else { c }
     } else if l < 0.5 {
         let t = ((0.85 - l) / (1.0 - l)).clamp(0.0, 1.0);
         (c.0 + (1.0 - c.0) * t, c.1 + (1.0 - c.1) * t, c.2 + (1.0 - c.2) * t)
@@ -415,8 +426,7 @@ fn ponta_de_seta(lacos: &[Vec<(f64, f64)>]) -> bool {
     if pts.len() > 1 && pts.first() == pts.last() {
         pts.pop();
     }
-    let lado = |eixo: fn(&(f64, f64)) -> f64| pts.iter().map(eixo).fold(f64::MIN, f64::max) - pts.iter().map(eixo).fold(f64::MAX, f64::min);
-    let (largura, altura) = (lado(|p| p.0), lado(|p| p.1));
+    let (largura, altura) = lados(lacos);
     if let [a, b, c] = pts[..] {
         let d = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).hypot(p.1 - q.1);
         let mut lados = [d(a, b), d(b, c), d(c, a)];
@@ -577,7 +587,7 @@ fn conteudo(q: &Faixa<'_>, altura_pt: f64, papel: bool) -> Vec<u8> {
     let mut o: Vec<u8> = Vec::new();
     let y = |v: f64| altura_pt - v;
     for p in q.preenchimentos {
-        let cor = if ponta_de_seta(&p.lacos) { cor_do_traco(p.cor, papel) } else { cor_do_preenchimento(p.cor, papel) };
+        let cor = if ponta_de_seta(&p.lacos) { cor_do_traco(p.cor, papel) } else { cor_do_preenchimento(p.cor, &p.lacos, papel) };
         encher(&p.lacos, cor, altura_pt, &mut o);
     }
     o.extend(b"1 J 1 j\n");

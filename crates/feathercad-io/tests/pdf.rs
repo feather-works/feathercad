@@ -395,6 +395,24 @@ fn a_mascara_sai_entre_o_que_cobre_e_o_que_vem_depois_na_camada_dela() {
 }
 
 #[test]
+fn preenchimento_claro_so_vira_preto_se_e_simbolo_ou_branco_puro() {
+    // A folha de 100 × 50 vira um A3: cada unidade sai com 4,2 mm no papel.
+    let retangulo = |lado: f64, alto: f64, cor: u32| {
+        let mut doc = com_folhas(1);
+        doc.definir_camada_atual(0).unwrap();
+        let v = |x, y| Vertice { p: Ponto::novo(30.0 + x, 20.0 + y), bulge: 0.0 };
+        let contorno = vec![v(0.0, 0.0), v(lado, 0.0), v(lado, alto), v(0.0, alto)];
+        let id = doc.adicionar_geometria(Geometria::Hachura { contornos: vec![contorno], padrao: Vec::new(), nome: "SOLID".into() });
+        doc.aplicar_mudancas(vec![Mudanca::Alterar { id, camada: None, cor: Some(Some(cor)), props: None }]);
+        exportar_folhas(&doc, &Opcoes::default()).unwrap()
+    };
+    let quadrado = |lado: f64, cor: u32| retangulo(lado, lado, cor);
+    assert!(contem(&retangulo(4.8, 0.2, 0xF0F0F0), b"0 0 0 rg"), "a tira fina fica igual aos pedaços curtos dela");
+    assert!(contem(&quadrado(4.8, 0xF0F0F0), b"0.941 0.941 0.941 rg") && contem(&quadrado(4.8, 0xFFFF00), b"1 1 0 rg"), "20 mm: a cor fica");
+    assert!(contem(&quadrado(0.48, 0xF0F0F0), b"0 0 0 rg") && contem(&quadrado(4.8, 0xFFFFFF), b"0 0 0 rg"), "símbolo de 2 mm e cor 7");
+}
+
+#[test]
 fn a_ponta_da_seta_sai_na_cor_da_linha_e_o_fundo_de_peca_clareia() {
     // A folha de 100 × 50 vira um A3: cada unidade sai com 4,2 mm no papel.
     let v = |x, y, bulge| Vertice { p: Ponto::novo(x, y), bulge };
