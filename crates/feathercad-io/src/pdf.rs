@@ -190,7 +190,7 @@ fn cantos_do_texto(g: &Geometria, t: &Transf) -> Option<[Ponto; 4]> {
 pub fn perdas(doc: &Documento) -> (usize, usize) {
     let (mut imagens, mut textos) = (0, 0);
     para_cada_visivel(doc, |_| true, &mut |g, _| match g {
-        Geometria::Imagem { .. } => imagens += 1,
+        Geometria::Imagem { arquivo, .. } => imagens += usize::from(!crate::figura::legivel(arquivo)),
         Geometria::Texto { conteudo, .. } if conteudo.chars().any(|c| c != '?' && simbolo(c).is_none() && winansi(c) == b'?') => textos += 1,
         _ => {}
     });
@@ -235,6 +235,14 @@ struct Texto {
     conteudo: String,
 }
 
+/// Uma imagem raster: o canto de cima à esquerda, a largura e a altura (de cima para baixo) inteiras e o arquivo.
+struct Imagem {
+    canto: (f64, f64),
+    u: (f64, f64),
+    v: (f64, f64),
+    arquivo: String,
+}
+
 struct Preenchimento {
     cor: u32,
     lacos: Vec<Vec<(f64, f64)>>,
@@ -246,6 +254,7 @@ struct Corte {
     segmentos: usize,
     textos: usize,
     preenchimentos: usize,
+    imagens: usize,
     lacos: Vec<Vec<(f64, f64)>>,
 }
 
@@ -254,6 +263,7 @@ struct Quadro {
     segmentos: Vec<Segmento>,
     textos: Vec<Texto>,
     preenchimentos: Vec<Preenchimento>,
+    imagens: Vec<Imagem>,
     cortes: Vec<Corte>,
 }
 
@@ -262,14 +272,15 @@ struct Faixa<'a> {
     segmentos: &'a [Segmento],
     textos: &'a [Texto],
     preenchimentos: &'a [Preenchimento],
+    imagens: &'a [Imagem],
 }
 
 impl Quadro {
     /// A faixa entre a máscara `i - 1` e a `i`.
     fn faixa(&self, i: usize) -> Faixa<'_> {
-        let ate = |i: usize| self.cortes.get(i).map_or((self.segmentos.len(), self.textos.len(), self.preenchimentos.len()), |c| (c.segmentos, c.textos, c.preenchimentos));
-        let ((s0, t0, p0), (s, t, p)) = (if i == 0 { (0, 0, 0) } else { ate(i - 1) }, ate(i));
-        Faixa { segmentos: &self.segmentos[s0..s], textos: &self.textos[t0..t], preenchimentos: &self.preenchimentos[p0..p] }
+        let ate = |i: usize| self.cortes.get(i).map_or((self.segmentos.len(), self.textos.len(), self.preenchimentos.len(), self.imagens.len()), |c| (c.segmentos, c.textos, c.preenchimentos, c.imagens));
+        let ((s0, t0, p0, i0), (s, t, p, im)) = (if i == 0 { (0, 0, 0, 0) } else { ate(i - 1) }, ate(i));
+        Faixa { segmentos: &self.segmentos[s0..s], textos: &self.textos[t0..t], preenchimentos: &self.preenchimentos[p0..p], imagens: &self.imagens[i0..im] }
     }
 }
 
@@ -342,14 +353,14 @@ fn ler_quadro(bytes: &[u8]) -> Result<Quadro, String> {
     let marcas = l.u32()? as usize + l.u32()? as usize;
     l.pegar(marcas * quadro::BYTES_POR_MARCA)?;
     for _ in 0..l.u32()? {
-        l.pegar(24)?;
+        let [canto, u, v] = [(l.f32()?, l.f32()?), (l.f32()?, l.f32()?), (l.f32()?, l.f32()?)];
         let n = usize::from(l.u16()?);
-        l.pegar(n)?;
+        q.imagens.push(Imagem { canto, u, v, arquivo: String::from_utf8_lossy(l.pegar(n)?).into_owned() });
     }
     if l.i < bytes.len() {
         for _ in 0..l.u32()? {
-            let [camada, segmentos, textos, preenchimentos, _imagens] = [l.u32()?, l.u32()?, l.u32()?, l.u32()?, l.u32()?].map(|n| n as usize);
-            q.cortes.push(Corte { camada, segmentos, textos, preenchimentos, lacos: l.lacos()? });
+            let [camada, segmentos, textos, preenchimentos, imagens] = [l.u32()?, l.u32()?, l.u32()?, l.u32()?, l.u32()?].map(|n| n as usize);
+            q.cortes.push(Corte { camada, segmentos, textos, preenchimentos, imagens, lacos: l.lacos()? });
         }
     }
     Ok(q)
@@ -582,6 +593,45 @@ fn encher(lacos: &[Vec<(f64, f64)>], (r, g, b): (f64, f64, f64), altura_pt: f64,
     o.extend(b"f*\n");
 }
 
+/// O nome de uma imagem no PDF, o mesmo em todas as páginas.
+fn nome_da_imagem(arquivo: &str) -> String {
+    let mut h = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(arquivo, &mut h);
+    format!("I{:016x}", std::hash::Hasher::finish(&h))
+}
+
+fn escrever_imagens(imagens: &[Imagem], altura_pt: f64) -> Vec<u8> {
+    let uma = |i: &Imagem| {
+        // O PDF desenha no quadrado de lado 1, com o Y para cima.
+        let m = [i.u.0, -i.u.1, -i.v.0, i.v.1, i.canto.0 + i.v.0, altura_pt - i.canto.1 - i.v.1].map(n);
+        format!("q {} cm /{} Do Q\n", m.join(" "), nome_da_imagem(&i.arquivo))
+    };
+    imagens.iter().map(uma).collect::<String>().into_bytes()
+}
+
+/// Os objetos do PDF de uma imagem: a transparência (se há) e os pontos. Sem o arquivo, um desenho vazio, que não pinta nada.
+fn objetos_da_imagem(arquivo: &str, id_da_mascara: usize) -> Result<(Option<Vec<u8>>, Vec<u8>), String> {
+    let comprimido = |cabeca: &str, dados: &[u8]| {
+        let z = comprimir(dados)?;
+        Ok::<_, String>([format!("<< {cabeca} /Length {} /Filter /FlateDecode >>\nstream\n", z.len()).as_bytes(), &z, b"\nendstream"].concat())
+    };
+    // shortcut: a foto JPEG vai recomprimida sem perda (PDF maior); copiar os bytes dela com `DCTDecode` se pesar.
+    let Some(figura) = crate::figura::bytes(arquivo).and_then(|b| image::load_from_memory(&b).ok()) else {
+        return Ok((None, comprimido("/Type /XObject /Subtype /Form /BBox [0 0 1 1]", b"")?));
+    };
+    let (transparente, pontos) = (figura.color().has_alpha(), figura.to_rgba8());
+    let cabeca = |cor: &str, mais: &str| format!("/Type /XObject /Subtype /Image /Width {} /Height {} /BitsPerComponent 8 /ColorSpace /{cor}{mais}", pontos.width(), pontos.height());
+    let mascara = transparente.then(|| comprimido(&cabeca("DeviceGray", ""), &pontos.pixels().map(|p| p.0[3]).collect::<Vec<_>>())).transpose()?;
+    let mais = if transparente { format!(" /SMask {id_da_mascara} 0 R") } else { String::new() };
+    let cores: Vec<u8> = pontos.pixels().flat_map(|p| [p.0[0], p.0[1], p.0[2]]).collect();
+    Ok((mascara, comprimido(&cabeca("DeviceRGB", &mais), &cores)?))
+}
+
+fn comprimir(dados: &[u8]) -> Result<Vec<u8>, String> {
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut z, dados).and_then(|()| z.finish()).map_err(|e| e.to_string())
+}
+
 /// O conteúdo de uma faixa da página (`altura_pt`: para virar o eixo Y).
 fn conteudo(q: &Faixa<'_>, altura_pt: f64, papel: bool) -> Vec<u8> {
     let mut o: Vec<u8> = Vec::new();
@@ -674,6 +724,13 @@ fn por_camadas(doc: &Documento, vista: &Vista, altura_pt: f64, papel: bool, onde
     // Os cortes são os mesmos no quadro de cada camada.
     let cortes = quadros.first().map_or(&[][..], |(_, q)| &q.cortes);
     for k in 0..=cortes.len() {
+        // Como na tela: as imagens de todas as camadas ficam por baixo do resto da faixa.
+        for (i, q) in &quadros {
+            let imagens = q.faixa(k).imagens;
+            if !imagens.is_empty() {
+                na_camada(*i, escrever_imagens(imagens, altura_pt));
+            }
+        }
         for (i, q) in &quadros {
             let faixa = q.faixa(k);
             if !faixa.vazia() {
@@ -801,12 +858,24 @@ fn montar_pdf(doc: &Documento, corpos: &[Pagina]) -> Result<Vec<u8>, String> {
     objeto(&mut pdf, 2, format!("<< /Type /Pages /Kids [{}] /Count {} >>", filhas.join(" "), corpos.len()).as_bytes());
     objeto(&mut pdf, 3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
     objeto(&mut pdf, 4, b"<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>");
+    let mut imagens = std::collections::BTreeSet::new();
+    para_cada_visivel(doc, |_| true, &mut |g, _| {
+        if let Geometria::Imagem { arquivo, .. } = g {
+            imagens.insert(arquivo.clone());
+        }
+    });
+    let primeira = 5 + 2 * corpos.len() + camadas.len();
+    let figuras: String = imagens.iter().enumerate().map(|(i, a)| format!("/{} {} 0 R ", nome_da_imagem(a), primeira + 2 * i + 1)).collect();
+    for (i, a) in imagens.iter().enumerate() {
+        let (mascara, pontos) = objetos_da_imagem(a, primeira + 2 * i)?;
+        objeto(&mut pdf, primeira + 2 * i, mascara.as_deref().unwrap_or(b"null"));
+        objeto(&mut pdf, primeira + 2 * i + 1, &pontos);
+    }
     for (i, (w, h, c, usadas)) in corpos.iter().enumerate() {
         let (pag, cont) = (5 + 2 * i, 6 + 2 * i);
         let props: String = usadas.iter().map(|&k| format!("/L{k} {} 0 R ", id_da_camada(k))).collect();
-        objeto(&mut pdf, pag, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /Properties << {props}>> >> /Contents {cont} 0 R >>", n(*w), n(*h)).as_bytes());
-        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-        let c = std::io::Write::write_all(&mut z, c).and_then(|()| z.finish()).map_err(|e| e.to_string())?;
+        objeto(&mut pdf, pag, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << {figuras}>> /Properties << {props}>> >> /Contents {cont} 0 R >>", n(*w), n(*h)).as_bytes());
+        let c = comprimir(c)?;
         let mut fluxo = format!("<< /Length {} /Filter /FlateDecode >>\nstream\n", c.len()).into_bytes();
         fluxo.extend(c);
         fluxo.extend(b"\nendstream");

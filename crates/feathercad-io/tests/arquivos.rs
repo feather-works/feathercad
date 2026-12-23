@@ -1726,3 +1726,43 @@ fn os_layouts_vao_e_voltam_no_dxf() {
         fs::write(saida, g.bytes).unwrap();
     }
 }
+
+/// Um OLE2FRAME mínimo: um EMF cujo único desenho mostra a linha de baixo de um PNG de 2 × 2.
+fn colado(desenhos: usize) -> String {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_fn(2, 2, |x, y| image::Rgba([if y == 1 { 200 } else { 0 }, x as u8, 0, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let mut b: Vec<u8> = [1i32, 108, 0, 0, 100, 50, 0, 0, 0, 0].iter().flat_map(|n| n.to_le_bytes()).collect();
+    b.extend(b" EMF");
+    b.extend(png.into_inner());
+    for _ in 0..desenhos {
+        b.extend([0x1b, 0x40, 0, 0]);
+        b.extend([64i32, 52, 1, 2].iter().flat_map(|n| n.to_le_bytes()));
+        b.extend([0.0f32, 1.1, 2.0, 0.9].iter().flat_map(|n| n.to_le_bytes()));
+        b.extend(3i32.to_le_bytes());
+        b.extend([0.0f32, 0.0, 100.0, 0.0, 0.0, 50.0].iter().flat_map(|n| n.to_le_bytes()));
+    }
+    let hex: String = b.iter().map(|b| format!("{b:02X}")).collect();
+    let linhas: String = hex.as_bytes().chunks(254).map(|l| format!("310\n{}\n", std::str::from_utf8(l).unwrap())).collect();
+    format!("0\nSECTION\n2\nENTITIES\n0\nOLE2FRAME\n8\n0\n10\n5\n20\n9\n11\n25\n21\n4\n{linhas}0\nENDSEC\n0\nEOF\n")
+}
+
+/// A figura colada vira imagem, só com o pedaço que aparece, e vai dentro do `.fcdz`; o DXF não a guarda, e avisa.
+#[test]
+fn figura_colada_vira_imagem_recortada() {
+    let a = abrir(colado(1).as_bytes()).unwrap();
+    assert_eq!(chaves(&a.avisos), ["aviso.convertidos"]);
+    let g = a.doc.entidades()[0].geometria.clone();
+    let Geometria::Imagem { origem, u, v, arquivo } = &g else { panic!("{g:?}") };
+    assert_eq!((*origem, *u, *v), (Ponto::novo(5.0, 4.0), Ponto::novo(20.0, 0.0), Ponto::novo(0.0, 5.0)));
+    let figura = image::load_from_memory(&feathercad_io::figura::bytes(arquivo).unwrap()).unwrap().to_rgba8();
+    assert_eq!((figura.dimensions(), figura.get_pixel(1, 0).0), ((2, 1), [200, 1, 0, 255]));
+    let volta = abrir(&feathercad_io::gravar(&a.doc, Formato::Fcdz).unwrap().bytes).unwrap();
+    assert_eq!(volta.doc.entidades()[0].geometria, g);
+    for f in [Formato::Dxf, Formato::DxfR12] {
+        let s = feathercad_io::gravar(&a.doc, f).unwrap();
+        assert!(s.avisos.iter().any(|m| m.chave == "aviso.imagemNaoGravada"), "{:?}", s.avisos);
+        assert!(abrir(&s.bytes).unwrap().doc.entidades().is_empty());
+    }
+    // Dois desenhos no mesmo EMF: a figura não é o objeto inteiro.
+    assert_eq!(chaves(&abrir(colado(2).as_bytes()).unwrap().avisos), ["aviso.objetoColadoIgnorado"]);
+}

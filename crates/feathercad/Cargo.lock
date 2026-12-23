@@ -1220,8 +1220,10 @@ dependencies = [
 name = "feathercad-io"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "feathercad-core",
  "flate2",
+ "image",
  "serde",
  "serde_json",
  "zip",

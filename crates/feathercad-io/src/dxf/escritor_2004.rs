@@ -90,6 +90,7 @@ struct Contas {
     espessuras_trocadas: usize,
     arcos_3d: usize,
     imagens_sem_arquivo: usize,
+    imagens_embutidas: usize,
 }
 
 /// O que toda entidade tem além da forma.
@@ -670,6 +671,11 @@ impl<'a> Escritor<'a> {
     }
 
     fn imagem(&mut self, p: &Peca, [origem, u, v]: [Ponto; 3], arquivo: &'a str, grupo: Option<(u32, Handle)>) {
+        // A IMAGE do DXF só aponta para um arquivo.
+        if crate::figura::embutida(arquivo) {
+            self.contas.imagens_embutidas += 1;
+            return;
+        }
         let i = self.imagens.iter().position(|i| i.arquivo == arquivo).unwrap_or_else(|| {
             let pixels = tamanho_em_pixels(arquivo).unwrap_or_else(|| {
                 self.contas.imagens_sem_arquivo += 1;
@@ -859,6 +865,7 @@ impl<'a> Escritor<'a> {
     fn avisos(&self) -> Vec<Mensagem> {
         [
             ("aviso.imagemSemArquivo", self.contas.imagens_sem_arquivo),
+            ("aviso.imagemNaoGravada", self.contas.imagens_embutidas),
             ("aviso.grupoNaoGravado", self.contas.grupos_em_bloco),
             ("aviso.espessuraAproximada", self.contas.espessuras_trocadas),
             ("aviso.arco3dNaoGravado", self.contas.arcos_3d),

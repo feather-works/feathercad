@@ -1180,11 +1180,12 @@ impl Perdas {
             "WIPEOUT" => return self.contar("aviso.mascaraIgnorada", true),
             "REGION" if regiao_lida => true,
             "REGION" => return self.contar("aviso.regiaoIgnorada", true),
+            "OLE2FRAME" if super::colado::imagem(o).is_some() => true,
             "OLE2FRAME" => return self.contar("aviso.objetoColadoIgnorado", true),
             _ => return, // fica de fora inteira: já é contada em `Ignorados`
         };
         if convertida {
-            let nome = ["MTEXT", "ACAD_TABLE", "ELLIPSE", "SPLINE", "LEADER", "MULTILEADER", "INSERT", "HATCH", "POLYLINE", "REGION"].into_iter().find(|t| *t == o.tipo).unwrap_or("DIMENSION");
+            let nome = ["MTEXT", "ACAD_TABLE", "ELLIPSE", "SPLINE", "LEADER", "MULTILEADER", "INSERT", "HATCH", "POLYLINE", "REGION", "OLE2FRAME"].into_iter().find(|t| *t == o.tipo).unwrap_or("DIMENSION");
             *self.convertidas.entry(nome).or_default() += 1;
         }
         if matches!(o.tipo, "LWPOLYLINE" | "POLYLINE") {
@@ -1480,7 +1481,10 @@ fn entidade(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<Nova
             }
             return 0;
         }
-        "OLE2FRAME" => return 0,
+        "OLE2FRAME" => match super::colado::imagem(o) {
+            Some(geometria) => (Some(NovaEntidade { camada: camada_da(o, camadas), cor: cor_da_entidade(o), geometria, props: props_da(o), espaco: espaco_do(o) }), 0),
+            None => return 0,
+        },
         "LEADER" | "MULTILEADER" => {
             match if o.tipo == "LEADER" { leader(o, camadas, &l.setas) } else { multileader(o, camadas, &l.setas) } {
                 Some(v) => saida.extend(v),

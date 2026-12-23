@@ -1230,7 +1230,7 @@
   "exportar": {
     "titulo": "Export PDF",
     "corpo": "Pick the paper, the orientation and which sheets go into the PDF. Each sheet becomes a page.",
-    "semImagem": "{n} image(s) in the drawing are left out of the PDF.",
+    "semImagem": "{n} image(s) in the drawing are left out of the PDF: I could not read their files.",
     "semLetra": "{n} text(s) have a letter the PDF font does not have: it comes out as “?”.",
     "papel": "Paper",
     "papelDaFolha": "Sheet's own paper",

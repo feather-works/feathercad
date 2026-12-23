@@ -434,3 +434,31 @@ fn a_ponta_da_seta_sai_na_cor_da_linha_e_o_fundo_de_peca_clareia() {
         assert!(!azul_vivo(&cheia(fundo.clone())), "fundo de peça: {fundo:?}");
     }
 }
+
+/// A imagem sai no PDF no lugar dela, por baixo dos traços de todas as camadas, com a transparência; sem o arquivo, conta como perda.
+#[test]
+fn imagem_sai_no_pdf_por_baixo_do_desenho() {
+    use feathercad_core::documento::{Camada, NovaEntidade};
+    let nova = |camada, geometria| NovaEntidade { camada, cor: None, geometria, props: Default::default(), espaco: Default::default() };
+    let figura = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(2, 1, image::Rgba([9, 8, 7, 6])));
+    let arquivo = feathercad_io::figura::embutir(&figura).unwrap();
+    let imagem = |arquivo: &str| Geometria::Imagem { origem: Ponto::novo(10.0, 10.0), u: Ponto::novo(20.0, 0.0), v: Ponto::novo(0.0, 10.0), arquivo: arquivo.into() };
+    let linha = Geometria::Linha { a: Ponto::novo(0.0, 0.0), b: Ponto::novo(100.0, 50.0) };
+    let camadas = || vec![Camada::nova("0", 0xFF_FF_FF), Camada::nova("fotos", 0xFF_FF_FF)];
+    let d = Documento::de_partes(camadas(), 0, vec![nova(0, linha), nova(1, imagem(&arquivo))]);
+    assert_eq!(feathercad_io::pdf::perdas(&d), (0, 0));
+    let op = Opcoes { papel: Papel { largura_mm: 100.0, altura_mm: 50.0 }, orientacao: Orientacao::Horizontal, modo_papel: true };
+    let pdf = feathercad_io::pdf::exportar(&d, &[(Ponto::novo(0.0, 0.0), Ponto::novo(100.0, 50.0))], &op).unwrap();
+    let texto = String::from_utf8_lossy(&descomprimir(&pdf)).into_owned();
+    let desenho = texto.lines().find(|l| l.contains(" Do Q")).unwrap();
+    let m: Vec<f64> = desenho.split(' ').skip(1).take(6).map(|n| n.parse::<f64>().unwrap() * 25.4 / 72.0).collect();
+    for (a, b) in m.iter().zip([20.0, 0.0, 0.0, 10.0, 10.0, 10.0]) {
+        assert!((a - b).abs() < 0.02, "{desenho}");
+    }
+    assert!(texto.find(" Do Q") < texto.find(" l\n"), "a imagem fica por baixo");
+    let cru = String::from_utf8_lossy(&pdf);
+    assert!(cru.contains("/Width 2 /Height 1") && cru.contains("/SMask"));
+    let sumida = Documento::de_partes(camadas(), 0, vec![nova(1, imagem("/nao/existe.png"))]);
+    assert_eq!(feathercad_io::pdf::perdas(&sumida).0, 1);
+    assert!(feathercad_io::pdf::exportar(&sumida, &[(Ponto::novo(0.0, 0.0), Ponto::novo(100.0, 50.0))], &op).is_ok());
+}

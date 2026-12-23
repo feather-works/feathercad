@@ -4,6 +4,7 @@
 pub mod aci;
 pub mod dxf;
 pub mod fcdz;
+pub mod figura;
 pub mod inicio;
 pub mod pdf;
 

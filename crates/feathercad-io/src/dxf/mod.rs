@@ -5,6 +5,7 @@
 //! não sabe representar para avisar o usuário. O DXF gravado é o R2004
 //! (`escritor_2004`); o R12 (`escritor`) é a opção para programas antigos.
 
+mod colado;
 pub mod escritor;
 pub mod escritor_2004;
 pub mod leitor;

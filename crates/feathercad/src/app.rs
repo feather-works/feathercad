@@ -603,7 +603,7 @@ impl App {
         Task::batch(faltam.into_iter().map(|c| {
             Task::perform(
                 async move {
-                    let img = std::fs::read(&c).ok().and_then(|b| image::load_from_memory(&b).ok()).map(|i| {
+                    let img = feathercad_io::figura::bytes(&c).and_then(|b| image::load_from_memory(&b).ok()).map(|i| {
                         let i = i.to_rgba8();
                         (i.width(), i.height(), i.into_raw())
                     });

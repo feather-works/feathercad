@@ -1230,7 +1230,7 @@
   "exportar": {
     "titulo": "Exportar PDF",
     "corpo": "Escolha o papel, a orientação e quais folhas entram no PDF. Cada folha vira uma página.",
-    "semImagem": "{n} imagem(ns) do desenho não saem no PDF.",
+    "semImagem": "{n} imagem(ns) do desenho não saem no PDF: não consegui ler o arquivo delas.",
     "semLetra": "{n} texto(s) têm letra que a fonte do PDF não tem: ela sai como “?”.",
     "papel": "Papel",
     "papelDaFolha": "Papel da folha",

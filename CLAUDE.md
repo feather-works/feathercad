@@ -280,7 +280,7 @@ depois. O FCQ1 guarda os cortes no fim (sem máscara a seção não existe) e qu
 faixa a faixa; no PDF cada pedaço sai no `/OC` da sua camada, e o quadro de cada camada traz os cortes de todas. Na vista girada
 não corta. A ordem vem do `SORTENTSTABLE` (`Ordem`, no leitor), usado só se o arquivo tem máscara (sem ela, aviso como antes);
 invertida ou com o recorte desligado fica de fora (`aviso.mascaraIgnorada`). Grava no R2004; o R12 não tem
-(`aviso.mascaraNaoGravada`). REGION do R2013+: `dxf/regiao.rs` lê o contorno do SAB na seção `ACDSDATA` (reta, círculo, elipse, NURBS) e ela entra como polilinha fechada, uma por laço; a de R2010 para trás e a que não se reconhece ficam com o aviso. Ainda de fora (aviso): OLE2FRAME, RAY/XLINE (linhas infinitas), 3DSOLID, MESH. **DXF R12 gravado:** elipse/spline saem como POLYLINE; hachura de padrão
+(`aviso.mascaraNaoGravada`). REGION do R2013+: `dxf/regiao.rs` lê o contorno do SAB na seção `ACDSDATA` (reta, círculo, elipse, NURBS) e ela entra como polilinha fechada, uma por laço; a de R2010 para trás e a que não se reconhece ficam com o aviso. OLE2FRAME que é uma figura só: `dxf/colado.rs` tira o PNG e o recorte do EMF+ e ela vira `Geometria::Imagem` embutida (`figura.rs`: o campo `arquivo` é `data:image/png;base64,…`, até 64 KB; vai no `.fcdz`, o DXF não a guarda e avisa). **Imagens no PDF:** saem por baixo do resto da faixa, com transparência (`escrever_imagens`, `objetos_da_imagem`); sem o arquivo, contam em `pdf::perdas`. A imagem que a IA vê (`feathercad-mcp/src/imagem.rs`) ainda não as desenha. Ainda de fora (aviso): planilha e texto colados, RAY/XLINE (linhas infinitas), 3DSOLID, MESH. **DXF R12 gravado:** elipse/spline saem como POLYLINE; hachura de padrão
 sai como `LINE`s (traço contínuo) e sólida sem ilha como triângulos `SOLID` (`geom::triangular`, corte de orelhas) —
 avisa `aviso.hachuraDecomposta`; sólida com ilha sai em trapézios `SOLID` (`geom::faixas_cheias`), e a que passa do
 teto (ou padrão com > 20 mil traços) sai só com o contorno: `aviso.hachuraSoContorno`. O `.fcdz` guarda a hachura de verdade. Não há `.dwg` (formato fechado).
@@ -347,7 +347,7 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
   gravação, layout, grupo, camada sem plotar/transparente. O Z de círculo, arco e bloco e a linha contínua própria agora
   ficam. `o_dxf_do_proprio_app_reabre_e_regrava_sem_aviso` impede alarme falso. **Não avisa:** estilos de cota (DIMSTYLE).
 - **Folha automática do PDF** (sem folha no desenho): caixa do que se vê, com blocos e textos inteiros (`pdf::caixa_do_desenho`).
-- **Exportar PDF avisa antes** quantas imagens e textos com letra fora da fonte (sairia `?`) não aparecem (`pdf::perdas`).
+- **Exportar PDF avisa antes** quantas imagens sem o arquivo e textos com letra fora da fonte (sairia `?`) não aparecem (`pdf::perdas`).
 - As páginas do PDF saem comprimidas (`flate2`, que o `zip` já trazia), e o mouse procura o snap uma vez só.
 - **A faixa nunca rola** (`faixa::Encaixe`, 22/12/2026): mede os painéis no layout e recolhe os que não cabem, do último para o
   primeiro, num botão com o nome e ▾ que abre o painel por baixo (`App::painel_faixa`).
