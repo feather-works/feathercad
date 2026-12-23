@@ -14,7 +14,7 @@ use crate::doc::Doc;
 use crate::idioma::{t, texto_com, tv};
 use crate::motor::Mensagem;
 
-pub const UNIDADES: [&str; 3] = ["mm", "cm", "m"];
+pub const UNIDADES: [&str; 5] = ["mm", "cm", "m", "in", "ft"];
 const PAPEIS_PDF: [&str; 10] = ["A4", "A3", "A2", "A1", "A0", "2A0", "4A0", "8A0", "16A0", "AUTO"];
 const ORIENTACOES: [&str; 3] = ["automatica", "horizontal", "vertical"];
 /// Os campos do carimbo: (nome no motor, chave do rótulo).

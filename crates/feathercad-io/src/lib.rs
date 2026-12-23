@@ -7,7 +7,7 @@ pub mod fcdz;
 pub mod inicio;
 pub mod pdf;
 
-use feathercad_core::documento::Documento;
+use feathercad_core::documento::{Documento, Unidade};
 use feathercad_core::sessao::Mensagem;
 
 /// Os formatos de arquivo do app.
@@ -60,6 +60,16 @@ pub struct Aberto {
     pub doc: Documento,
     pub avisos: Vec<Mensagem>,
     pub versao_dxf: Option<String>,
+}
+
+/// Um DXF em pé ou polegada pede para conferir a escala: a marca do arquivo pode estar errada e nada é convertido.
+/// Fica fora de `Aberto::avisos`, que são perdas e barram o gravar por cima.
+pub fn conferir_unidade(doc: &Documento) -> Option<Mensagem> {
+    match doc.unidade()? {
+        Unidade::Polegada => Some(Mensagem::nova("aviso.conferirPolegada")),
+        Unidade::Pe => Some(Mensagem::nova("aviso.conferirPe")),
+        _ => None,
+    }
 }
 
 /// O que se gravou: os bytes e o que foi simplificado.

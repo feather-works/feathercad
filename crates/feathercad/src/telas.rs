@@ -228,7 +228,7 @@ impl App {
         let prompt = texto_com(&d.estado.prompt.chave, &d.estado.prompt.vars);
         let parado = d.estado.prompt.chave == "comando.digite";
         let mut campo = text_input(if parado { prompt.clone() } else { String::new() }, &self.comando).id(ID_COMANDO).size(12).font(Font::MONO);
-        // O foco pode ter ficado aqui: com um diálogo aberto, o que se digita é dele (1/2/3 na unidade), não vira comando.
+        // O foco pode ter ficado aqui: com um diálogo aberto, o que se digita é dele (1 a 5 na unidade), não vira comando.
         if !self.tem_dialogo() {
             campo = campo.on_input(Msg::Digitando).on_submit(Msg::Enviar);
         }

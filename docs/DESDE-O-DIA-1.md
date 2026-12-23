@@ -67,6 +67,6 @@ ser conferida no código, sem presumir que os recursos já existem em Iced.
 
 - ~~Tabela de comandos por língua: no JSON da língua ou em arquivo próprio?~~
   **Decidido e feito (29/09):** arquivo próprio `src/idiomas/comandos.<código>.json`.
-- Unidades do desenho (mm, m, pol) vivem no arquivo `.fcdz`/`$INSUNITS` e
+- Unidades do desenho (mm, cm, m, in, ft) vivem no arquivo `.fcdz`/`$INSUNITS` e
   **não** na língua; só o *formato de exibição* vem da língua.
 - Orçamento de tempo do `cursor_mover` (ms por movimento).

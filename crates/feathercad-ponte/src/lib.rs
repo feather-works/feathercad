@@ -342,7 +342,7 @@ struct PedidoQuadro {
 #[derive(Serialize)]
 struct Estado {
     versao: u64,
-    /// `mm`, `cm`, `m`, ou nada se o arquivo não diz.
+    /// `mm`, `cm`, `m`, `in`, `ft`, ou nada se o arquivo não diz.
     unidade: Option<&'static str>,
     /// O tamanho da cota escolhido, ou nada se é o automático.
     cota_tamanho: Option<f64>,
@@ -1137,7 +1137,9 @@ impl Ponte {
         self.arquivo = None;
         self.sessao.recomecar();
         self.avisos_do_arquivo = aberto.avisos.clone();
-        for aviso in aberto.avisos {
+        // No `.fcdz` (um ZIP) a unidade já é a que a pessoa escolheu ou conferiu.
+        let conferir = if corpo.starts_with(b"PK") { None } else { feathercad_io::conferir_unidade(&self.doc) };
+        for aviso in aberto.avisos.into_iter().chain(conferir) {
             self.sessao.dizer(aviso);
         }
         self.estado()

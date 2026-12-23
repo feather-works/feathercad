@@ -17,9 +17,11 @@ use crate::documento::Geometria;
 use crate::geom::{arco_por_3_pontos, Ponto, Vertice};
 
 const HISTORICO_MAX: usize = 200;
-/// Passo do snap (F9) e da grade, em unidades do desenho: 10 mm em qualquer unidade (10 fixo dava 10 m num desenho em metros).
+/// Passo do snap (F9) e da grade, em unidades do desenho: 10 mm (10 fixo dava 10 m num desenho em metros) ou,
+/// em polegada e pé, meia polegada (10 mm nunca cairia num pé inteiro).
 pub fn passo_da_grade(unidade: Option<Unidade>) -> f64 {
-    10.0 / unidade.map_or(1.0, Unidade::em_milimetros)
+    let mm = if unidade.is_some_and(Unidade::imperial) { 12.7 } else { 10.0 };
+    mm / unidade.map_or(1.0, Unidade::em_milimetros)
 }
 
 /// Uma mensagem para a interface traduzir: `chave` + `{variáveis}`.
@@ -918,11 +920,12 @@ impl Sessao {
     }
 
     /// Uma distância digitada, na unidade do desenho: `10` (já na unidade dela) ou com unidade
-    /// (`10cm`, `2,5m`, `300mm`), convertida. Sem unidade no desenho, o sufixo não vale.
+    /// (`10cm`, `2,5m`, `300mm`, `6in`, `2ft`), convertida. Sem unidade no desenho, o sufixo não vale.
     pub fn ler_distancia(&self, texto: &str) -> Option<f64> {
         let t = texto.trim().to_lowercase();
-        for (sufixo, u) in [("mm", Unidade::Milimetro), ("cm", Unidade::Centimetro), ("m", Unidade::Metro)] {
-            if let Some(numero) = t.strip_suffix(sufixo) {
+        // `mm` e `cm` vêm antes de `m` em `TODAS`.
+        for u in Unidade::TODAS {
+            if let Some(numero) = t.strip_suffix(u.nome()) {
                 let valor = self.regional.ler_numero(numero.trim_end())?;
                 return Some(valor * u.em_milimetros() / self.unidade?.em_milimetros()).filter(|v| v.is_finite());
             }

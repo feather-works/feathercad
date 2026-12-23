@@ -404,6 +404,7 @@ impl App {
                 let avisos: Vec<String> = e.avisos_do_arquivo.iter().map(|m| texto_com(&m.chave, &m.vars)).collect();
                 d.aplicar(e);
                 d.ajustar();
+                let conferir = Formato::da_extensao(&caminho.extension().unwrap_or_default().to_string_lossy()).filter(|f| f.eh_dxf()).and_then(|_| feathercad_io::conferir_unidade(d.motor.ponte.documento_mut()));
                 // Uma aba "Sem título" intocada é trocada pelo arquivo aberto.
                 let trocar = self.docs.len() == 1 && self.docs[0].estado.arquivo.is_none() && !self.docs[0].estado.sujo && !self.docs[0].estado.pode_desfazer;
                 if trocar {
@@ -414,6 +415,9 @@ impl App {
                     [] => {}
                     [um] => self.avisar(um.clone(), false),
                     _ => self.avisar(tv("aviso.resumo", &[("n", &avisos.len().to_string())]), false),
+                }
+                if let Some(m) = conferir {
+                    self.avisar(texto_com(&m.chave, &m.vars), false);
                 }
                 if self.ativa.is_some_and(|_| self.doc().is_some_and(|d| d.estado.unidade.is_none())) {
                     self.caixa = Some(Caixa::Unidade { trocar: true });
@@ -742,7 +746,7 @@ impl App {
         if let Some(t) = self.tecla_da_janela(&key, m) {
             return t;
         }
-        // Com uma caixa aberta, as teclas são dela (1/2/3 na escolha da unidade).
+        // Com uma caixa aberta, as teclas são dela (1 a 5 na escolha da unidade).
         if let Some(Caixa::Unidade { .. }) = self.caixa {
             if let Key::Character(c) = &key {
                 if let Some(u) = c.parse::<usize>().ok().and_then(|n| crate::caixas::UNIDADES.get(n.wrapping_sub(1))) {
@@ -1686,6 +1690,21 @@ mod testes {
         let d = app.doc().unwrap();
         assert!(app.caixa.is_none() && !d.incompleto && !d.dxf_perderia);
         assert_eq!(std::fs::read_to_string(&original).unwrap(), dxf);
+    }
+
+    #[test]
+    fn dxf_em_pes_pede_para_conferir_a_escala_e_o_ctrl_s_nao_acusa_perda() {
+        let arq = arquivos::pasta_de_teste().join("pes.dxf");
+        std::fs::write(&arq, "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n2\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n5\n21\n0\n0\nENDSEC\n0\nEOF\n").unwrap();
+        let (mut app, _) = App::novo(Vec::new());
+        manda(&mut app, Msg::Abrir(Some(arq)));
+        assert_eq!(app.doc().unwrap().estado.unidade.as_deref(), Some("ft"));
+        assert_eq!(app.avisos.last().map(|(s, ..)| s.clone()), Some(t("aviso.conferirPe")));
+        manda(&mut app, Msg::Salvar { como: false, formato: None });
+        assert!(app.caixa.is_none(), "a marca de unidade não é perda");
+        manda(&mut app, Msg::PedirNovo);
+        manda(&mut app, Msg::Caixa(MsgCaixa::Unidade("in")));
+        assert_eq!(app.doc().unwrap().estado.unidade.as_deref(), Some("in"));
     }
 
     fn tecla(app: &mut App, k: Key) {

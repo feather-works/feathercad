@@ -24,7 +24,7 @@ Uma IA não enxerga coordenadas; então o servidor dá **olhos, réguas e mapa**
 | `cad_resumo` | unidade, extensão, contagens por tipo e camada — comece por aqui |
 
 Convenção (repetida no `initialize`): X para a direita, Y para cima, ângulos em graus anti-horário a partir do eixo X,
-medidas na unidade do desenho.
+medidas na unidade do desenho (`mm`, `cm`, `m`, `in` = polegada, `ft` = pé).
 
 ## Economizando tokens: o formato compacto `.fct`
 

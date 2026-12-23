@@ -73,6 +73,12 @@ pub fn carregar(caminho: &str) -> Res<(Documento, Vec<String>)> {
     Ok((aberto.doc, avisos_de(&aberto.avisos)))
 }
 
+/// O pedido de conferir a escala de um DXF em pé ou polegada; à parte dos avisos de `carregar`, que são perdas.
+fn conferir_unidade(caminho: &str, doc: &Documento) -> Vec<String> {
+    let dxf = formato_do_caminho(Path::new(caminho)) == Ok(DXF);
+    avisos_de(feathercad_io::conferir_unidade(doc).filter(|_| dxf).as_slice())
+}
+
 /// Os bytes do documento no formato da extensão de `caminho` (e os avisos do que foi simplificado).
 /// `r12`: o `.dxf` sai na versão dos programas antigos, que guarda menos.
 pub fn gravar_bytes(doc: &Documento, caminho: &Path, r12: bool) -> Res<(Vec<u8>, Vec<String>)> {
@@ -131,7 +137,7 @@ pub fn converter(origem: &str, destino: &str, sobrescrever: bool, r12: bool) -> 
     let (bytes, avisos_da_gravacao) = gravar_bytes(&doc, &d, r12)?;
     gravar_seguro(&d, &bytes)?;
     let antes = std::fs::metadata(origem).map_or(0, |m| m.len() as usize);
-    let todos_os_avisos: Vec<String> = avisos.into_iter().chain(avisos_da_gravacao).collect();
+    let todos_os_avisos: Vec<String> = avisos.into_iter().chain(conferir_unidade(origem, &doc)).chain(avisos_da_gravacao).collect();
     Ok(json!({ "ok": true, "entidades": doc.entidades().len(), "bytes_origem": antes, "bytes_destino": bytes.len(), "tokens_estimados_origem": tokens(antes), "tokens_estimados_destino": tokens(bytes.len()), "avisos": todos_os_avisos }))
 }
 
@@ -145,9 +151,9 @@ impl Agente {
         Ok(())
     }
 
-    /// Um desenho em branco na unidade pedida (`mm`, `cm`, `m`).
+    /// Um desenho em branco na unidade pedida (`mm`, `cm`, `m`, `in`, `ft`).
     pub fn novo(&mut self, unidade: &str) -> Res<Value> {
-        let u = Unidade::de_nome(unidade).ok_or("a unidade tem que ser `mm`, `cm` ou `m`")?;
+        let u = Unidade::de_nome(unidade).ok_or("a unidade tem que ser `mm`, `cm`, `m`, `in` (polegada) ou `ft` (pé)")?;
         self.doc = Documento::default().com_unidade(Some(u));
         self.arquivo = None;
         Ok(json!({ "ok": true, "unidade": unidade, "nota": "desenho em branco; X para a direita, Y para cima, ângulos em graus no sentido anti-horário a partir do eixo X" }))
@@ -155,11 +161,12 @@ impl Agente {
 
     /// Abre um arquivo do disco no lugar do desenho atual.
     pub fn abrir(&mut self, caminho: &str) -> Res<Value> {
-        let (doc, avisos) = carregar(caminho)?;
+        let (doc, mut avisos) = carregar(caminho)?;
         self.doc = doc;
         self.arquivo = Some(PathBuf::from(caminho));
         self.incompleto = Some(false);
         self.dxf_perderia = formato_do_caminho(Path::new(caminho)) == Ok(DXF) && !avisos.is_empty();
+        avisos.extend(conferir_unidade(caminho, &self.doc));
         Ok(json!({ "ok": true, "arquivo": caminho, "entidades": self.doc.entidades().len(), "unidade": self.doc.unidade().map(Unidade::nome), "avisos": avisos }))
     }
 
@@ -247,6 +254,20 @@ mod testes_ao_vivo {
         assert!(ag.salvar(None, false, false, None, true).unwrap_err().contains("1 imagem(ns) ficam de fora do DXF."));
         assert_eq!(std::fs::read(&arq).unwrap(), antes);
         let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
+    fn dxf_em_pes_pede_para_conferir_a_escala_e_grava_por_cima_sem_perda() {
+        let arq = std::env::temp_dir().join(format!("feathercad-pes-{}.dxf", std::process::id()));
+        let mut ag = Agente::default();
+        ag.novo("ft").unwrap();
+        ag.doc.adicionar_linha(feathercad_core::geom::Ponto::novo(0.0, 0.0), feathercad_core::geom::Ponto::novo(1.0, 0.0));
+        ag.salvar(arq.to_str(), false, false, None, false).unwrap();
+        let r = ag.abrir(arq.to_str().unwrap()).unwrap();
+        assert_eq!((&r["unidade"], r["avisos"].as_array().unwrap().len()), (&json!("ft"), 1), "{r}");
+        ag.salvar(None, false, false, None, false).unwrap();
+        let _ = std::fs::remove_file(&arq);
+        assert!(ag.novo("pol").unwrap_err().contains("`in`"));
     }
 
     #[test]

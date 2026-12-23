@@ -14,7 +14,8 @@ use zip::write::SimpleFileOptions;
 
 use crate::Aberto;
 
-const VERSAO: u32 = 2;
+/// 1 = nada no papel; 2 = com layouts; 3 = em polegada ou pé.
+const VERSAO: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 struct Manifesto {
@@ -121,7 +122,7 @@ struct BlocoJson {
 struct DesenhoJson {
     camadas: Vec<CamadaJson>,
     camada_atual: usize,
-    /// `mm`, `cm`, `m`; ausente em arquivo sem unidade.
+    /// `mm`, `cm`, `m`, `in`, `ft`; ausente em arquivo sem unidade.
     #[serde(default)]
     unidade: Option<String>,
     #[serde(default)]
@@ -164,7 +165,9 @@ pub fn gravar(doc: &Documento) -> Result<Vec<u8>, String> {
     if !finito {
         return Err(erro(&"há coordenada que não é número (NaN ou infinito)"));
     }
-    let manifesto = serde_json::to_vec_pretty(&Manifesto { aplicativo: "feathercad".into(), formato: if doc.papel_de_fabrica() { 1 } else { VERSAO } }).map_err(|e| erro(&e))?;
+    // O menor formato que guarda o desenho: a versão que não o conhece recusa, em vez de abrir em pés como "sem unidade".
+    let formato = if doc.unidade().is_some_and(Unidade::imperial) { VERSAO } else if doc.papel_de_fabrica() { 1 } else { 2 };
+    let manifesto = serde_json::to_vec_pretty(&Manifesto { aplicativo: "feathercad".into(), formato }).map_err(|e| erro(&e))?;
     let desenho = serde_json::to_vec(&para_json(doc)).map_err(|e| erro(&e))?;
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let opcoes = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
