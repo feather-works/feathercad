@@ -30,3 +30,9 @@ pub fn legivel(arquivo: &str) -> bool {
     let tamanho = |b| image::ImageReader::new(std::io::Cursor::new(b)).with_guessed_format().ok()?.into_dimensions().ok();
     bytes(arquivo).and_then(tamanho).is_some()
 }
+
+/// Largura, altura e os pontos em RGBA de 8 bits.
+pub fn pontos(arquivo: &str) -> Option<(u32, u32, Vec<u8>)> {
+    let i = image::load_from_memory(&bytes(arquivo)?).ok()?.into_rgba8();
+    Some((i.width(), i.height(), i.into_raw()))
+}

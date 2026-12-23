@@ -8,7 +8,7 @@ use feathercad_core::documento::{Documento, Id};
 use feathercad_core::geom::Ponto;
 use feathercad_core::quadro::{montar_com_selecao, BYTES_POR_MARCA};
 use feathercad_core::vista::Vista;
-use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{Color, ColorU8, FillRule, FilterQuality, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
 
 use crate::fonte::{altura_da_fonte, escrever, escrever_com_largura, Ancora, Fonte, ESQUERDA_BASE};
 use crate::json::Res;
@@ -56,14 +56,19 @@ struct Lido {
     segmentos: Vec<Segmento>,
     textos: Vec<Texto>,
     preenchimentos: Vec<Preenchimento>,
+    figuras: Vec<Figura>,
     cortes: Vec<Corte>,
 }
 
-/// Uma máscara: quantos segmentos, textos e preenchimentos ela cobre (os que vieram antes) e os laços dela.
+/// Uma imagem raster: o canto de cima à esquerda, a largura e a altura inteiras (x, y de cada) e o arquivo.
+type Figura = ([f32; 6], String);
+
+/// Uma máscara: quantos segmentos, textos, preenchimentos e figuras ela cobre (os que vieram antes) e os laços dela.
 struct Corte {
     segmentos: usize,
     textos: usize,
     preenchimentos: usize,
+    figuras: usize,
     lacos: Vec<Vec<f32>>,
 }
 
@@ -116,17 +121,26 @@ fn ler_quadro(b: &[u8]) -> Res<Lido> {
         o += 28 + tam;
     }
     let (preenchimentos, o) = ler_preenchimentos(b, o);
-    Ok(Lido { segmentos, textos, preenchimentos, cortes: ler_cortes(b, o) })
+    let (figuras, o) = ler_figuras(b, o);
+    Ok(Lido { segmentos, textos, preenchimentos, figuras, cortes: ler_cortes(b, o) })
 }
 
-/// As máscaras, que vêm depois das marcas do fundo e das imagens raster (nenhuma das duas entra nesta imagem).
-fn ler_cortes(b: &[u8], mut o: usize) -> Vec<Corte> {
+/// As imagens raster, que vêm depois das marcas do fundo (que não entram nesta imagem).
+fn ler_figuras(b: &[u8], mut o: usize) -> (Vec<Figura>, usize) {
     o += 8 + (u32_em(b, o) + u32_em(b, o + 4)) as usize * BYTES_POR_MARCA;
-    let imagens = u32_em(b, o);
+    let n = u32_em(b, o);
     o += 4;
-    for _ in 0..imagens {
-        o += 26 + usize::from(u16::from_le_bytes([b[o + 24], b[o + 25]]));
+    let mut fora = Vec::new();
+    for _ in 0..n {
+        let fim = o + 26 + usize::from(u16::from_le_bytes([b[o + 24], b[o + 25]]));
+        fora.push(([0, 4, 8, 12, 16, 20].map(|k| f32_em(b, o + k)), String::from_utf8_lossy(&b[o + 26..fim]).into_owned()));
+        o = fim;
     }
+    (fora, o)
+}
+
+/// As máscaras, no fim do quadro (sem máscara, a seção não existe).
+fn ler_cortes(b: &[u8], mut o: usize) -> Vec<Corte> {
     if o >= b.len() {
         return Vec::new();
     }
@@ -134,10 +148,10 @@ fn ler_cortes(b: &[u8], mut o: usize) -> Vec<Corte> {
     o += 4;
     (0..n)
         .map(|_| {
-            let [segmentos, textos, preenchimentos] = [4, 8, 12].map(|k| u32_em(b, o + k) as usize);
+            let [segmentos, textos, preenchimentos, figuras] = [4, 8, 12, 16].map(|k| u32_em(b, o + k) as usize);
             let (lacos, fim) = ler_lacos(b, o + 20);
             o = fim;
-            Corte { segmentos, textos, preenchimentos, lacos }
+            Corte { segmentos, textos, preenchimentos, figuras, lacos }
         })
         .collect()
 }
@@ -321,14 +335,30 @@ fn encher(pix: &mut Pixmap, lacos: &[Vec<f32>], tinta: &Paint) {
     }
 }
 
+/// As imagens raster, por baixo do resto da faixa. A que não se consegue ler fica de fora.
+fn desenhar_figuras(pix: &mut Pixmap, figuras: &[Figura]) {
+    for ([x, y, ux, uy, vx, vy], arquivo) in figuras {
+        let Some((w, h, pontos)) = feathercad_io::figura::pontos(arquivo) else { continue };
+        let Some(mut figura) = Pixmap::new(w, h) else { continue };
+        for (destino, p) in figura.pixels_mut().iter_mut().zip(pontos.chunks_exact(4)) {
+            *destino = ColorU8::from_rgba(p[0], p[1], p[2], p[3]).premultiply();
+        }
+        let (w, h) = (w as f32, h as f32);
+        let t = Transform::from_row(ux / w, uy / w, vx / h, vy / h, *x, *y);
+        pix.draw_pixmap(0, 0, figura.as_ref(), &PixmapPaint { quality: FilterQuality::Bilinear, ..PixmapPaint::default() }, t, None);
+    }
+}
+
 /// Os objetos do quadro, faixa a faixa: cada máscara cobre de branco (o fundo da imagem) o que veio antes dela.
 fn desenhar_objetos(pix: &mut Pixmap, l: &Lido, fonte: &Fonte) {
-    let (mut s, mut t, mut p) = (0, 0, 0);
+    let (mut s, mut t, mut p, mut f) = (0, 0, 0, 0);
     for c in &l.cortes {
+        desenhar_figuras(pix, &l.figuras[f..c.figuras]);
         desenhar_faixa(pix, (&l.preenchimentos[p..c.preenchimentos], &l.segmentos[s..c.segmentos], &l.textos[t..c.textos]), fonte);
         encher(pix, &c.lacos, &tinta([255; 3], 255));
-        (s, t, p) = (c.segmentos, c.textos, c.preenchimentos);
+        (s, t, p, f) = (c.segmentos, c.textos, c.preenchimentos, c.figuras);
     }
+    desenhar_figuras(pix, &l.figuras[f..]);
     desenhar_faixa(pix, (&l.preenchimentos[p..], &l.segmentos[s..], &l.textos[t..]), fonte);
 }
 
@@ -513,6 +543,29 @@ mod testes {
         };
         assert!(cor(10.0, 25.0, 0) && !cor(50.0, 25.0, 0), "a linha de antes some dentro da máscara");
         assert!(cor(50.0, 30.0, 1) && cor(40.0, 10.0, 0), "as de depois aparecem");
+    }
+
+    /// A figura do desenho sai no lugar e de pé; a que não se lê fica de fora.
+    #[test]
+    fn a_figura_sai_na_imagem_no_lugar_dela() {
+        use base64::Engine as _;
+        use feathercad_core::documento::Geometria;
+        let mut figura = Pixmap::new(20, 20).unwrap();
+        for (i, p) in figura.pixels_mut().iter_mut().enumerate() {
+            *p = if i < 200 { ColorU8::from_rgba(255, 0, 0, 255) } else { ColorU8::from_rgba(0, 0, 255, 255) }.premultiply();
+        }
+        let arquivo = format!("data:image/png;base64,{}", base64::prelude::BASE64_STANDARD.encode(figura.encode_png().unwrap()));
+        let mut d = Documento::default();
+        d.adicionar_geometria(Geometria::Imagem { origem: Ponto::novo(20.0, 10.0), u: Ponto::novo(40.0, 0.0), v: Ponto::novo(0.0, 30.0), arquivo });
+        d.adicionar_geometria(Geometria::Imagem { origem: Ponto::novo(70.0, 10.0), u: Ponto::novo(10.0, 0.0), v: Ponto::novo(0.0, 10.0), arquivo: "/nao/existe.png".into() });
+        let o = Opcoes { janela: Some((Ponto::novo(0.0, 0.0), Ponto::novo(100.0, 50.0))), rotulos: false, grade: false, ..Opcoes::default() };
+        let img = desenhar(&d, &o, &crate::fonte::Fonte::Basica).unwrap();
+        let foto = Pixmap::decode_png(&img.png).unwrap();
+        let em = |x: f64, y: f64| {
+            let p = foto.pixel(((x - img.janela.0.x) / img.unidades_por_pixel) as u32, ((img.janela.1.y - y) / img.unidades_por_pixel) as u32).unwrap();
+            [p.red(), p.green(), p.blue()]
+        };
+        assert_eq!((em(40.0, 35.0), em(40.0, 15.0), em(10.0, 25.0)), ([255, 0, 0], [0, 0, 255], [255; 3]));
     }
 
     #[test]
