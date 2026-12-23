@@ -627,6 +627,15 @@ fn mtext_quebra_as_linhas_pela_largura_da_caixa() {
 
 /// A ancoragem conta as linhas já quebradas, também com o texto girado.
 #[test]
+fn o_alinhamento_vertical_do_atributo_e_o_74_e_o_do_texto_e_o_73() {
+    for (tipo, codigo, certo) in [("ATTRIB", 74, AlinhaV::Meio), ("ATTRIB", 73, AlinhaV::Base), ("TEXT", 73, AlinhaV::Meio)] {
+        let dxf = format!("0\nSECTION\n2\nENTITIES\n0\n{tipo}\n8\n0\n10\n0\n20\n0\n40\n3\n1\nx\n72\n1\n11\n5\n21\n1.5\n{codigo}\n2\n0\nENDSEC\n0\nEOF\n");
+        let g = geometrias(&abrir(dxf.as_bytes()).unwrap().doc);
+        assert!(matches!(&g[..], [Geometria::Texto { h: AlinhaH::Centro, v, ponto, .. }] if *v == certo && ponto.x == 5.0), "{tipo} {codigo}: {g:?}");
+    }
+}
+
+#[test]
 fn a_largura_da_letra_e_a_altura_de_cada_linha_entram_e_voltam() {
     let dxf = "0\nSECTION\n2\nENTITIES\n0\nTEXT\n8\n0\n10\n0\n20\n0\n40\n2\n41\n0.75\n1\nestreito\n0\nTEXT\n8\n0\n10\n0\n20\n5\n40\n2\n41\n1\n1\nnormal\n\
                0\nMTEXT\n8\n0\n10\n0\n20\n100\n40\n6\n1\nTITULO\\P{\\H0.5x;\\W0.8;menor}\\Pigual\\P\\H1.5;fixo\n0\nENDSEC\n0\nEOF\n";

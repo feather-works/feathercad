@@ -241,7 +241,8 @@ fn arco(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
 /// Os alinhamentos do `TEXT` (`72` horizontal, `73` vertical).
 fn alinhamento(o: &Objeto<'_>) -> (AlinhaH, AlinhaV) {
     let h = o.numero(72).map_or(0, |v| v as i32);
-    let v = o.numero(73).map_or(0, |v| v as i32);
+    // No ATTRIB o vertical é o `74`: lá o `73` é o tamanho do campo.
+    let v = o.numero(if o.tipo == "ATTRIB" { 74 } else { 73 }).map_or(0, |v| v as i32);
     let alinha_h = match h {
         1 | 4 => AlinhaH::Centro,
         2 => AlinhaH::Direita,
