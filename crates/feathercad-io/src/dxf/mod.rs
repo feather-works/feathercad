@@ -9,6 +9,11 @@ pub mod escritor;
 pub mod escritor_2004;
 pub mod leitor;
 
+/// O nome com que o app marca o que é só dele no arquivo (XDATA; os outros programas o guardam sem olhar).
+const FEATHERCAD: &str = "FEATHERCAD";
+/// A camada das molduras de janela nos DXF gravados aqui. Não é do desenho: na volta fica de fora.
+const CAMADA_DAS_JANELAS: &str = "FEATHERCAD_JANELAS";
+
 /// Um objeto do arquivo: o que começa numa tag `0` e vai até a próxima.
 pub(crate) struct Objeto<'a> {
     pub tipo: &'a str,

@@ -154,10 +154,14 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   barram o gravar por cima. Cota arquitetônica (5'-3") não existe.
 - **PDF**: `pdf::exportar_layouts` (uma página por layout, no papel dele, 1:1; a moldura da viewport não sai). O das folhas
   do Modelo não mudou e não vê o papel.
-- **DXF lido** (`leitor::montar_layout`, 23/12/2026): o papel ativo entra com nome, tamanho e as `VIEWPORT` dele (escala, centro,
+- **DXF lido** (`leitor::montar_papeis`, 23/12/2026): cada papel entra com nome, tamanho e as `VIEWPORT` dele (escala, centro,
   trava); o canto dos limites do LAYOUT é o canto da folha, e o que é de papel vai junto para mm. Fica como antes, com aviso, a
-  janela girada, em perspectiva, recortada, desligada ou com camada congelada só nela (o motor não tem isso), e os outros
-  papéis do arquivo (`*Paper_Space0`…). A gravação em DXF ainda não leva layout (`aviso.layoutNaoGravado`).
+  janela girada, em perspectiva, recortada, desligada ou com camada congelada só nela (o motor não tem isso).
+- **DXF gravado (R2004)** (23/12/2026): todos os layouts vão, o primeiro como papel ativo (`*Paper_Space`, em ENTITIES) e os
+  outros em `*Paper_Space0`… (em BLOCKS), cada um com a `VIEWPORT` 1, que é a folha. O DXF não tem escala automática: vai a
+  resolvida, com a marca `FEATHERCAD` (XDATA), e na volta ela só vale se a escala e o centro ainda forem os mesmos. As janelas
+  ficam na camada `FEATHERCAD_JANELAS`, que não plota e não volta para o desenho. Papel de fábrica sai sem janelas. O R12
+  continua sem layout (`aviso.layoutNaoGravado`).
 - O MCP ao vivo trabalha sempre no Modelo (`trabalhar_no_modelo`/`retomar_aba` no `mcp_vivo.rs`).
 
 ## Onde está cada coisa

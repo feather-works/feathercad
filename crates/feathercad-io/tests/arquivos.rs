@@ -51,7 +51,7 @@ fn assert_mesmo_desenho(volta: &Documento, original: &Documento, quem: &str) {
             });
             *g = i as u32;
         }
-        // O DXF ainda não leva o nome do layout (e avisa): vale o que é de papel continuar de papel.
+        // O R12 não leva o nome do layout (e avisa): vale o que é de papel continuar de papel.
         if volta.layouts() != original.layouts() {
             v.iter_mut().filter(|e| e.espaco != Espaco::Modelo).for_each(|e| e.espaco = Espaco::Layout(String::new()));
         }
@@ -1303,26 +1303,28 @@ fn dxf_guarda_tudo_o_que_o_motor_tem_e_nao_avisa_nada() {
 
 #[test]
 fn handles_do_dxf_sao_unicos_e_todo_dono_existe() {
-    let texto = String::from_utf8(gravar(&desenho_completo("x.png"), Formato::Dxf).unwrap().bytes).unwrap();
-    let linhas: Vec<&str> = texto.lines().collect();
-    let (mut handles, mut ponteiros, mut semente) = (std::collections::BTreeSet::new(), Vec::new(), 0);
-    let (mut antes, mut tipo) = ("", "");
-    for par in linhas.chunks(2) {
-        let hex = || u64::from_str_radix(par[1], 16).unwrap();
-        match par[0] {
-            "0" => tipo = par[1],
-            "5" if antes == "$HANDSEED" => semente = hex(),
-            "5" | "105" => assert!(handles.insert(hex()), "handle {} repetido", par[1]),
-            // Na LAYER o 390 é o estilo de plotagem; o 340 do BLOCK_RECORD de um bloco comum é 0 (sem layout).
-            "330" | "340" | "350" | "360" | "390" => ponteiros.push((tipo, hex())),
-            _ => {}
+    for d in [desenho_completo("x.png"), desenho_com_layouts()] {
+        let texto = String::from_utf8(gravar(&d, Formato::Dxf).unwrap().bytes).unwrap();
+        let linhas: Vec<&str> = texto.lines().collect();
+        let (mut handles, mut ponteiros, mut semente) = (std::collections::BTreeSet::new(), Vec::new(), 0);
+        let (mut antes, mut tipo) = ("", "");
+        for par in linhas.chunks(2) {
+            let hex = || u64::from_str_radix(par[1], 16).unwrap();
+            match par[0] {
+                "0" => tipo = par[1],
+                "5" if antes == "$HANDSEED" => semente = hex(),
+                "5" | "105" => assert!(handles.insert(hex()), "handle {} repetido", par[1]),
+                // Na LAYER o 390 é o estilo de plotagem; o 340 do BLOCK_RECORD de um bloco comum é 0 (sem layout).
+                "330" | "340" | "350" | "360" | "390" => ponteiros.push((tipo, hex())),
+                _ => {}
+            }
+            antes = par[1];
         }
-        antes = par[1];
+        for (tipo, h) in ponteiros {
+            assert!(h == 0 || handles.contains(&h), "{tipo} aponta para {h:X}, que não existe");
+        }
+        assert!(semente > *handles.last().unwrap(), "$HANDSEED passa do maior handle");
     }
-    for (tipo, h) in ponteiros {
-        assert!(h == 0 || handles.contains(&h), "{tipo} aponta para {h:X}, que não existe");
-    }
-    assert!(semente > *handles.last().unwrap(), "$HANDSEED passa do maior handle");
 }
 
 #[test]
@@ -1335,7 +1337,7 @@ fn o_que_o_dxf_nao_guarda_vira_aviso() {
     let mut d = Documento::de_partes_com_blocos(Vec::new(), 0, vec![bloco], vec![grossa(0.25), grossa(0.77), curva_3d]);
     d.layouts_mut()[0].nome = "Prancha".into();
     let g = gravar(&d, Formato::Dxf).unwrap();
-    assert_eq!(chaves(&g.avisos), ["aviso.layoutNaoGravado", "aviso.grupoNaoGravado", "aviso.espessuraAproximada", "aviso.arco3dNaoGravado"]);
+    assert_eq!(chaves(&g.avisos), ["aviso.grupoNaoGravado", "aviso.espessuraAproximada", "aviso.arco3dNaoGravado"]);
     assert!(g.avisos.iter().all(|m| m.vars["n"] == "1"), "{:?}", g.avisos);
     assert_eq!(abrir(&g.bytes).unwrap().doc.entidades()[1].props.espessura, Some(0.8));
 }
@@ -1395,7 +1397,9 @@ fn layout_do_arquivo_e_montado_com_as_janelas_dele() {
     // O que é de papel acompanha a folha; o Modelo não se mexe.
     assert_eq!(a.doc.entidades()[0].espaco, Espaco::Layout("Prancha".into()));
     assert_eq!(geometrias(&a.doc), [Geometria::Linha { a: p(0.0, 0.0), b: p(10.0, 0.0) }, Geometria::Linha { a: p(0.0, 0.0), b: p(9.0, 0.0) }]);
-    assert!(gravar(&a.doc, Formato::Dxf).unwrap().avisos.iter().any(|m| m.chave == "aviso.layoutNaoGravado"), "o DXF ainda não leva o layout, e diz");
+    let g = gravar(&a.doc, Formato::Dxf).unwrap();
+    assert!(g.avisos.is_empty(), "{:?}", g.avisos);
+    assert_eq!(abrir(&g.bytes).unwrap().doc.layouts(), a.doc.layouts());
     // O que não dá para mostrar como é fica como antes, com aviso: girada, recortada, desligada, com camada congelada só nela…
     for extra in ["|51 30", "|90 65536", "|68 0", "|331 A1"] {
         let j = if extra.starts_with("|51") || extra.starts_with("|331") { janela(extra) } else { janela("").replace(if extra.starts_with("|90") { "|90 16384" } else { "|68 2" }, extra) };
@@ -1585,4 +1589,63 @@ fn fcdz_de_antes_do_papel_abre_com_tudo_no_modelo() {
     let ruim = desenho.replacen("\"largura_mm\":297", "\"largura_mm\":-1", 1).replace("Layout 2", "layout 1").replacen("\"largura_papel\":250", "\"largura_papel\":0", 1).replace(r#"{"layout":"Layout 1"}"#, r#"{"layout":"Sumiu"}"#);
     let d = abrir(&fcdz(2, &ruim)).unwrap().doc;
     assert_eq!(d.layouts().iter().map(|l| (l.nome.as_str(), l.largura_mm, l.viewports.len())).collect::<Vec<_>>(), [("Layout 1", 297.0, 0), ("layout 1 (2)", 297.0, 1), ("Sumiu", 297.0, 1)]);
+}
+
+/// Três layouts: um com janela automática e outra de escala fixa e travada, um sem janela nenhuma, um com nome acentuado; com
+/// objetos do mesmo grupo em papéis diferentes.
+fn desenho_com_layouts() -> Documento {
+    use feathercad_core::documento::{Espaco, InfoLayout, Propriedades, Unidade, Viewport};
+    let no = |espaco: Option<&str>, x: f64| NovaEntidade {
+        espaco: espaco.map_or(Espaco::Modelo, |n| Espaco::Layout(n.into())),
+        props: Propriedades { grupo: Some(1), ..Propriedades::default() },
+        ..nova(Geometria::Linha { a: p(x, 0.0), b: p(x + 10.0, 20.0) })
+    };
+    let objetos = vec![no(Some("Planta é"), 1.0), no(None, 2.0), no(Some("Vazio"), 3.0), no(Some("Corte"), 4.0), no(Some("Planta é"), 5.0), no(None, 6.0), no(Some("Corte"), 7.0)];
+    let mut d = Documento::de_partes_com_blocos(Vec::new(), 0, Vec::new(), objetos).com_unidade(Some(Unidade::Metro));
+    let mut planta = InfoLayout::novo("Planta é", "A1", 841.0, 594.0);
+    let mut fixa = Viewport::nova(2, (p(500.0, 100.0), p(700.0, 200.0)));
+    (fixa.centro_modelo, fixa.escala_modelo, fixa.bloqueada) = (p(3.5, 7.25), 75.0, true);
+    planta.viewports.push(fixa);
+    let mut vazio = InfoLayout::novo("Vazio", "A4", 210.0, 297.0);
+    (vazio.viewports, vazio.viewport_ativa) = (Vec::new(), None);
+    let mut corte = InfoLayout::novo("Corte", "A3", 420.0, 297.0);
+    corte.viewports[0].centro_modelo = p(1.0, 2.0);
+    corte.viewports[0].escala_modelo = 0.5;
+    *d.layouts_mut() = vec![planta, vazio, corte];
+    d
+}
+
+#[test]
+fn os_layouts_vao_e_voltam_no_dxf() {
+    use feathercad_core::documento::Espaco;
+    let d = desenho_com_layouts();
+    let g = gravar(&d, Formato::Dxf).unwrap();
+    assert!(g.avisos.is_empty(), "{:?}", g.avisos);
+    let a = abrir(&g.bytes).unwrap();
+    assert!(a.avisos.is_empty() && !a.doc.sujo(), "{:?}", a.avisos);
+    assert_eq!(a.doc.layouts(), d.layouts());
+    assert_eq!(a.doc.camadas().len(), 1, "a camada das molduras não vira camada do desenho");
+    let do_espaco = |d: &Documento, e: &Espaco| d.entidades().iter().filter(|x| x.espaco == *e).map(|x| x.geometria.clone()).collect::<Vec<_>>();
+    for e in ["Planta é", "Vazio", "Corte"].map(|n| Espaco::Layout(n.into())).into_iter().chain([Espaco::Modelo]) {
+        assert_eq!(do_espaco(&a.doc, &e), do_espaco(&d, &e), "{e:?}");
+        assert!(!do_espaco(&a.doc, &e).is_empty());
+    }
+    // De novo, a partir do que foi lido: não se desgasta.
+    let b = abrir(&gravar(&a.doc, Formato::Dxf).unwrap().bytes).unwrap();
+    assert_eq!(b.doc.layouts(), d.layouts());
+
+    // A escala mudada noutro programa vale mais que a marca de automática.
+    let texto = String::from_utf8(g.bytes.clone()).unwrap();
+    let ativo = texto.find("\nENTITIES\n").unwrap();
+    let janela = ativo + texto[ativo..].find("\n69\n2\n").unwrap();
+    let altura = janela + texto[janela..].find("\n45\n").unwrap() + 4;
+    let mudado = format!("{}123.5{}", &texto[..altura], &texto[altura + texto[altura..].find('\n').unwrap()..]);
+    assert!(!abrir(mudado.as_bytes()).unwrap().doc.layouts()[0].viewports[0].automatica());
+
+    // O desenho sem nada no papel sai como sempre saiu, sem janelas.
+    let simples = String::from_utf8(gravar(&desenho(), Formato::Dxf).unwrap().bytes).unwrap();
+    assert!(!simples.contains("VIEWPORT\n") && !simples.contains("FEATHERCAD"));
+    if let Some(saida) = std::env::var_os("DXF_LAYOUTS") {
+        fs::write(saida, g.bytes).unwrap();
+    }
 }

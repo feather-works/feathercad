@@ -8,7 +8,7 @@ use feathercad_core::folha::nome_do_papel;
 use feathercad_core::geom::{normalizar_graus, Ponto, Transf, Vertice};
 use feathercad_core::sessao::Mensagem;
 
-use super::{decodificar_texto, decodificar_u, Objeto};
+use super::{decodificar_texto, decodificar_u, Objeto, CAMADA_DAS_JANELAS, FEATHERCAD};
 use crate::aci::aci_para_rgb;
 use crate::pdf::largura_do_conteudo;
 use crate::Aberto;
@@ -139,6 +139,11 @@ impl Camadas {
             if v >> 24 == 2 { (100.0 - f64::from(v & 0xFF) / 255.0 * 100.0).round().clamp(0.0, 90.0) as u8 } else { 0 }
         });
     }
+}
+
+/// Foi o FeatherCAD que marcou este objeto (`1001 FEATHERCAD`, `1070 1`)?
+fn marca_nossa(o: &Objeto<'_>) -> bool {
+    o.tags.windows(2).any(|t| t[0].0 == 1001 && t[0].1.trim() == FEATHERCAD && t[1].0 == 1070 && t[1].1.trim() == "1")
 }
 
 /// O `1071` que segue o `1001 AcCmTransparency` de uma LAYER.
@@ -1509,16 +1514,65 @@ fn agrupar(o: &Objeto<'_>, numero: u32, por_handle: &BTreeMap<String, std::ops::
 struct Papel {
     info: InfoLayout,
     para_a_folha: Transf,
+    /// O BLOCK_RECORD do espaço dele (maiúsculo).
+    bloco: String,
+    /// Quais das `viewports` foram gravadas daqui como automáticas.
+    automaticas: Vec<usize>,
 }
 
-/// Monta o LAYOUT `o` com as `janelas` (as `VIEWPORT` do papel ativo). `None` = nenhuma delas é dele ou dá para mostrar
-/// como é, ou não se sabe onde fica a folha: aí tudo segue como num arquivo sem janelas.
-fn montar_layout(o: &Objeto<'_>, janelas: &[&Objeto<'_>], mm_da_unidade: f64) -> Option<Papel> {
+impl Papel {
+    /// Uma entidade deste papel: em milímetros da folha e no layout dele.
+    fn receber(&self, e: &mut NovaEntidade) {
+        e.geometria = transformar(&e.geometria, &self.para_a_folha);
+        e.espaco = Espaco::Layout(self.info.nome.clone());
+    }
+}
+
+/// O dono (o `330` de fora dos reatores) de uma entidade ou de um BLOCK, maiúsculo.
+fn dono(o: &Objeto<'_>) -> Option<String> {
+    o.tags.iter().take_while(|t| t.0 != 100).filter(|t| t.0 == 330).last().map(|t| t.1.trim().to_uppercase())
+}
+
+/// Uma janela de verdade? A de número 1 é a própria folha na tela do AutoCAD; num layout que não é o ativo o número pode
+/// faltar, e ela se conhece por mostrar o papel no lugar dele.
+fn eh_janela(o: &Objeto<'_>) -> bool {
+    let igual = |a: i32, b: i32| o.numero(a).zip(o.numero(b)).is_some_and(|(a, b)| (a - b).abs() < 1e-6);
+    match o.numero(69) {
+        Some(n) if n >= 1.0 => n != 1.0,
+        _ => !(igual(10, 12) && igual(20, 22) && igual(41, 45)),
+    }
+}
+
+/// Os layouts do arquivo que dá para montar, na ordem das abas, e qual deles é o papel ativo (o dono do que é de papel em
+/// ENTITIES; o dos outros está no BLOCK `*Paper_Space0`, `1`… de cada um).
+fn montar_papeis(objs: &[Objeto<'_>]) -> (Vec<Papel>, Option<usize>) {
+    let unidade = objs.iter().find(|o| o.tipo == "SECTION" && o.primeiro(2) == Some("HEADER")).and_then(unidade_do_cabecalho);
+    let nosso = objs.iter().any(|o| o.tipo == "APPID" && o.primeiro(2).is_some_and(|n| n.trim() == FEATHERCAD));
+    let janelas: Vec<&Objeto<'_>> = objs.iter().filter(|o| o.tipo == "VIEWPORT" && eh_janela(o)).collect();
+    let mut layouts: Vec<&Objeto<'_>> = objs.iter().filter(|o| o.tipo == "LAYOUT").collect();
+    // O primeiro `71` da parte AcDbLayout é a ordem da aba.
+    layouts.sort_by_key(|o| o.tags.iter().skip_while(|t| !(t.0 == 100 && t.1.trim() == "AcDbLayout")).find(|t| t.0 == 71).and_then(|t| numero(t.1)).map_or(0, |n| n as i64));
+    let mut papeis: Vec<Papel> = Vec::new();
+    for o in layouts {
+        if let Some(p) = montar_layout(o, &janelas, unidade.unwrap_or(Unidade::Milimetro).em_milimetros(), nosso) {
+            if papeis.iter().all(|q| q.info.nome.to_lowercase() != p.info.nome.to_lowercase() && q.bloco != p.bloco) {
+                papeis.push(p);
+            }
+        }
+    }
+    let dos_outros: Vec<String> = objs.iter().filter(|o| o.tipo == "BLOCK" && o.primeiro(2).is_some_and(|n| n.trim().to_lowercase().strip_prefix("*paper_space").is_some_and(|n| !n.is_empty()))).filter_map(dono).collect();
+    let ativo = papeis.iter().position(|p| !dos_outros.contains(&p.bloco));
+    (papeis, ativo)
+}
+
+/// Monta o LAYOUT `o` com as `janelas` (as `VIEWPORT` do arquivo). `None` = nenhuma delas é dele ou dá para mostrar
+/// como é (menos num arquivo `nosso`: aí é um layout sem janelas), ou não se sabe onde fica a folha: aí tudo segue como num arquivo sem janelas.
+fn montar_layout(o: &Objeto<'_>, janelas: &[&Objeto<'_>], mm_da_unidade: f64, nosso: bool) -> Option<Papel> {
     let (impressao, do_layout) = o.tags.split_at(o.tags.iter().position(|(c, v)| *c == 100 && v.trim() == "AcDbLayout")?);
     let texto = |c: i32| do_layout.iter().find(|t| t.0 == c).map(|t| t.1.trim());
     let n = |tags: &[(i32, &str)], c: i32| tags.iter().find(|t| t.0 == c).and_then(|t| numero(t.1));
-    let (nome, bloco) = (decodificar_u(texto(1)?), texto(330)?);
-    if nome.is_empty() || nome.eq_ignore_ascii_case("modelo") {
+    let (nome, bloco) = (decodificar_u(texto(1)?).trim().to_string(), texto(330)?.to_uppercase());
+    if nome.is_empty() || nome.eq_ignore_ascii_case("modelo") || nome.eq_ignore_ascii_case("model") {
         return None;
     }
     // O papel (`44`/`45`) vem sempre em mm e sem o giro (`73`); as coordenadas, em polegadas ou mm (`72`).
@@ -1538,9 +1592,20 @@ fn montar_layout(o: &Objeto<'_>, janelas: &[&Objeto<'_>], mm_da_unidade: f64) ->
         return None;
     }
     let para_a_folha = Transf { a: mm, d: mm, e: -canto.x, f: -canto.y, ..Transf::IDENTIDADE };
-    let dona = |v: &Objeto<'_>| v.tags.iter().take_while(|t| t.0 != 100).filter(|t| t.0 == 330).last().is_some_and(|t| t.1.trim().eq_ignore_ascii_case(bloco));
-    let viewports: Vec<Viewport> = janelas.iter().filter(|v| dona(v)).filter_map(|v| janela(v, &para_a_folha, mm_da_unidade)).collect();
-    (!viewports.is_empty()).then(|| Papel { info: InfoLayout { nome, papel: nome_do_papel(largura, altura).into(), largura_mm: largura, altura_mm: altura, viewports, viewport_ativa: None }, para_a_folha })
+    let dele: Vec<&&Objeto<'_>> = janelas.iter().filter(|v| dono(v).is_some_and(|d| d == bloco)).collect();
+    let (mut viewports, mut automaticas) = (Vec::new(), Vec::new());
+    for v in &dele {
+        let Some(j) = janela(v, &para_a_folha, mm_da_unidade) else { continue };
+        if marca_nossa(v) {
+            automaticas.push(viewports.len());
+        }
+        viewports.push(j);
+    }
+    if viewports.is_empty() && !(nosso && dele.is_empty()) {
+        return None;
+    }
+    let viewport_ativa = (!viewports.is_empty()).then_some(1);
+    Some(Papel { info: InfoLayout { nome, papel: nome_do_papel(largura, altura).into(), largura_mm: largura, altura_mm: altura, viewports, viewport_ativa }, para_a_folha, bloco, automaticas })
 }
 
 /// Bandeiras (`90`) de uma `VIEWPORT` que a daqui não tem: perspectiva, recorte que não é o retângulo e janela desligada.
@@ -1569,20 +1634,25 @@ fn janela(o: &Objeto<'_>, para_a_folha: &Transf, mm_da_unidade: f64) -> Option<V
     Some(v)
 }
 
-/// O documento lido. Com um layout montado, o que é de papel vai para ele, já em milímetros da folha; a janela que não
-/// deu para mostrar conta como ignorada.
-fn montar_documento(l: &mut Leitura, atual: usize, blocos: Vec<Bloco>, mut entidades: Vec<NovaEntidade>, unidade: Option<Unidade>, (papel, janelas): (Option<Papel>, usize)) -> Documento {
-    if let Some(p) = &papel {
-        for e in entidades.iter_mut().filter(|e| e.espaco != Espaco::Modelo) {
-            e.geometria = transformar(&e.geometria, &p.para_a_folha);
-            e.espaco = Espaco::Layout(p.info.nome.clone());
-        }
-    }
+/// O documento lido, com os layouts montados; a janela que não deu para mostrar conta como ignorada.
+fn montar_documento(l: &mut Leitura, atual: usize, blocos: Vec<Bloco>, entidades: Vec<NovaEntidade>, unidade: Option<Unidade>, (mut papeis, janelas): (Vec<Papel>, usize)) -> Documento {
     let mut doc = Documento::de_partes_com_blocos(std::mem::take(&mut l.camadas.lista), atual, blocos, entidades).com_unidade(unidade);
     let mut montadas = 0;
-    if let Some(p) = papel {
-        doc.receber_layouts(vec![p.info], false);
-        montadas = doc.layouts()[0].viewports.len();
+    for p in &mut papeis {
+        for i in &p.automaticas {
+            let v = &mut p.info.viewports[*i];
+            let solta = Viewport { centro_modelo: Ponto::novo(0.0, 0.0), escala_modelo: 0.0, ..v.clone() };
+            let (centro, escala) = doc.enquadramento(&solta);
+            // Se o desenho ou a janela mudaram noutro programa, vale o que está lá.
+            let folga = 1e-6 * escala * v.largura_papel.max(v.altura_papel);
+            if (escala - v.escala_modelo).abs() < 1e-6 * escala && centro.distancia(v.centro_modelo) < folga {
+                *v = solta;
+            }
+        }
+    }
+    if !papeis.is_empty() {
+        doc.receber_layouts(papeis.into_iter().map(|p| p.info).collect(), false);
+        montadas = doc.layouts().iter().map(|l| l.viewports.len()).sum();
     }
     (montadas..janelas).for_each(|_| ignorar(&mut l.ignorados, "VIEWPORT"));
     doc
@@ -1613,8 +1683,11 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
     let mut ordem = Ordem::nova(&objs);
     let mut tabelas_de_ordem = 0;
     let mut grupos = 0;
-    let mut janelas: Vec<&Objeto<'_>> = Vec::new();
-    let mut papel: Option<Papel> = None;
+    let mut janelas = 0;
+    let (papeis, ativo) = montar_papeis(&objs);
+    // O papel ativo que não dá para montar, ao lado de outros montados: o que é dele não pode cair no de mesmo nome.
+    let sem_layout = (1..).map(|n| format!("Layout {n}")).find(|n| papeis.iter().all(|p| p.info.nome.to_lowercase() != n.to_lowercase())).unwrap_or_default();
+    let mut papel_do_bloco: Option<usize> = None;
     let mut i = 0;
     while i < objs.len() {
         let o = &objs[i];
@@ -1634,6 +1707,7 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
                 secao = "";
                 em_bloco = None;
             }
+            "LAYER" if secao == "TABLES" && o.primeiro(2) == Some(CAMADA_DAS_JANELAS) && marca_nossa(o) => {}
             "LAYER" if secao == "TABLES" => {
                 l.camadas.da_tabela(o);
                 let trocado = l.perdas.tipo_de_linha(o.primeiro(6));
@@ -1654,9 +1728,8 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
                 l.perdas.contar("aviso.grupoIgnorado", !inteiro);
             }
             "LAYOUT" if secao == "OBJECTS" => {
-                let montado = montar_layout(o, &janelas, unidade.unwrap_or(Unidade::Milimetro).em_milimetros());
-                l.perdas.do_layout(o, montado.is_some());
-                papel = papel.or(montado);
+                let bloco = o.tags.iter().skip_while(|t| !(t.0 == 100 && t.1.trim() == "AcDbLayout")).find(|t| t.0 == 330).map(|t| t.1.trim().to_uppercase());
+                l.perdas.do_layout(o, papeis.iter().any(|p| Some(&p.bloco) == bloco.as_ref()));
             }
             "SORTENTSTABLE" if secao == "OBJECTS" => tabelas_de_ordem += 1,
             t if secao == "OBJECTS" => l.perdas.definicao(t, !OBJETOS_DE_FABRICA.contains(&t)),
@@ -1664,6 +1737,7 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
             "BLOCK" if secao == "BLOCKS" => {
                 let nome = decodificar_u(o.primeiro(2).unwrap_or(""));
                 em_bloco = Some(!bloco_de_espaco(&nome));
+                papel_do_bloco = dono(o).and_then(|d| papeis.iter().position(|p| p.bloco == d)).filter(|_| em_bloco == Some(false));
                 if em_bloco == Some(true) {
                     if o.numero(70).is_some_and(|f| (f as i32) & 4 != 0) {
                         ignorar(&mut l.ignorados, "XREF");
@@ -1676,16 +1750,34 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
             t if secao == "BLOCKS" && !FILHAS.contains(&t) => {
                 if em_bloco == Some(true) {
                     i += entidade_do_bloco(&objs, i - 1, &mut l, &mut blocos, &mut ordem);
+                } else if let Some(p) = papel_do_bloco {
+                    if t == "VIEWPORT" {
+                        janelas += usize::from(eh_janela(o));
+                        continue;
+                    }
+                    let antes = entidades.len();
+                    i += entidade(&objs, i - 1, &mut l, &mut entidades, false);
+                    entidades[antes..].iter_mut().for_each(|e| papeis[p].receber(e));
+                    ordem.anotar(0, o, entidades.len());
+                    if let (true, Some(h)) = (com_grupos, o.primeiro(5)) {
+                        por_handle.insert(h.trim().to_uppercase(), antes..entidades.len());
+                    }
                 } else if em_bloco == Some(false) {
-                    // Espaço de papel que não é o ativo (`*Paper_Space0`…): o desenho dele fica de fora, com aviso.
+                    // Espaço de papel que não é o ativo e não deu para montar: o desenho dele fica de fora, com aviso.
                     l.ignorados.papel += 1;
                 }
             }
-            // A de número 1 é a própria folha na tela do AutoCAD, não uma janela.
-            "VIEWPORT" if secao == "ENTITIES" => janelas.extend((o.numero(69) != Some(1.0)).then_some(o)),
+            "VIEWPORT" if secao == "ENTITIES" => janelas += usize::from(eh_janela(o)),
             t if secao == "ENTITIES" && !FILHAS.contains(&t) => {
                 let antes = entidades.len();
                 i += entidade(objs.as_slice(), i - 1, &mut l, &mut entidades, false);
+                for e in entidades[antes..].iter_mut().filter(|e| e.espaco != Espaco::Modelo) {
+                    match ativo {
+                        Some(p) => papeis[p].receber(e),
+                        None if !papeis.is_empty() => e.espaco = Espaco::Layout(sem_layout.clone()),
+                        None => {}
+                    }
+                }
                 ordem.anotar(0, o, entidades.len());
                 if let (true, Some(h)) = (com_grupos, o.primeiro(5)) {
                     por_handle.insert(h.trim().to_uppercase(), antes..entidades.len());
@@ -1696,7 +1788,7 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
     }
     let atual = camada_atual.and_then(|c| l.camadas.por_nome.get(&c)).or_else(|| l.camadas.por_nome.get("0")).copied().unwrap_or(0);
     ordem.aplicar(&mut blocos, &mut entidades, &mut l.perdas, tabelas_de_ordem);
-    let doc = montar_documento(&mut l, atual, blocos, entidades, unidade, (papel, janelas.len()));
+    let doc = montar_documento(&mut l, atual, blocos, entidades, unidade, (papeis, janelas));
     let mut avisos = avisos(&l.ignorados, &l.ignorados_de_blocos);
     avisos.extend(l.perdas.avisos());
     Ok(Aberto { doc, avisos, versao_dxf: versao })

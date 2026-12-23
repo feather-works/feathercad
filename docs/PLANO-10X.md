@@ -82,7 +82,7 @@ sem entender o objeto. É o que faz "ler todos os DXF" ser verdade.
 
 **Teste de aceite:** o corpus de 46 amostras do ezdxf e de terceiros abre, **regrava e relê com o mesmo número de objetos** ✅ 22/12, com as
 mesmas propriedades), e o `ezdxf.audit()` não acusa erro no que gravamos (✅ 22/12, também no ODA File Converter). O gravador é R2004
-(`docs/DXF-REFERENCIA.md`, seção 7). Falta conferir no AutoCAD e ligar os layouts.
+(`docs/DXF-REFERENCIA.md`, seção 7). Os layouts vão desde 23/12/2026. Falta conferir no AutoCAD.
 
 **DWG** (adiado): quando voltar ao assunto, ver `acadrust` (pureza em Rust, licença, cobertura) como crate à parte `feathercad-dwg`. Não entra antes
 de o DXF fechar.

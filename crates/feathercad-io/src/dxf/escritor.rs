@@ -390,8 +390,8 @@ pub fn gravar(doc: &Documento) -> (Vec<u8>, Vec<Mensagem>) {
     (s.into_bytes(), avisos(doc, &c))
 }
 
-/// Quantos layouts de papel o DXF não guarda: ele volta com os de fábrica e tudo que é de papel no primeiro.
-pub(super) fn papeis_fora(doc: &Documento) -> usize {
+/// Quantos layouts de papel o R12 não guarda: ele volta com os de fábrica e tudo que é de papel no primeiro.
+fn papeis_fora(doc: &Documento) -> usize {
     let fabrica = Documento::default();
     let layouts = doc.layouts().iter().filter(|l| !fabrica.layouts().contains(l)).count();
     let em_outro_papel = doc.entidades().iter().any(|e| matches!(&e.espaco, Espaco::Layout(n) if *n != fabrica.layouts()[0].nome));

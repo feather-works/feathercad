@@ -7,13 +7,14 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek, SeekFrom};
 
-use feathercad_core::documento::{Camada, Documento, Espaco, Geometria, LinhaDePadrao, NovaEntidade, Propriedades, TipoLinha};
+use feathercad_core::documento::{Camada, Documento, Espaco, Geometria, InfoLayout, LinhaDePadrao, NovaEntidade, Propriedades, TipoLinha, Unidade};
+use feathercad_core::folha::papel_mm;
 use feathercad_core::geom::{Ponto, Vertice};
 use feathercad_core::quadro::lacos_da_hachura;
 use feathercad_core::sessao::Mensagem;
 
-use super::escritor::{alinhamento, papeis_fora, ponto3, ponto3d, tag, tracos_do_tipo_de_linha};
-use super::{codificar_texto, codificar_u};
+use super::escritor::{alinhamento, ponto3, ponto3d, tag, tracos_do_tipo_de_linha};
+use super::{codificar_texto, codificar_u, CAMADA_DAS_JANELAS, FEATHERCAD};
 use crate::aci::{aci_para_rgb, rgb_para_aci};
 
 type Handle = u64;
@@ -70,6 +71,13 @@ struct Imagem<'a> {
     reatores: Vec<(Handle, Handle)>,
 }
 
+/// Um layout do desenho no arquivo: o BLOCK_RECORD do espaço, o LAYOUT e a `VIEWPORT` que é a própria folha.
+struct PapelGravado {
+    bloco: Handle,
+    layout: Handle,
+    folha: Handle,
+}
+
 struct Grupo {
     handle: Handle,
     membros: Vec<Handle>,
@@ -102,7 +110,9 @@ struct Escritor<'a> {
     /// Cor → índice ACI mais próximo (achar varre a tabela toda; um desenho usa poucas cores).
     cores: HashMap<u32, u16>,
     /// Por número e espaço: um GROUP não pode ter objetos do modelo e do papel.
-    grupos: BTreeMap<(u32, bool), Grupo>,
+    grupos: BTreeMap<(u32, Handle), Grupo>,
+    /// Vazio: o papel é o de fábrica, e vai só o layout obrigatório. O primeiro é o papel ativo.
+    papeis: Vec<PapelGravado>,
     imagens: Vec<Imagem<'a>>,
     com_mascara: bool,
     contas: Contas,
@@ -117,13 +127,21 @@ impl<'a> Escritor<'a> {
             camadas: doc.camadas().iter().map(|c| codificar_u(&c.nome)).collect(),
             cores: HashMap::new(),
             grupos: BTreeMap::new(),
+            papeis: Vec::new(),
             imagens: Vec::new(),
             com_mascara: doc.blocos_com_mascara().is_some(),
             contas: Contas::default(),
         };
+        if !doc.papel_de_fabrica() {
+            for i in 0..doc.layouts().len() {
+                let (bloco, layout) = if i == 0 { (PAPEL, LAYOUT_PAPEL) } else { (e.handle(), e.handle()) };
+                let folha = e.handle();
+                e.papeis.push(PapelGravado { bloco, layout, folha });
+            }
+        }
         for n in doc.entidades() {
             if let Some(g) = n.props.grupo {
-                let chave = (g, no_papel(&n.espaco));
+                let chave = (g, e.espaco(&n.espaco));
                 if !e.grupos.contains_key(&chave) {
                     let handle = e.handle();
                     e.grupos.insert(chave, Grupo { handle, membros: Vec::new() });
@@ -131,6 +149,14 @@ impl<'a> Escritor<'a> {
             }
         }
         e
+    }
+
+    /// O BLOCK_RECORD do espaço de uma entidade (um layout que não existe vale o papel ativo).
+    fn espaco(&self, e: &Espaco) -> Handle {
+        match e {
+            Espaco::Modelo => MODELO,
+            Espaco::Layout(nome) => self.doc.layouts().iter().position(|l| l.nome == *nome).and_then(|i| self.papeis.get(i)).map_or(PAPEL, |p| p.bloco),
+        }
     }
 
     fn handle(&mut self) -> Handle {
@@ -218,8 +244,9 @@ impl<'a> Escritor<'a> {
         self.tag(0, "ENDTAB");
         self.tabela("UCS", T_UCS, 0);
         self.tag(0, "ENDTAB");
-        self.tabela("APPID", T_APPID, 2);
-        for nome in ["ACAD", "AcCmTransparency"] {
+        let nossos = if self.papeis.is_empty() { None } else { Some(FEATHERCAD) };
+        self.tabela("APPID", T_APPID, 2 + usize::from(nossos.is_some()));
+        for nome in ["ACAD", "AcCmTransparency"].into_iter().chain(nossos) {
             let h = self.handle();
             self.registro("APPID", h, T_APPID, "AcDbRegAppTableRecord", nome);
             self.tag(70, 0);
@@ -229,8 +256,9 @@ impl<'a> Escritor<'a> {
         let h = self.handle();
         self.registro("DIMSTYLE", h, T_DIMSTYLE, "AcDbDimStyleTableRecord", "Standard");
         self.tags(&[(70, "0"), (0, "ENDTAB")]);
-        self.tabela("BLOCK_RECORD", T_BLOCK_RECORD, 2 + self.doc.blocos().len());
-        for (nome, h, layout) in [("*Model_Space", MODELO, LAYOUT_MODELO), ("*Paper_Space", PAPEL, LAYOUT_PAPEL)] {
+        let outros: Vec<(String, Handle, Handle)> = self.papeis.iter().enumerate().skip(1).map(|(i, p)| (nome_do_espaco(i), p.bloco, p.layout)).collect();
+        self.tabela("BLOCK_RECORD", T_BLOCK_RECORD, 2 + outros.len() + self.doc.blocos().len());
+        for (nome, h, layout) in [("*Model_Space", MODELO, LAYOUT_MODELO), ("*Paper_Space", PAPEL, LAYOUT_PAPEL)].into_iter().chain(outros.iter().map(|(n, b, l)| (n.as_str(), *b, *l))) {
             self.registro("BLOCK_RECORD", h, T_BLOCK_RECORD, "AcDbBlockTableRecord", nome);
             self.ponteiro(340, layout);
         }
@@ -282,7 +310,8 @@ impl<'a> Escritor<'a> {
     fn tabela_de_camadas(&mut self) {
         // O DXF exige a camada `0`.
         let zero = (!self.doc.camadas().iter().any(|c| c.nome == "0")).then(|| Camada::nova("0", 0xFF_FF_FF));
-        self.tabela("LAYER", T_LAYER, self.doc.camadas().len() + usize::from(zero.is_some()));
+        let das_janelas = !self.papeis.is_empty();
+        self.tabela("LAYER", T_LAYER, self.doc.camadas().len() + usize::from(zero.is_some()) + usize::from(das_janelas));
         for c in self.doc.camadas().iter().chain(&zero) {
             let h = self.handle();
             self.registro("LAYER", h, T_LAYER, "AcDbLayerTableRecord", &codificar_u(&c.nome));
@@ -304,6 +333,14 @@ impl<'a> Escritor<'a> {
                 self.tag(1071, 0x0200_0000 | alfa);
             }
         }
+        if das_janelas {
+            // Sem plotar, como aqui: a moldura da janela é só da tela. O leitor daqui reconhece a marca e não a traz.
+            let h = self.handle();
+            self.registro("LAYER", h, T_LAYER, "AcDbLayerTableRecord", CAMADA_DAS_JANELAS);
+            self.tags(&[(70, "0"), (62, "8"), (6, "Continuous"), (290, "0"), (370, "-3")]);
+            self.ponteiro(390, ESTILO_NORMAL);
+            self.tags(&[(1001, FEATHERCAD), (1070, "1")]);
+        }
         self.tag(0, "ENDTAB");
     }
 
@@ -314,6 +351,13 @@ impl<'a> Escritor<'a> {
         // O conteúdo do modelo e do papel ativo vai em ENTITIES: aqui os dois ficam vazios.
         self.bloco("*Model_Space", MODELO, ZERO, &[]);
         self.bloco("*Paper_Space", PAPEL, ZERO, &[]);
+        for i in 1..self.papeis.len() {
+            let dono = self.papeis[i].bloco;
+            self.abrir_bloco(&nome_do_espaco(i), dono, ZERO);
+            self.janelas(i);
+            self.entidades_do_espaco(|e| e == dono);
+            self.fechar_bloco(dono);
+        }
         let doc = self.doc;
         for (i, b) in doc.blocos().iter().enumerate() {
             self.bloco(&codificar_u(&b.nome), PRIMEIRO_BLOCO + i as Handle, b.base, &b.entidades);
@@ -322,17 +366,25 @@ impl<'a> Escritor<'a> {
     }
 
     fn bloco(&mut self, nome: &str, dono: Handle, base: Ponto, dentro: &'a [NovaEntidade]) {
-        let h = self.handle();
-        self.objeto("BLOCK", h, dono);
-        self.tags(&[(100, "AcDbEntity"), (8, "0"), (100, "AcDbBlockBegin"), (2, nome)]);
-        // 1 = anônimo (`*D1`, `*U2`…).
-        self.tag(70, i32::from(nome.starts_with('*') && dono != MODELO && dono != PAPEL));
-        ponto3d(&mut self.s, 10, base);
-        self.tags(&[(3, nome), (1, "")]);
+        self.abrir_bloco(nome, dono, base);
         for n in dentro {
             self.contas.grupos_em_bloco += usize::from(n.props.grupo.is_some());
             self.entidade(&Peca { camada: n.camada, cor: n.cor, props: &n.props, dono, papel: false }, &n.geometria, None);
         }
+        self.fechar_bloco(dono);
+    }
+
+    fn abrir_bloco(&mut self, nome: &str, dono: Handle, base: Ponto) {
+        let h = self.handle();
+        self.objeto("BLOCK", h, dono);
+        self.tags(&[(100, "AcDbEntity"), (8, "0"), (100, "AcDbBlockBegin"), (2, nome)]);
+        // 1 = anônimo (`*D1`, `*U2`…).
+        self.tag(70, i32::from(nome.starts_with('*') && dono != MODELO && dono != PAPEL && self.papeis.iter().all(|p| p.bloco != dono)));
+        ponto3d(&mut self.s, 10, base);
+        self.tags(&[(3, nome), (1, "")]);
+    }
+
+    fn fechar_bloco(&mut self, dono: Handle) {
         let h = self.handle();
         self.objeto("ENDBLK", h, dono);
         self.tags(&[(100, "AcDbEntity"), (8, "0"), (100, "AcDbBlockEnd")]);
@@ -340,17 +392,60 @@ impl<'a> Escritor<'a> {
 
     fn entidades(&mut self) {
         self.tags(&[(0, "SECTION"), (2, "ENTITIES")]);
-        let doc = self.doc;
-        for e in doc.entidades() {
-            let papel = no_papel(&e.espaco);
-            let grupo = e.props.grupo.map(|g| (g, papel));
-            self.entidade(&Peca { camada: e.camada, cor: e.cor, props: &e.props, dono: if papel { PAPEL } else { MODELO }, papel }, &e.geometria, grupo);
-        }
+        self.janelas(0);
+        self.entidades_do_espaco(|e| e == MODELO || e == PAPEL);
         self.tag(0, "ENDSEC");
     }
 
+    fn entidades_do_espaco(&mut self, entra: impl Fn(Handle) -> bool) {
+        let doc = self.doc;
+        for e in doc.entidades() {
+            let dono = self.espaco(&e.espaco);
+            if entra(dono) {
+                self.entidade(&Peca { camada: e.camada, cor: e.cor, props: &e.props, dono, papel: dono != MODELO }, &e.geometria, e.props.grupo.map(|g| (g, dono)));
+            }
+        }
+    }
+
+    /// As `VIEWPORT` do layout `i`: a de número 1, que é a própria folha (sem ela o AutoCAD toma a primeira janela como
+    /// folha), e as janelas dele.
+    fn janelas(&mut self, i: usize) {
+        let doc = self.doc;
+        let (Some(l), Some(&PapelGravado { bloco, folha, .. })) = (doc.layouts().get(i), self.papeis.get(i)) else { return };
+        let meio = Ponto::novo(l.largura_mm / 2.0, l.altura_mm / 2.0);
+        self.janela(folha, bloco, 1, (meio, l.largura_mm * 1.1, l.altura_mm * 1.1), (meio, l.altura_mm * 1.1), false);
+        for (n, v) in l.viewports.iter().enumerate() {
+            let (centro, denominador) = doc.enquadramento(v);
+            let mm = doc.unidade().unwrap_or(Unidade::Milimetro).em_milimetros();
+            let h = self.handle();
+            self.janela(h, bloco, n + 2, (v.centro_papel, v.largura_papel, v.altura_papel), (centro, v.altura_papel * denominador / mm), v.bloqueada);
+            if v.automatica() {
+                // O DXF só tem escala fixa: a marca diz ao leitor daqui que esta segue o desenho.
+                self.tags(&[(1001, FEATHERCAD), (1070, "1")]);
+            }
+        }
+    }
+
+    fn janela(&mut self, handle: Handle, dono: Handle, numero: usize, (centro, largura, altura): (Ponto, f64, f64), (visto, altura_vista): (Ponto, f64), travada: bool) {
+        self.objeto("VIEWPORT", handle, dono);
+        self.tags(&[(100, "AcDbEntity"), (67, "1"), (8, CAMADA_DAS_JANELAS), (100, "AcDbViewport")]);
+        ponto3d(&mut self.s, 10, Ponto::novo(centro.x, centro.y));
+        self.tag(40, largura);
+        self.tag(41, altura);
+        self.tag(68, numero);
+        self.tag(69, numero);
+        self.tag(12, visto.x);
+        self.tag(22, visto.y);
+        self.tags(&[(13, "0"), (23, "0"), (14, "10"), (24, "10"), (15, "10"), (25, "10"), (16, "0"), (26, "0"), (36, "1"), (17, "0"), (27, "0"), (37, "0"), (42, "50"), (43, "0"), (44, "0")]);
+        self.tag(45, altura_vista);
+        self.tags(&[(50, "0"), (51, "0"), (72, "1000")]);
+        // 0x8060: ligada, com o ícone do UCS; 0x4000: escala travada.
+        self.tag(90, 0x8060 + if travada { 0x4000 } else { 0 });
+        self.tags(&[(1, ""), (281, "0"), (71, "1"), (74, "0"), (110, "0"), (120, "0"), (130, "0"), (111, "1"), (121, "0"), (131, "0"), (112, "0"), (122, "1"), (132, "0"), (79, "0"), (146, "0")]);
+    }
+
     /// O começo comum de toda entidade. Devolve o handle dela.
-    fn cabeca(&mut self, p: &Peca, tipo: &str, grupo: Option<(u32, bool)>) -> Handle {
+    fn cabeca(&mut self, p: &Peca, tipo: &str, grupo: Option<(u32, Handle)>) -> Handle {
         let h = self.handle();
         self.tag(0, tipo);
         self.ponteiro(5, h);
@@ -377,7 +472,7 @@ impl<'a> Escritor<'a> {
         h
     }
 
-    fn entidade(&mut self, p: &Peca, g: &'a Geometria, grupo: Option<(u32, bool)>) {
+    fn entidade(&mut self, p: &Peca, g: &'a Geometria, grupo: Option<(u32, Handle)>) {
         match g {
             Geometria::Linha { a, b } => {
                 self.cabeca(p, "LINE", grupo);
@@ -454,7 +549,7 @@ impl<'a> Escritor<'a> {
     }
 
     /// Plana (todo Z igual) é `LWPOLYLINE`, com o Z na elevação; senão, `POLYLINE` 3D.
-    fn polilinha(&mut self, p: &Peca, vertices: &[Vertice], fechada: bool, grupo: Option<(u32, bool)>) {
+    fn polilinha(&mut self, p: &Peca, vertices: &[Vertice], fechada: bool, grupo: Option<(u32, Handle)>) {
         let z = vertices.first().map_or(0.0, |v| v.p.z);
         if vertices.iter().all(|v| v.p.z == z) {
             self.cabeca(p, "LWPOLYLINE", grupo);
@@ -496,7 +591,7 @@ impl<'a> Escritor<'a> {
         }
     }
 
-    fn hachura(&mut self, p: &Peca, contornos: &[Vec<Vertice>], padrao: &[LinhaDePadrao], nome: &str, grupo: Option<(u32, bool)>) {
+    fn hachura(&mut self, p: &Peca, contornos: &[Vec<Vertice>], padrao: &[LinhaDePadrao], nome: &str, grupo: Option<(u32, Handle)>) {
         // Sem nome = veio de um `SOLID` (o leitor o lê como hachura cheia): volta a ser um.
         if let ([laco], true) = (contornos, padrao.is_empty() && nome.is_empty()) {
             if matches!(laco.len(), 3 | 4) && laco.iter().all(|v| v.bulge == 0.0) {
@@ -549,7 +644,7 @@ impl<'a> Escritor<'a> {
 
     /// Um `WIPEOUT`: uma imagem de um pixel do tamanho da caixa do contorno, recortada por ele (Y para baixo, a partir do centro
     /// do pixel).
-    fn mascara(&mut self, p: &Peca, contornos: &[Vec<Vertice>], grupo: Option<(u32, bool)>) {
+    fn mascara(&mut self, p: &Peca, contornos: &[Vec<Vertice>], grupo: Option<(u32, Handle)>) {
         let caixa = |pts: &mut dyn Iterator<Item = Ponto>| pts.fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |c, q| (c.0.min(q.x), c.1.min(q.y), c.2.max(q.x), c.3.max(q.y)));
         let (x0, y0, x1, y1) = caixa(&mut contornos.iter().flatten().map(|v| v.p));
         let lacos = lacos_da_hachura(contornos, ((x1 - x0).max(y1 - y0) / 2000.0).max(1e-9));
@@ -574,7 +669,7 @@ impl<'a> Escritor<'a> {
         }
     }
 
-    fn imagem(&mut self, p: &Peca, [origem, u, v]: [Ponto; 3], arquivo: &'a str, grupo: Option<(u32, bool)>) {
+    fn imagem(&mut self, p: &Peca, [origem, u, v]: [Ponto; 3], arquivo: &'a str, grupo: Option<(u32, Handle)>) {
         let i = self.imagens.iter().position(|i| i.arquivo == arquivo).unwrap_or_else(|| {
             let pixels = tamanho_em_pixels(arquivo).unwrap_or_else(|| {
                 self.contas.imagens_sem_arquivo += 1;
@@ -662,24 +757,31 @@ impl<'a> Escritor<'a> {
         }
     }
 
-    /// Os layouts obrigatórios: `Model` e um de papel, onde cai tudo o que é de papel.
-    /// Ponto de ligação dos layouts do desenho: um `layout` por `InfoLayout`, cada um com o seu BLOCK_RECORD
-    /// (`*Paper_Space`, `*Paper_Space0`…), as VIEWPORT dele e, em `Peca::dono`, o BLOCK_RECORD do espaço da entidade.
-    /// Aí `papeis_fora` deixa de avisar.
+    /// `Model` e um LAYOUT por layout do desenho. Com o papel de fábrica, só o obrigatório, sem janelas.
     fn layouts(&mut self) {
         let fabrica = Documento::default();
-        let papel = &fabrica.layouts()[0];
-        self.dicionario(D_LAYOUTS, RAIZ, &[("Model", LAYOUT_MODELO), (&papel.nome, LAYOUT_PAPEL)]);
-        for (i, (nome, handle, dono)) in [("Model", LAYOUT_MODELO, MODELO), (papel.nome.as_str(), LAYOUT_PAPEL, PAPEL)].into_iter().enumerate() {
-            self.layout(nome, i, handle, dono, (papel.largura_mm, papel.altura_mm));
+        let doc = self.doc;
+        let infos = if self.papeis.is_empty() { &fabrica.layouts()[..1] } else { doc.layouts() };
+        let handles: Vec<(Handle, Handle, Option<Handle>)> = if self.papeis.is_empty() { vec![(LAYOUT_PAPEL, PAPEL, None)] } else { self.papeis.iter().map(|p| (p.layout, p.bloco, Some(p.folha))).collect() };
+        let nomes: Vec<String> = infos.iter().map(|l| codificar_u(&l.nome)).collect();
+        let itens: Vec<(&str, Handle)> = std::iter::once(("Model", LAYOUT_MODELO)).chain(nomes.iter().map(String::as_str).zip(handles.iter().map(|h| h.0))).collect();
+        self.dicionario(D_LAYOUTS, RAIZ, &itens);
+        self.layout("Model", 0, LAYOUT_MODELO, MODELO, &infos[0]);
+        for (i, (l, (handle, bloco, folha))) in infos.iter().zip(&handles).enumerate() {
+            self.layout(&nomes[i], i + 1, *handle, *bloco, l);
+            if let Some(f) = folha {
+                self.ponteiro(331, *f);
+            }
         }
     }
 
     /// Um LAYOUT: as opções de impressão (sem impressora) e o espaço (`bloco`, um BLOCK_RECORD) que ele mostra.
-    fn layout(&mut self, nome: &str, ordem: usize, handle: Handle, bloco: Handle, (largura, altura): (f64, f64)) {
+    fn layout(&mut self, nome: &str, ordem: usize, handle: Handle, bloco: Handle, info: &InfoLayout) {
+        let (largura, altura) = (info.largura_mm, info.altura_mm);
+        let padrao = if papel_mm(&info.papel).is_some() { "ISO_" } else { "" };
         self.objeto("LAYOUT", handle, D_LAYOUTS);
         self.tags(&[(100, "AcDbPlotSettings"), (1, ""), (2, "none_device")]);
-        self.tag(4, format_args!("ISO_A4_({largura:.2}_x_{altura:.2}_MM)"));
+        self.tag(4, format_args!("{padrao}{}_({largura:.2}_x_{altura:.2}_MM)", codificar_u(&info.papel)));
         self.tags(&[(6, ""), (40, "0"), (41, "0"), (42, "0"), (43, "0")]);
         self.tag(44, largura);
         self.tag(45, altura);
@@ -687,7 +789,7 @@ impl<'a> Escritor<'a> {
         // 1024 = é o do modelo.
         self.tag(70, if ordem == 0 { 1024 } else { 0 });
         self.tags(&[(72, "1"), (73, "0"), (74, "5"), (7, ""), (75, "16"), (147, "1"), (148, "0"), (149, "0"), (100, "AcDbLayout")]);
-        self.tag(1, codificar_u(nome));
+        self.tag(1, nome);
         self.tag(70, 1);
         self.tag(71, ordem);
         self.tags(&[(10, "0"), (20, "0")]);
@@ -757,7 +859,6 @@ impl<'a> Escritor<'a> {
     fn avisos(&self) -> Vec<Mensagem> {
         [
             ("aviso.imagemSemArquivo", self.contas.imagens_sem_arquivo),
-            ("aviso.layoutNaoGravado", papeis_fora(self.doc)),
             ("aviso.grupoNaoGravado", self.contas.grupos_em_bloco),
             ("aviso.espessuraAproximada", self.contas.espessuras_trocadas),
             ("aviso.arco3dNaoGravado", self.contas.arcos_3d),
@@ -769,8 +870,9 @@ impl<'a> Escritor<'a> {
     }
 }
 
-fn no_papel(e: &Espaco) -> bool {
-    matches!(e, Espaco::Layout(_))
+/// O nome do espaço do layout `i`: o ativo é `*Paper_Space`; os outros, `*Paper_Space0`, `*Paper_Space1`…
+fn nome_do_espaco(i: usize) -> String {
+    if i == 0 { "*Paper_Space".into() } else { format!("*Paper_Space{}", i - 1) }
 }
 
 /// Largura e altura de um PNG, JPEG, BMP ou GIF, lidas do começo do arquivo. O CAD que abrir o DXF confere com o arquivo.
