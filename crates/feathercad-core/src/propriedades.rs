@@ -53,6 +53,8 @@ pub struct Resumo {
     pub tamanho_geral: Campo<String>,
     pub rotacao: Campo<String>,
     pub conteudo: Campo<String>,
+    /// Só os textos: a largura da letra em relação à da fonte (`1`, `0.8`…).
+    pub largura_texto: Campo<String>,
 }
 
 pub const POR_CAMADA: &str = "porcamada";
@@ -165,6 +167,10 @@ fn conteudo(e: &crate::documento::Entidade) -> Option<String> {
     }
 }
 
+fn largura_texto(e: &crate::documento::Entidade) -> Option<String> {
+    matches!(e.geometria, crate::documento::Geometria::Texto { .. }).then(|| num_fmt(f64::from(e.props.largura_texto.unwrap_or(1.0))))
+}
+
 /// O resumo dos objetos `ids` (os que ainda existem).
 pub fn resumo(doc: &Documento, ids: &BTreeSet<Id>) -> Resumo {
     let ents: Vec<_> = ids.iter().filter_map(|id| doc.entidade(*id)).collect();
@@ -186,6 +192,7 @@ pub fn resumo(doc: &Documento, ids: &BTreeSet<Id>) -> Resumo {
         tamanho_geral: resumir(ents.iter().copied().filter_map(tamanho_geral)),
         rotacao: resumir(ents.iter().copied().filter_map(rotacao)),
         conteudo: resumir(ents.iter().copied().filter_map(conteudo)),
+        largura_texto: resumir(ents.iter().copied().filter_map(largura_texto)),
     }
 }
 
@@ -206,6 +213,7 @@ pub enum QualCampo {
     TamanhoGeral,
     Rotacao,
     Conteudo,
+    LarguraTexto,
 }
 
 fn alterar_posicao_x(g: &crate::documento::Geometria, v: &str) -> Result<Option<crate::documento::Geometria>, &'static str> {
@@ -495,6 +503,11 @@ pub fn definir(doc: &Documento, ids: &BTreeSet<Id>, campo: QualCampo, valor: &st
             p.espessura = if v.eq_ignore_ascii_case(POR_CAMADA) { None } else { Some(v.replace(',', ".").parse::<f32>().ok().filter(|e| (0.0..=2.11).contains(e)).ok_or("propriedades.espessuraInvalida")?) };
             Ok(())
         }),
+        QualCampo::LarguraTexto => Novo::Props(|p, v| {
+            let l = v.replace(',', ".").parse::<f32>().ok().filter(|l| (0.01..=100.0).contains(l)).ok_or("propriedades.larguraInvalida")?;
+            p.largura_texto = (l != 1.0).then_some(l);
+            Ok(())
+        }),
         QualCampo::PosicaoX => Novo::Geometria(alterar_posicao_x),
         QualCampo::PosicaoY => Novo::Geometria(alterar_posicao_y),
         QualCampo::TamanhoGeral => Novo::Geometria(alterar_tamanho_geral),
@@ -507,6 +520,9 @@ pub fn definir(doc: &Documento, ids: &BTreeSet<Id>, campo: QualCampo, valor: &st
     };
     let mut ms = Vec::new();
     for e in ids.iter().filter_map(|id| doc.entidade(*id)).filter(|e| !doc.bloqueada(e)) {
+        if campo == QualCampo::LarguraTexto && !matches!(e.geometria, crate::documento::Geometria::Texto { .. }) {
+            continue;
+        }
         match &novo {
             Novo::Camada(c) => ms.push(Mudanca::Alterar { id: e.id, camada: Some(*c), cor: None, props: None }),
             Novo::Cor(c) => ms.push(Mudanca::Alterar { id: e.id, camada: None, cor: Some(*c), props: None }),
@@ -594,6 +610,19 @@ mod testes {
         d.aplicar_mudancas(definir(&d, &ids, QualCampo::Rotacao, "45°").unwrap());
         let r = resumo(&d, &ids);
         assert_eq!(r.rotacao, Campo::Igual("45.0°".into()));
+
+        // A largura da letra: só nos textos da seleção, e 1 volta ao padrão
+        let linha = d.adicionar_linha(Ponto::novo(0.0, 0.0), Ponto::novo(1.0, 0.0));
+        let com_linha = BTreeSet::from([txt_id, linha]);
+        assert_eq!(resumo(&d, &com_linha).largura_texto, Campo::Igual("1".into()));
+        d.aplicar_mudancas(definir(&d, &com_linha, QualCampo::LarguraTexto, "0,8").unwrap());
+        assert_eq!(resumo(&d, &com_linha).largura_texto, Campo::Igual("0.8".into()));
+        assert_eq!((d.entidade(txt_id).unwrap().props.largura_texto, d.entidade(linha).unwrap().props.largura_texto), (Some(0.8), None));
+        for ruim in ["0", "-1", "abc", "NaN"] {
+            assert_eq!(definir(&d, &ids, QualCampo::LarguraTexto, ruim), Err("propriedades.larguraInvalida"));
+        }
+        d.aplicar_mudancas(definir(&d, &ids, QualCampo::LarguraTexto, "1").unwrap());
+        assert_eq!(d.entidade(txt_id).unwrap().props.largura_texto, None);
 
         // Testar alteração de posição X e Y
         d.aplicar_mudancas(definir(&d, &ids, QualCampo::PosicaoX, "100.0").unwrap());

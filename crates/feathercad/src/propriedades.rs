@@ -16,7 +16,7 @@ use crate::idioma::{t, tv};
 const POR_CAMADA: &str = "porcamada";
 const NOMES_DAS_CORES: [&str; 7] = ["vermelho", "amarelo", "verde", "ciano", "azul", "magenta", "branco"];
 /// Os campos de texto editáveis: (nome no motor, chave do rótulo).
-const GEOMETRIA: [(&str, &str); 9] = [
+const GEOMETRIA: [(&str, &str); 10] = [
     ("posicao_x", "posicaoX"),
     ("posicao_y", "posicaoY"),
     ("comprimento", "comprimento"),
@@ -26,6 +26,7 @@ const GEOMETRIA: [(&str, &str); 9] = [
     ("tamanho_geral", "tamanhoGeral"),
     ("rotacao", "rotacao"),
     ("conteudo", "conteudo"),
+    ("largura_texto", "larguraTexto"),
 ];
 
 /// Um campo do resumo: sem objetos, o mesmo em todos, ou variado.

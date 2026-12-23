@@ -979,6 +979,7 @@
     "tamanhoGeral": "Tamanho geral",
     "rotacao": "Rotação",
     "conteudo": "Conteúdo",
+    "larguraTexto": "Largura da letra",
     "porCamada": "PorCamada",
     "variado": "*VARIADO*",
     "fechar": "Fechar",
@@ -987,6 +988,7 @@
     "tipoInvalido": "Tipo de linha inválido.",
     "espessuraInvalida": "Espessura inválida (0 a 2,11 mm).",
     "numeroInvalido": "Número inválido.",
+    "larguraInvalida": "Largura inválida: use um número de 0,01 a 100 (1 = normal).",
     "dica": "Propriedades dos objetos selecionados (Ctrl+1)",
     "cores": {
       "vermelho": "Vermelho",

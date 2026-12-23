@@ -979,6 +979,7 @@
     "tamanhoGeral": "General size",
     "rotacao": "Rotation",
     "conteudo": "Content",
+    "larguraTexto": "Width factor",
     "porCamada": "ByLayer",
     "variado": "*VARIES*",
     "fechar": "Close",
@@ -987,6 +988,7 @@
     "tipoInvalido": "Invalid linetype.",
     "espessuraInvalida": "Invalid lineweight (0 to 2.11 mm).",
     "numeroInvalido": "Invalid number.",
+    "larguraInvalida": "Invalid width: use a number from 0.01 to 100 (1 = normal).",
     "dica": "Properties of the selected objects (Ctrl+1)",
     "cores": {
       "vermelho": "Red",
