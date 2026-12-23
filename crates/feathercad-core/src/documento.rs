@@ -111,8 +111,24 @@ pub fn cantos_da_imagem(origem: Ponto, u: Ponto, v: Ponto) -> [Ponto; 4] {
 /// desenhado antes dela.
 pub const MASCARA: &str = "WIPEOUT";
 
-/// Largura aproximada de um caractere, em alturas (só para enquadrar e recortar).
-pub const LARGURA_DO_CARACTERE: f64 = 0.6;
+/// Largura aproximada de um caractere, em alturas da maiúscula (para enquadrar, recortar e clicar).
+pub const LARGURA_DO_CARACTERE: f64 = 0.8;
+
+/// O retângulo de um texto em relação ao ponto dele e antes do giro: `(x mínimo, y mínimo, x máximo, y máximo)`.
+pub fn caixa_do_texto(altura: f64, conteudo: &str, h: AlinhaH, v: AlinhaV) -> (f64, f64, f64, f64) {
+    let largura = altura * LARGURA_DO_CARACTERE * conteudo.chars().count() as f64;
+    let x = match h {
+        AlinhaH::Esquerda => 0.0,
+        AlinhaH::Centro => -largura / 2.0,
+        AlinhaH::Direita => -largura,
+    };
+    let y = match v {
+        AlinhaV::Base | AlinhaV::Baixo => 0.0,
+        AlinhaV::Meio => -altura / 2.0,
+        AlinhaV::Topo => -altura,
+    };
+    (x, y, x + largura, y + altura)
+}
 
 impl Geometria {
     /// É uma máscara ([`MASCARA`]), e não uma área cheia?
@@ -173,10 +189,12 @@ impl Geometria {
             return;
         }
         self.para_cada_ponto_notavel(f);
-        if let Geometria::Texto { ponto, altura, rotacao, conteudo, .. } = self {
-            let largura = altura * LARGURA_DO_CARACTERE * conteudo.chars().count() as f64;
-            let r = rotacao.to_radians();
-            f(Ponto::novo(ponto.x + largura * r.cos(), ponto.y + largura * r.sin()));
+        if let Geometria::Texto { ponto, altura, rotacao, conteudo, h, v } = self {
+            let (x0, y0, x1, y1) = caixa_do_texto(*altura, conteudo, *h, *v);
+            let (seno, cosseno) = rotacao.to_radians().sin_cos();
+            for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] {
+                f(Ponto::novo(ponto.x + x * cosseno - y * seno, ponto.y + x * seno + y * cosseno));
+            }
         }
     }
 }

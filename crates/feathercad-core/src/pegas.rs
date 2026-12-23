@@ -1,7 +1,7 @@
 //! Pegas (grips): os quadradinhos dos objetos selecionados. Clicar numa e clicar no destino estica, move ou muda o raio;
 //! pegas de objetos diferentes no mesmo lugar vão juntas. Coordenada digitada, snap, orto e Esc são os da sessão.
 
-use crate::documento::{cantos_da_imagem, AlinhaH, AlinhaV, Documento, Geometria, Id, Mudanca, LARGURA_DO_CARACTERE, PROFUNDIDADE_MAXIMA};
+use crate::documento::{caixa_do_texto, cantos_da_imagem, AlinhaH, AlinhaV, Documento, Geometria, Id, Mudanca, PROFUNDIDADE_MAXIMA};
 use crate::edicao::{caixa_da_entidade, esticar, retangulo, transformar};
 use crate::edicao_sessao::PREVIA_MAXIMA;
 use crate::explodir::{meio_do_trecho, pecas_da_insercao, trechos};
@@ -153,18 +153,8 @@ fn silhueta(doc: &Documento, geo: Geometria, nivel: u8, saida: &mut Vec<Geometri
             }
         }
         Geometria::Texto { ponto, altura, rotacao, conteudo, h, v } => {
-            let largura = altura * LARGURA_DO_CARACTERE * conteudo.chars().count() as f64;
-            let x = match h {
-                AlinhaH::Esquerda => 0.0,
-                AlinhaH::Centro => -largura / 2.0,
-                AlinhaH::Direita => -largura,
-            };
-            let y = match v {
-                AlinhaV::Base | AlinhaV::Baixo => 0.0,
-                AlinhaV::Meio => -altura / 2.0,
-                AlinhaV::Topo => -altura,
-            };
-            let caixa = retangulo(Ponto::novo(ponto.x + x, ponto.y + y), Ponto::novo(ponto.x + x + largura, ponto.y + y + altura));
+            let (x0, y0, x1, y1) = caixa_do_texto(*altura, conteudo, *h, *v);
+            let caixa = retangulo(Ponto::novo(ponto.x + x0, ponto.y + y0), Ponto::novo(ponto.x + x1, ponto.y + y1));
             saida.push(transformar(&caixa, &Transf::girar(*ponto, *rotacao)));
         }
         Geometria::Hachura { contornos, .. } => saida.extend(contornos.iter().filter(|c| !c.is_empty()).map(|c| Geometria::Polilinha { vertices: c.clone(), fechada: true })),

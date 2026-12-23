@@ -595,3 +595,25 @@ fn arco_por_3_pontos_em_coordenada_utm_acha_o_centro() {
     let a = arco_por_3_pontos(em(0.0), em(2.0), em(4.0)).unwrap();
     assert!(a.centro.distancia(c) < 1e-6 && (a.raio - 10.0).abs() < 1e-6, "{:?}", a);
 }
+
+#[test]
+fn o_clique_pega_o_texto_em_cima_das_letras_em_qualquer_alinhamento_e_giro() {
+    use feathercad_core::documento::{AlinhaH, AlinhaV, LARGURA_DO_CARACTERE};
+    let d = Documento::default();
+    let texto = |h, v, rotacao| Geometria::Texto { ponto: Ponto::novo(100.0, 50.0), altura: 10.0, rotacao, conteudo: "ABCDE".into(), h, v };
+    let largura = 50.0 * LARGURA_DO_CARACTERE;
+    // (alinhamento, um ponto sobre as letras, um ponto fora, do outro lado)
+    let casos = [
+        (AlinhaH::Esquerda, AlinhaV::Base, (largura - 1.0, 9.0), (-5.0, 5.0)),
+        (AlinhaH::Centro, AlinhaV::Meio, (1.0 - largura / 2.0, 4.0), (largura / 2.0 + 5.0, 0.0)),
+        (AlinhaH::Direita, AlinhaV::Topo, (1.0 - largura, -9.0), (5.0, -5.0)),
+    ];
+    for (h, v, dentro, fora) in casos {
+        for giro in [0.0, 90.0] {
+            let no_desenho = |(x, y): (f64, f64)| if giro == 0.0 { Ponto::novo(100.0 + x, 50.0 + y) } else { Ponto::novo(100.0 - y, 50.0 + x) };
+            let g = texto(h, v, giro);
+            assert_eq!(feathercad_core::edicao::distancia(&d, &g, no_desenho(dentro)), 0.0, "{g:?}");
+            assert!((feathercad_core::edicao::distancia(&d, &g, no_desenho(fora)) - 5.0).abs() < 1e-9, "{g:?}");
+        }
+    }
+}

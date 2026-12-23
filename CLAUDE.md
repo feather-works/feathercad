@@ -288,7 +288,7 @@ hachura por mancha abaixo de 0,5 pt entre linhas, e deixa de fora os pontos de b
 há carimbo real com o logotipo numa camada dessas.
 **Largura da letra:** `Propriedades::largura_texto` (o `41` do TEXT, o `\W` do MTEXT), um f32 a mais no Texto do FCQ1; tela, PDF, MCP,
 DXF e `.fcdz` a levam. No MTEXT cada linha tem a altura (`\H`) e a largura do começo dela; troca no meio da linha não aparece. Falta:
-campo no painel de propriedades, e o clique e a caixa do texto ainda contam a largura normal.
+campo no painel de propriedades, e a caixa do texto (`documento::caixa_do_texto`: clique, janela, silhueta) ainda conta a largura normal.
 
 **Perguntas ainda sem resposta do usuário** (`docs/FUNCIONALIDADES.md`, fim): hachura na fase 1? linguagem de
 macro (só `.SCR` ou a da suíte)? georreferência só UTM/WGS84? importar PDF vetorial pelo FeatherPDF?

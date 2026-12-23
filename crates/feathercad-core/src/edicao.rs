@@ -148,11 +148,12 @@ fn distancia_no_nivel(doc: &Documento, geo: &Geometria, p: Ponto, nivel: u8) -> 
             }
             m
         }
-        Geometria::Texto { ponto, altura, rotacao, conteudo, .. } => {
-            let largura = altura * crate::documento::LARGURA_DO_CARACTERE * conteudo.chars().count() as f64;
-            let r = rotacao.to_radians();
-            let fim = Ponto::novo(ponto.x + largura * r.cos(), ponto.y + largura * r.sin());
-            (distancia_ao_segmento(p, *ponto, fim) - altura / 2.0).max(0.0)
+        Geometria::Texto { ponto, altura, rotacao, conteudo, h, v } => {
+            let (x0, y0, x1, y1) = crate::documento::caixa_do_texto(*altura, conteudo, *h, *v);
+            let (seno, cosseno) = rotacao.to_radians().sin_cos();
+            let (dx, dy) = (p.x - ponto.x, p.y - ponto.y);
+            let (x, y) = (dx * cosseno + dy * seno, dy * cosseno - dx * seno);
+            (x0 - x).max(x - x1).max(0.0).hypot((y0 - y).max(y - y1).max(0.0))
         }
         Geometria::Ponto { p: q } => p.distancia(*q),
         Geometria::Insercao { bloco, ponto, escala_x, escala_y, rotacao } => {
