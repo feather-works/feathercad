@@ -627,6 +627,24 @@ fn mtext_quebra_as_linhas_pela_largura_da_caixa() {
 
 /// A ancoragem conta as linhas já quebradas, também com o texto girado.
 #[test]
+fn a_largura_da_letra_e_a_altura_de_cada_linha_entram_e_voltam() {
+    let dxf = "0\nSECTION\n2\nENTITIES\n0\nTEXT\n8\n0\n10\n0\n20\n0\n40\n2\n41\n0.75\n1\nestreito\n0\nTEXT\n8\n0\n10\n0\n20\n5\n40\n2\n41\n1\n1\nnormal\n\
+               0\nMTEXT\n8\n0\n10\n0\n20\n100\n40\n6\n1\nTITULO\\P{\\H0.5x;\\W0.8;menor}\\Pigual\\P\\H1.5;fixo\n0\nENDSEC\n0\nEOF\n";
+    let a = abrir(dxf.as_bytes()).unwrap();
+    assert!(!chaves(&a.avisos).contains(&"aviso.textoSimplificado"), "{:?}", a.avisos);
+    let ler = |d: &Documento| -> Vec<(String, f64, Option<f32>, f64)> {
+        d.entidades().iter().filter_map(|e| match &e.geometria { Geometria::Texto { conteudo, altura, ponto, .. } => Some((conteudo.clone(), *altura, e.props.largura_texto, (ponto.y * 1e6).round() / 1e6)), _ => None }).collect()
+    };
+    // Topo de cada linha: a base da anterior, menos a entrelinha (5/3) da altura da linha, mais a altura dela.
+    let certo = [("estreito", 2.0, Some(0.75), 0.0), ("normal", 2.0, None, 5.0), ("TITULO", 6.0, None, 100.0), ("menor", 3.0, Some(0.8), 92.0), ("igual", 6.0, None, 85.0), ("fixo", 1.5, None, 78.0)];
+    assert_eq!(ler(&a.doc), certo.map(|(t, h, l, y)| (t.to_string(), h, l, y)));
+    for f in [Formato::Dxf, Formato::DxfR12, Formato::Fcdz] {
+        let volta = abrir(&gravar(&a.doc, f).unwrap().bytes).unwrap();
+        assert_eq!(ler(&volta.doc).iter().map(|t| (t.1, t.2)).collect::<Vec<_>>(), certo.map(|t| (t.1, t.2)), "{f:?}");
+    }
+}
+
+#[test]
 fn mtext_quebrado_se_apoia_no_ponto_pelo_numero_de_linhas() {
     let passo = 0.2 * 5.0 / 3.0;
     let embaixo = linhas_do_mtext("AAAA BBBB", "41\n1\n71\n7\n");
@@ -782,7 +800,6 @@ fn o_que_o_leitor_nao_guarda_vira_aviso_e_o_simples_nao() {
     let casos = [
         (format!("{lw}|43 0.5"), "aviso.larguraIgnorada"),
         ("0 POLYLINE|8 0|66 1|0 VERTEX|8 0|10 0|20 0|40 0.2|0 VERTEX|8 0|10 1|20 0|0 SEQEND".into(), "aviso.larguraIgnorada"),
-        (format!("{texto}|41 0.7"), "aviso.textoSimplificado"),
         (format!("{texto}|51 15"), "aviso.textoSimplificado"),
         (format!("{texto}|7 ROMANO"), "aviso.textoSimplificado"),
         ("0 ATTRIB|8 0|10 0|20 0|40 1|1 a|2 TAG|70 1".into(), "aviso.atributoSolto"),
@@ -1187,7 +1204,7 @@ fn fcdz_recusa_coordenada_que_nao_e_numero() {
 fn desenho_completo(imagem: &str) -> Documento {
     use feathercad_core::documento::{Espaco, LinhaDePadrao, Propriedades, TipoLinha, Unidade};
     let z = |x: f64, y: f64, z: f64, bulge: f64| Vertice { p: Ponto::novo3d(x, y, z), bulge };
-    let props = Propriedades { espessura: Some(0.5), tipo_linha: Some(TipoLinha::Eixo), grupo: Some(1) };
+    let props = Propriedades { espessura: Some(0.5), tipo_linha: Some(TipoLinha::Eixo), grupo: Some(1), ..Propriedades::default() };
     let quadrado = |a: f64, b: f64, bulge: f64| vec![v(a, a, 0.0), v(b, a, bulge), v(b, b, 0.0), v(a, b, 0.0)];
     let padrao = vec![LinhaDePadrao { angulo: 30.0, base: p(0.5, 0.25), dx: -1.5, dy: 2.0, tracos: vec![1.0, -0.5, 0.0, -0.5] }];
     let hachura = |contornos, padrao, nome: &str| Geometria::Hachura { contornos, padrao, nome: nome.into() };
@@ -1207,7 +1224,7 @@ fn desenho_completo(imagem: &str) -> Documento {
     ];
     let mut objetos: Vec<NovaEntidade> = formas.into_iter().map(nova).collect();
     objetos[0] = NovaEntidade { camada: 1, cor: Some(0x12_34_56), props: props.clone(), ..objetos[0].clone() };
-    objetos[1].props = Propriedades { espessura: None, tipo_linha: None, grupo: Some(1) };
+    objetos[1].props = Propriedades { espessura: None, tipo_linha: None, grupo: Some(1), ..Propriedades::default() };
     objetos[2].cor = Some(0);
     objetos.push(NovaEntidade { espaco: Espaco::Layout("Layout 1".into()), props: Propriedades { grupo: Some(2), ..props.clone() }, ..nova(Geometria::Ponto { p: p(10.0, 10.0) }) });
     let dentro = NovaEntidade { cor: Some(0xAB_CD_EF), props: Propriedades { grupo: None, ..props }, ..nova(Geometria::Arco { centro: p(0.0, 0.0), raio: 3.0, inicio: 10.0, fim: 200.0 }) };

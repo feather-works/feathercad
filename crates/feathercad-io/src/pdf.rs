@@ -228,6 +228,7 @@ struct Texto {
     y: f64,
     altura: f64,
     giro: f64,
+    largura: f64,
     h: u8,
     v: u8,
     cor: u32,
@@ -328,12 +329,12 @@ fn ler_quadro(bytes: &[u8]) -> Result<Quadro, String> {
         q.segmentos.push(Segmento { x1, y1, x2, y2, cor, espessura });
     }
     for _ in 0..l.u32()? {
-        let (x, y, altura, giro) = (l.f32()?, l.f32()?, l.f32()?, l.f32()?);
+        let (x, y, altura, giro, largura) = (l.f32()?, l.f32()?, l.f32()?, l.f32()?, l.f32()?);
         let (h, v) = (l.u8()?, l.u8()?);
         let cor = l.u32()?;
         let n = usize::from(l.u16()?);
         let conteudo = String::from_utf8_lossy(l.pegar(n)?).into_owned();
-        q.textos.push(Texto { x, y, altura, giro, h, v, cor, conteudo });
+        q.textos.push(Texto { x, y, altura, giro, largura, h, v, cor, conteudo });
     }
     for _ in 0..l.u32()? {
         q.preenchimentos.push(Preenchimento { cor: l.u32()?, lacos: l.lacos()? });
@@ -574,7 +575,7 @@ fn conteudo(q: &Faixa<'_>, altura_pt: f64, papel: bool) -> Vec<u8> {
 fn escrever_texto(t: &Texto, altura_pt: f64, papel: bool, o: &mut Vec<u8>) {
     let partes = trechos(&t.conteudo);
     let corpo = t.altura / ALTURA_DA_MAIUSCULA;
-    let largura = partes.iter().map(largura_do_trecho).sum::<f64>() * corpo;
+    let largura = partes.iter().map(largura_do_trecho).sum::<f64>() * corpo * t.largura;
     let angulo = -t.giro; // o quadro guarda o giro no sentido do canvas (Y para baixo)
     let (seno, cosseno) = angulo.sin_cos();
     let deslocamento_h = match t.h {
@@ -592,7 +593,7 @@ fn escrever_texto(t: &Texto, altura_pt: f64, papel: bool, o: &mut Vec<u8>) {
     let px = x + cosseno * deslocamento_h - seno * deslocamento_v;
     let py = y + seno * deslocamento_h + cosseno * deslocamento_v;
     let (r, g, b) = cor_do_traco(t.cor, papel);
-    o.extend(format!("BT {} {} {} rg {} {} {} {} {} {} Tm\n", n(r), n(g), n(b), n(cosseno), n(seno), n(-seno), n(cosseno), n(px), n(py)).bytes());
+    o.extend(format!("BT {} {} {} rg {} {} {} {} {} {} Tm\n", n(r), n(g), n(b), n(cosseno * t.largura), n(seno * t.largura), n(-seno), n(cosseno), n(px), n(py)).bytes());
     if partes.is_empty() {
         o.extend(format!("/F1 {} Tf () Tj\n", n(corpo)).bytes());
     }

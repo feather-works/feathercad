@@ -292,7 +292,10 @@ impl Sessao {
         };
         let (Some(fonte), Some(destino)) = (doc.entidade(origem).cloned(), escolher(doc, ponto, tolerancia)) else { return };
         if destino != origem {
-            doc.aplicar_mudancas(vec![Mudanca::Alterar { id: destino, camada: Some(fonte.camada), cor: Some(fonte.cor), props: Some(Propriedades { grupo: None, ..fonte.props }) }]);
+            // Só um texto diz a largura da letra de outro.
+            let da_fonte = matches!(fonte.geometria, Geometria::Texto { .. });
+            let largura_texto = if da_fonte { fonte.props.largura_texto } else { doc.entidade(destino).and_then(|e| e.props.largura_texto) };
+            doc.aplicar_mudancas(vec![Mudanca::Alterar { id: destino, camada: Some(fonte.camada), cor: Some(fonte.cor), props: Some(Propriedades { grupo: None, largura_texto, ..fonte.props }) }]);
         }
     }
 

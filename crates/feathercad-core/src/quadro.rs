@@ -8,7 +8,7 @@
 //!        u32 nx u32 ny  nx × Marca  ny × Marca   (o fundo: linhas/pontos da grade)
 //! Segmento = f32 x1, y1, x2, y2 (pixels) · u32 cor 0xRRGGBB · f32 espessura
 //! Texto    = f32 x, y (pixels, no ponto de alinhamento) · f32 altura (pixels) ·
-//!            f32 giro (radianos, já no sentido do canvas) · u8 alinha H (0 esq, 1 centro, 2 dir) ·
+//!            f32 giro (radianos, já no sentido do canvas) · f32 largura da letra (1 = a da fonte) · u8 alinha H (0 esq, 1 centro, 2 dir) ·
 //!            u8 alinha V (0 base, 1 baixo, 2 meio, 3 topo) · u32 cor · u16 n · n bytes UTF-8
 //! Preenchimento = u32 cor 0xRRGGBB · u32 nl · nl × (u32 nv · nv × (f32 x, y) pixels); par-ímpar
 //! Marca    = f32 posição (pixels) · u8 principal
@@ -163,16 +163,16 @@ fn codigo_v(v: AlinhaV) -> u8 {
 }
 
 /// Um texto no quadro, se cabe na janela e é grande o bastante para ler.
-fn escrever_texto(saida: &mut Vec<u8>, geo: &Geometria, cor: u32, vista: &Vista, area: (Ponto, Ponto), minimo_px: f64) -> bool {
+fn escrever_texto(saida: &mut Vec<u8>, geo: &Geometria, cor: u32, vista: &Vista, area: (Ponto, Ponto), minimo_px: f64, largura: f64) -> bool {
     let Geometria::Texto { ponto, altura, rotacao, conteudo, h, v } = geo else { return false };
     let altura_px = altura * vista.escala;
-    let alcance = altura * crate::documento::LARGURA_DO_CARACTERE * conteudo.chars().count() as f64;
+    let alcance = altura * crate::documento::LARGURA_DO_CARACTERE * conteudo.chars().count() as f64 * largura.max(1.0);
     let (min, max) = (Ponto::novo(area.0.x - alcance, area.0.y - alcance), Ponto::novo(area.1.x + alcance, area.1.y + alcance));
     if altura_px < minimo_px || !toca((min, max), *ponto, *ponto) {
         return false;
     }
     let (x, y) = vista.para_tela(*ponto);
-    for n in [x, y, altura_px, -rotacao.to_radians()] {
+    for n in [x, y, altura_px, -rotacao.to_radians(), largura] {
         escrever_f32(saida, n);
     }
     saida.push(codigo_h(*h));
@@ -396,10 +396,10 @@ fn desenhar_insercao(ctx: &Contexto<'_>, geo: &Geometria, nivel: &Nivel, cor: u3
 }
 
 /// Um texto sob a transformação do bloco onde está (posição, altura e giro seguem o bloco).
-fn desenhar_texto(ctx: &Contexto<'_>, geo: &Geometria, t: &Transf, cor: u32, saida: &mut Saida) {
+fn desenhar_texto(ctx: &Contexto<'_>, geo: &Geometria, largura: f64, t: &Transf, cor: u32, saida: &mut Saida) {
     let Geometria::Texto { ponto, altura, rotacao, conteudo, h, v } = geo else { return };
     let movido = Geometria::Texto { ponto: t.aplicar(*ponto), altura: altura * t.escala_media(), rotacao: rotacao + t.rotacao_graus(), conteudo: conteudo.clone(), h: *h, v: *v };
-    saida.nt += u32::from(escrever_texto(&mut saida.textos, &movido, cor, ctx.vista, ctx.area, if ctx.papel { 0.0 } else { ALTURA_MINIMA_DO_TEXTO_PX }));
+    saida.nt += u32::from(escrever_texto(&mut saida.textos, &movido, cor, ctx.vista, ctx.area, if ctx.papel { 0.0 } else { ALTURA_MINIMA_DO_TEXTO_PX }, largura));
 }
 
 /// Meia-largura da cruz que marca um `POINT`, em pixels.
@@ -770,7 +770,7 @@ fn desenhar(ctx: &Contexto<'_>, peca: &Peca<'_>, nivel: &Nivel, saida: &mut Said
     let t = &nivel.t;
     match peca.geo {
         Geometria::Insercao { .. } => desenhar_insercao(ctx, peca.geo, nivel, cor, destaque, saida),
-        Geometria::Texto { .. } => desenhar_texto(ctx, peca.geo, t, cor_na_tela, saida),
+        Geometria::Texto { .. } => desenhar_texto(ctx, peca.geo, f64::from(peca.props.largura_texto.unwrap_or(1.0)), t, cor_na_tela, saida),
         Geometria::Ponto { p } => {
             // Cruz de 3 px de meia-largura, qualquer que seja o zoom.
             let (c, d) = (t.aplicar(*p), ctx.vista.pixels_em_unidades(MEIA_MARCA_DO_PONTO_PX));

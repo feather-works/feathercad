@@ -210,7 +210,7 @@ fn alterar_muda_cor_camada_e_propriedades_num_passo_so() {
     use feathercad_core::documento::{Mudanca, Propriedades, TipoLinha};
     let (mut d, _) = duas_linhas();
     let ids: Vec<_> = d.entidades().iter().map(|e| e.id).collect();
-    let props = Propriedades { espessura: Some(0.5), tipo_linha: Some(TipoLinha::Eixo), grupo: Some(7) };
+    let props = Propriedades { espessura: Some(0.5), tipo_linha: Some(TipoLinha::Eixo), grupo: Some(7), ..Propriedades::default() };
     d.aplicar_mudancas(ids.iter().map(|id| Mudanca::Alterar { id: *id, camada: None, cor: Some(Some(0xFF0000)), props: Some(props.clone()) }).collect());
     assert!(d.entidades().iter().all(|e| e.cor == Some(0xFF0000) && e.props == props));
     assert!(d.desfazer());
@@ -227,7 +227,7 @@ fn tipo_de_linha_vira_traco_e_vao_no_quadro_e_a_espessura_vai_no_segmento() {
     let v = Vista { centro: p(50.0, 0.0), escala: 1.0, largura: 200.0, altura: 100.0, rotacao_x: 0.0, rotacao_z: 0.0 };
     let n_continua = u32::from_le_bytes(montar(&d, &v, None, None, false)[12..16].try_into().unwrap());
     assert_eq!(n_continua, 1);
-    d.aplicar_mudancas(vec![Mudanca::Alterar { id, camada: None, cor: None, props: Some(Propriedades { espessura: Some(1.0), tipo_linha: Some(TipoLinha::Tracejada), grupo: None }) }]);
+    d.aplicar_mudancas(vec![Mudanca::Alterar { id, camada: None, cor: None, props: Some(Propriedades { espessura: Some(1.0), tipo_linha: Some(TipoLinha::Tracejada), grupo: None, ..Propriedades::default() }) }]);
     let q = montar(&d, &v, None, None, false);
     let n = u32::from_le_bytes(q[12..16].try_into().unwrap());
     // 100 px em padrão 9 + 5: 8 traços (o último cortado).
@@ -381,7 +381,7 @@ fn igualar_camada_tornar_atual_e_igualar_propriedades() {
     let (mut d, mut s) = duas_linhas();
     let ids: Vec<_> = d.entidades().iter().map(|e| e.id).collect();
     d.nova_camada("Cotas", None).unwrap();
-    d.aplicar_mudancas(vec![Mudanca::Alterar { id: ids[1], camada: Some(1), cor: Some(Some(0xFF0000)), props: Some(Propriedades { espessura: Some(0.5), tipo_linha: Some(TipoLinha::Oculta), grupo: None }) }]);
+    d.aplicar_mudancas(vec![Mudanca::Alterar { id: ids[1], camada: Some(1), cor: Some(Some(0xFF0000)), props: Some(Propriedades { espessura: Some(0.5), tipo_linha: Some(TipoLinha::Oculta), grupo: None, ..Propriedades::default() }) }]);
     // Igualar camada: a linha de baixo vai para a camada da de cima.
     let (mut d2, mut s2) = duas_linhas();
     d2.nova_camada("Cotas", None).unwrap();
@@ -531,7 +531,7 @@ fn aparar_e_copiar_guardam_cota_z_espessura_e_tipo_de_linha_e_a_copia_sai_do_gru
     let mut d = Documento::default();
     let mut s = Sessao::default();
     let id = d.adicionar_linha(Ponto::novo3d(0.0, 0.0, 5.0), Ponto::novo3d(10.0, 0.0, 5.0));
-    let props = Propriedades { espessura: Some(0.5), tipo_linha: Some(TipoLinha::Eixo), grupo: Some(3) };
+    let props = Propriedades { espessura: Some(0.5), tipo_linha: Some(TipoLinha::Eixo), grupo: Some(3), ..Propriedades::default() };
     d.aplicar_mudancas(vec![Mudanca::Alterar { id, camada: None, cor: None, props: Some(props.clone()) }]);
     d.adicionar_linha(p(4.0, -5.0), p(4.0, 5.0));
     d.adicionar_linha(p(6.0, -5.0), p(6.0, 5.0));

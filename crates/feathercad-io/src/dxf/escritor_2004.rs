@@ -417,6 +417,9 @@ impl<'a> Escritor<'a> {
                 if *rotacao != 0.0 {
                     self.tag(50, rotacao);
                 }
+                if let Some(l) = p.props.largura_texto {
+                    self.tag(41, l);
+                }
                 let (ch, cv) = alinhamento(*h, *v);
                 self.tag(72, ch);
                 if ch != 0 || cv != 0 {

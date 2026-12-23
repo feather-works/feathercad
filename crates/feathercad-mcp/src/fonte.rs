@@ -75,8 +75,8 @@ struct Pintado {
     c: f32,
 }
 
-fn glifos_do_sistema(f: &FontVec, texto: &str, altura: f32) -> (Vec<Pintado>, f32) {
-    let escala = PxScale::from(altura);
+fn glifos_do_sistema(f: &FontVec, texto: &str, altura: f32, largura: f32) -> (Vec<Pintado>, f32) {
+    let escala = PxScale { x: altura * largura, y: altura };
     let s = f.as_scaled(escala);
     let mut x = 0.0f32;
     let mut fora = Vec::new();
@@ -139,10 +139,16 @@ fn glifos_basicos(texto: &str, altura: f32) -> (Vec<Pintado>, f32) {
 /// (o eixo Y da imagem cresce para baixo). Com `halo`, um contorno branco ajuda a ler sobre o desenho.
 #[allow(clippy::too_many_arguments)]
 pub fn escrever(pix: &mut Pixmap, fonte: &Fonte, texto: &str, x: f32, y: f32, altura: f32, giro: f32, rgb: [u8; 3], ancora: Ancora, halo: bool) {
+    escrever_com_largura(pix, fonte, texto, 1.0, x, y, altura, giro, rgb, ancora, halo);
+}
+
+/// Como [`escrever`], com a letra `fator` vezes a largura da fonte (o alfabeto de traços não muda de largura).
+#[allow(clippy::too_many_arguments)]
+pub fn escrever_com_largura(pix: &mut Pixmap, fonte: &Fonte, texto: &str, fator: f32, x: f32, y: f32, altura: f32, giro: f32, rgb: [u8; 3], ancora: Ancora, halo: bool) {
     let altura = altura.clamp(4.0, 640.0);
     let maiuscula = altura * parte_da_maiuscula(fonte);
     let (glifos, largura) = match fonte {
-        Fonte::Sistema(f) => glifos_do_sistema(f, texto, altura),
+        Fonte::Sistema(f) => glifos_do_sistema(f, texto, altura, fator.clamp(0.05, 20.0)),
         Fonte::Basica => glifos_basicos(texto, altura),
     };
     let ox = -largura * f32::from(ancora.h) / 2.0;

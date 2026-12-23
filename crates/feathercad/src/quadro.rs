@@ -8,6 +8,8 @@ pub struct Texto {
     pub y: f32,
     pub altura: f32,
     pub giro: f32,
+    /// Largura da letra (1 = a da fonte).
+    pub largura: f32,
     /// 0 = esquerda, 1 = centro, 2 = direita.
     pub h: u8,
     /// 0 = linha de base, 1 = embaixo, 2 = meio, 3 = em cima.
@@ -118,11 +120,11 @@ pub fn ler(bytes: &[u8]) -> Result<Option<Quadro>, String> {
     for _ in 0..n {
         q.segmentos.push(([l.f32()?, l.f32()?, l.f32()?, l.f32()?], l.u32()?, l.f32()?));
     }
-    for _ in 0..l.contagem(24)? {
-        let (x, y, altura, giro) = (l.f32()?, l.f32()?, l.f32()?, l.f32()?);
+    for _ in 0..l.contagem(28)? {
+        let (x, y, altura, giro, largura) = (l.f32()?, l.f32()?, l.f32()?, l.f32()?, l.f32()?);
         let (h, base, cor) = (l.u8()?, l.u8()?, l.u32()?);
         let tamanho = l.u16()? as usize;
-        q.textos.push(Texto { x, y, altura, giro, h, base, cor, conteudo: l.texto(tamanho)? });
+        q.textos.push(Texto { x, y, altura, giro, largura, h, base, cor, conteudo: l.texto(tamanho)? });
     }
     for _ in 0..l.contagem(8)? {
         q.preenchimentos.push(Preenchimento { cor: l.u32()?, lacos: l.lacos()? });

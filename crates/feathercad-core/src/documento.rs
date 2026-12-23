@@ -305,6 +305,10 @@ pub struct Propriedades {
     /// O grupo (agrupar): quem tem o mesmo número seleciona junto.
     #[serde(default)]
     pub grupo: Option<u32>,
+    /// Texto: a largura da letra em relação à da fonte (0,8 = mais estreita). `None` = 1.
+    /// shortcut: a área de clique e a caixa do texto não a levam em conta; passar a contar se o clique errar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub largura_texto: Option<f32>,
 }
 
 /// Uma entidade que ainda não tem id (vinda de um arquivo).

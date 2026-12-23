@@ -738,7 +738,7 @@
     "escalaDeLinha": "The file's dash scale ($LTSCALE) is not used.",
     "linhaTrocada": "{n} linetype(s) change to the closest one, or lose their own scale.",
     "atributoSolto": "{n} block attribute(s) become plain text or are left out.",
-    "textoSimplificado": "{n} text(s) come in without the file's font, width or slant.",
+    "textoSimplificado": "{n} text(s) come in without the file's font or slant.",
     "larguraIgnorada": "{n} polyline(s) have their own width, which the app does not show.",
     "convertidos": "{n} object(s) come in converted to lines, texts or blocks: {tipos}.",
     "mascaraIgnorada": "{n} mask(s) (WIPEOUT) are left out: what they were hiding shows in the drawing.",

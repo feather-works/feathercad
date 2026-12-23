@@ -328,6 +328,7 @@ fn contorno_do_texto(r: &mut Renderer, t: &Texto) -> Option<(Color, Path)> {
         return None; // menor que um pixel não se lê; não vale o custo do contorno
     }
     let corpo = t.altura / parte_da_maiuscula(r);
+    // Medido antes de estreitar a letra, que vem na transformação.
     let largura = r.measure(&t.conteudo, corpo, Font::DEFAULT, None).width;
     let dx = match t.h {
         1 => -largura / 2.0,
@@ -343,7 +344,7 @@ fn contorno_do_texto(r: &mut Renderer, t: &Texto) -> Option<(Color, Path)> {
             _ => 0.0,
         } * t.altura;
     let p = r.text_path(&t.conteudo, corpo, Font::DEFAULT, Point::new(dx, dy), None)?;
-    let giro = Transform::rotate(t.giro.to_degrees()).then(Transform::translate(t.x, t.y));
+    let giro = Transform::from_row(t.largura, 0.0, 0.0, 1.0, 0.0, 0.0).then(Transform::rotate(t.giro.to_degrees())).then(Transform::translate(t.x, t.y));
     Some((cor(t.cor), p.transform(giro)?))
 }
 
@@ -711,8 +712,10 @@ mod testes {
     fn a_maiuscula_na_tela_tem_a_altura_do_desenho() {
         let mut r = Renderer::new();
         for (base, topo) in [(0, 30.0), (2, 40.0), (3, 50.0)] {
-            let t = Texto { x: 40.0, y: 50.0, altura: 20.0, giro: 0.0, h: 0, base, cor: 0, conteudo: "H".into() };
+            let t = Texto { x: 40.0, y: 50.0, altura: 20.0, giro: 0.0, largura: 1.0, h: 0, base, cor: 0, conteudo: "H".into() };
             let b = contorno_do_texto(&mut r, &t).unwrap().1.bounds();
+            let estreito = contorno_do_texto(&mut r, &Texto { largura: 0.5, ..t.clone() }).unwrap().1.bounds();
+            assert!((estreito.width - b.width / 2.0).abs() < 0.1 && estreito.height == b.height, "{estreito:?}");
             assert!((b.height - 20.0).abs() < 0.6 && (b.y - topo).abs() < 1.2, "{base}: {b:?}");
         }
     }

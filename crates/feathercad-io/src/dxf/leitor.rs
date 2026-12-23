@@ -91,8 +91,14 @@ fn props_da(o: &Objeto<'_>) -> Propriedades {
     Propriedades {
         espessura: o.numero(370).filter(|e| *e >= 0.0).map(|e| (e / 100.0) as f32),
         tipo_linha: o.primeiro(6).and_then(TipoLinha::de_nome_dxf),
-        grupo: None,
+        ..Propriedades::default()
     }
+}
+
+/// As propriedades de um texto cuja letra tem `largura` vezes a da fonte (1 não se guarda; fora de 0,01–100 o AutoCAD também recusa).
+fn props_do_texto(o: &Objeto<'_>, largura: f64) -> Propriedades {
+    let largura_texto = ((0.01..=100.0).contains(&largura) && (largura - 1.0).abs() > 1e-6).then_some(largura as f32);
+    Propriedades { largura_texto, ..props_da(o) }
 }
 
 /// A tabela LAYER: nome (sem distinção de maiúsculas) → índice.
@@ -260,7 +266,7 @@ fn texto(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
     Some(NovaEntidade {
         camada: camada_da(o, camadas),
         cor: cor_da_entidade(o),
-        geometria: Geometria::Texto { ponto, altura, rotacao: o.numero(50).unwrap_or(0.0), conteudo, h, v }, props: props_da(o), espaco: espaco_do(o) })
+        geometria: Geometria::Texto { ponto, altura, rotacao: o.numero(50).unwrap_or(0.0), conteudo, h, v }, props: props_do_texto(o, o.numero(41).unwrap_or(1.0)), espaco: espaco_do(o) })
 }
 
 /// Um `POINT`.
@@ -635,19 +641,18 @@ fn multileader(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<Vec<NovaEntidade
         }
     }
     if let (Some(texto), Some(altura), (Some(x), Some(y))) = (conteudo, altura.filter(|a| *a > 0.0), lugar) {
-        let passo = altura * ENTRELINHA_MTEXT;
         let giro = giro.unwrap_or(0.0);
         let h = match alinhamento.unwrap_or(1.0) as i32 {
             2 => AlinhaH::Centro,
             3 => AlinhaH::Direita,
             _ => AlinhaH::Esquerda,
         };
-        for (i, conteudo) in limpar_mtext(&decodificar_texto(&texto)).into_iter().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
-            let conteudo = conteudo.replace(SEM_QUEBRA, " ");
+        let linhas = limpar_mtext(&decodificar_texto(&texto), altura);
+        for (abaixo, Linha { texto, altura, largura }) in empilhar(&linhas, AlinhaV::Topo).into_iter().zip(linhas).filter(|(_, l)| !l.texto.trim().is_empty()) {
             feitas.push(NovaEntidade {
                 camada,
                 cor,
-                geometria: Geometria::Texto { ponto: Ponto::novo(x + giro.sin() * i as f64 * passo, y - giro.cos() * i as f64 * passo), altura, rotacao: giro.to_degrees(), conteudo, h, v: AlinhaV::Topo }, props: props_da(o), espaco: espaco_do(o) });
+                geometria: Geometria::Texto { ponto: Ponto::novo(x + giro.sin() * abaixo, y - giro.cos() * abaixo), altura, rotacao: giro.to_degrees(), conteudo: texto.replace(SEM_QUEBRA, " "), h, v: AlinhaV::Topo }, props: props_do_texto(o, largura), espaco: espaco_do(o) });
         }
     }
     (!feitas.is_empty()).then_some(feitas)
@@ -836,54 +841,93 @@ const ENTRELINHA_MTEXT: f64 = 5.0 / 3.0;
 /// O espaço de `\~`, onde a linha não quebra.
 const SEM_QUEBRA: char = '\u{A0}';
 
-/// O texto de um `MTEXT` sem os códigos de formatação, uma `String` por linha (`\P`).
-/// Tira fonte/cor/altura (`\f…;`, `\C…;`), grupos `{}`, sublinhado etc.; fração empilhada `\S1/2;` vira `1/2`.
-fn limpar_mtext(bruto: &str) -> Vec<String> {
-    let mut linhas = vec![String::new()];
+/// Uma linha de um `MTEXT`: a altura e a largura da letra são as do começo dela (`\H`, `\W`).
+/// shortcut: o motor tem um tamanho por texto; troca no meio da linha não aparece. Partir a linha se algum desenho precisar.
+#[derive(Clone, Debug, PartialEq)]
+struct Linha {
+    texto: String,
+    altura: f64,
+    largura: f64,
+}
+
+/// O valor de um `\H` ou `\W`: `0.7x` multiplica o `atual`, `3.5` o substitui.
+fn trocar_medida(argumento: &str, atual: f64) -> f64 {
+    let argumento = argumento.trim();
+    let novo = match argumento.strip_suffix(['x', 'X']) {
+        Some(vezes) => numero(vezes).map(|n| n * atual),
+        None => numero(argumento),
+    };
+    novo.filter(|n| *n > 0.0).unwrap_or(atual)
+}
+
+/// O texto de um `MTEXT` sem os códigos de formatação, uma [`Linha`] por `\P`.
+/// Tira fonte/cor (`\f…;`, `\C…;`), sublinhado etc.; fração empilhada `\S1/2;` vira `1/2`. O que muda dentro de `{}` acaba ali.
+fn limpar_mtext(bruto: &str, altura: f64) -> Vec<Linha> {
+    let nova = |(altura, largura): (f64, f64)| Linha { texto: String::new(), altura, largura };
+    let (mut atual, mut fora) = ((altura, 1.0), Vec::new());
+    let mut linhas = vec![nova(atual)];
     let mut it = bruto.chars().peekable();
     while let Some(c) = it.next() {
         let linha = linhas.last_mut().expect("sempre há uma linha");
+        if linha.texto.trim().is_empty() {
+            (linha.altura, linha.largura) = atual;
+        }
         match c {
-            '{' | '}' => {}
+            '{' => fora.push(atual),
+            '}' => atual = fora.pop().unwrap_or(atual),
             '\\' => match it.next() {
-                Some('P' | 'N') => linhas.push(String::new()),
-                Some('~') => linha.push(SEM_QUEBRA),
-                Some(c @ ('\\' | '{' | '}')) => linha.push(c),
+                Some('P' | 'N') => linhas.push(nova(atual)),
+                Some('~') => linha.texto.push(SEM_QUEBRA),
+                Some(c @ ('\\' | '{' | '}')) => linha.texto.push(c),
                 Some('S') => {
-                    let mut pilha = String::new();
-                    for c in it.by_ref() {
-                        if c == ';' {
-                            break;
-                        }
-                        pilha.push(c);
-                    }
-                    linha.push_str(&pilha.replace(['^', '#'], "/"));
+                    let pilha: String = it.by_ref().take_while(|c| *c != ';').collect();
+                    linha.texto.push_str(&pilha.replace(['^', '#'], "/"));
                 }
                 // Códigos com argumento até `;`: fonte, cor, altura, largura, inclinação, espaçamento, alinhamento.
-                Some('f' | 'F' | 'C' | 'c' | 'H' | 'h' | 'W' | 'w' | 'Q' | 'q' | 'T' | 't' | 'A' | 'a' | 'p') => {
-                    for c in it.by_ref() {
-                        if c == ';' {
-                            break;
-                        }
+                Some(codigo @ ('f' | 'F' | 'C' | 'c' | 'H' | 'h' | 'W' | 'w' | 'Q' | 'q' | 'T' | 't' | 'A' | 'a' | 'p')) => {
+                    let argumento: String = it.by_ref().take_while(|c| *c != ';').collect();
+                    match codigo {
+                        'H' => atual.0 = trocar_medida(&argumento, atual.0),
+                        'W' => atual.1 = trocar_medida(&argumento, atual.1),
+                        _ => {}
                     }
                 }
                 // Liga/desliga (sublinhado, tachado, sobrelinha) e o `\X` de continuação: sem efeito no texto.
                 Some('L' | 'l' | 'O' | 'o' | 'K' | 'k' | 'X') => {}
                 Some(outro) => {
-                    linha.push('\\');
-                    linha.push(outro);
+                    linha.texto.push('\\');
+                    linha.texto.push(outro);
                 }
                 None => {}
             },
             // `^I` é a tabulação (notação com circunflexo): vira espaço.
             '^' if it.peek() == Some(&'I') => {
                 it.next();
-                linha.push(' ');
+                linha.texto.push(' ');
             }
-            c => linha.push(c),
+            c => linha.texto.push(c),
         }
     }
     linhas
+}
+
+/// Quanto cada linha fica abaixo do ponto do bloco, no alinhamento vertical `v`. Uma linha desce a entrelinha da própria altura.
+fn empilhar(linhas: &[Linha], v: AlinhaV) -> Vec<f64> {
+    let mut base = 0.0;
+    let bases: Vec<f64> = linhas
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            base += l.altura * if i == 0 { 1.0 } else { ENTRELINHA_MTEXT };
+            base
+        })
+        .collect();
+    let parte = match v {
+        AlinhaV::Meio => 0.5,
+        AlinhaV::Baixo => 0.0,
+        _ => 1.0,
+    };
+    linhas.iter().zip(bases).map(|(l, b)| (b - l.altura * parte) - base * (1.0 - parte)).collect()
 }
 
 /// A largura da caixa de um `MTEXT` (`41`), se ele quebra linha. Num texto em colunas (`71` do objeto embutido) vale a de uma.
@@ -895,12 +939,12 @@ fn largura_da_caixa(o: &Objeto<'_>) -> Option<f64> {
 }
 
 /// Quebra um parágrafo nos espaços para caber em `largura`; palavra maior que ela fica inteira, como no AutoCAD.
-/// A medida é a do texto como o app o desenha (sem fator de largura nem troca de altura), para a linha caber na tela e no PDF.
-fn quebrar(paragrafo: &str, altura: f64, largura: f64) -> Vec<String> {
-    let medir = |t: &str| largura_do_conteudo(&t.replace(SEM_QUEBRA, " "), altura);
+/// A medida é a do texto como o app o desenha, para a linha caber na tela e no PDF.
+fn quebrar(paragrafo: &Linha, largura: f64) -> Vec<Linha> {
+    let medir = |t: &str| largura_do_conteudo(&t.replace(SEM_QUEBRA, " "), paragrafo.altura) * paragrafo.largura;
     let mut linhas = vec![String::new()];
     let mut usado = 0.0;
-    for pedaco in paragrafo.split_inclusive(' ') {
+    for pedaco in paragrafo.texto.split_inclusive(' ') {
         let palavra = pedaco.trim_end_matches(' ');
         let linha = linhas.last_mut().expect("sempre há uma linha");
         if !palavra.is_empty() && !linha.trim().is_empty() && usado + medir(palavra) > largura * (1.0 + 1e-9) {
@@ -912,7 +956,7 @@ fn quebrar(paragrafo: &str, altura: f64, largura: f64) -> Vec<String> {
             usado += medir(pedaco);
         }
     }
-    linhas
+    linhas.into_iter().map(|texto| Linha { texto, ..paragrafo.clone() }).collect()
 }
 
 /// Um `MTEXT` vira uma entidade `Texto` por linha (o motor só tem texto de uma linha).
@@ -926,33 +970,26 @@ fn mtext(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<Vec<NovaEntidade>> {
             bruto.push_str(v);
         }
     }
-    let mut linhas = limpar_mtext(&decodificar_texto(&bruto));
+    let mut linhas = limpar_mtext(&decodificar_texto(&bruto), altura);
     if let Some(largura) = largura_da_caixa(o) {
-        linhas = linhas.iter().flat_map(|l| quebrar(l, altura, largura)).collect();
+        linhas = linhas.iter().flat_map(|l| quebrar(l, largura)).collect();
     }
     let rotacao = o.numero(50).or_else(|| Some(o.numero(21)?.atan2(o.numero(11)?).to_degrees())).unwrap_or(0.0);
     let ancora = (o.numero(71).map_or(1, |a| a as i32) - 1).clamp(0, 8);
     let h = [AlinhaH::Esquerda, AlinhaH::Centro, AlinhaH::Direita][(ancora % 3) as usize];
     let v = [AlinhaV::Topo, AlinhaV::Meio, AlinhaV::Baixo][(ancora / 3) as usize];
-    let passo = altura * ENTRELINHA_MTEXT;
     let (seno, cosseno) = rotacao.to_radians().sin_cos();
-    let n = linhas.len() as f64;
     let camada = camada_da(o, camadas);
     let cor = cor_da_entidade(o);
-    let feitas = linhas
+    let feitas = empilhar(&linhas, v)
         .into_iter()
-        .enumerate()
-        .filter(|(_, l)| !l.trim().is_empty())
-        .map(|(i, conteudo)| {
-            let conteudo = conteudo.replace(SEM_QUEBRA, " ");
-            // Quanto esta linha fica abaixo do ponto (para baixo do texto = (sen, -cos)).
-            let abaixo = match v {
-                AlinhaV::Meio => i as f64 - (n - 1.0) / 2.0,
-                AlinhaV::Baixo => i as f64 - (n - 1.0),
-                _ => i as f64,
-            } * passo;
+        .zip(linhas)
+        .filter(|(_, l)| !l.texto.trim().is_empty())
+        .map(|(abaixo, Linha { texto, altura, largura })| {
+            let conteudo = texto.replace(SEM_QUEBRA, " ");
+            // Para baixo do texto = (sen, -cos).
             let ponto = Ponto::novo(p.x + seno * abaixo, p.y - cosseno * abaixo);
-            NovaEntidade { camada, cor, geometria: Geometria::Texto { ponto, altura, rotacao, conteudo, h, v }, props: props_da(o), espaco: espaco_do(o) }
+            NovaEntidade { camada, cor, geometria: Geometria::Texto { ponto, altura, rotacao, conteudo, h, v }, props: props_do_texto(o, largura), espaco: espaco_do(o) }
         })
         .collect();
     Some(feitas)
@@ -1069,7 +1106,7 @@ impl Perdas {
         }
         if matches!(o.tipo, "TEXT" | "ATTRIB") {
             let estilo = o.primeiro(7).is_some_and(|e| !e.trim().eq_ignore_ascii_case("STANDARD"));
-            self.contar("aviso.textoSimplificado", estilo || difere(41, 1.0) || difere(51, 0.0) || inteiro(71) != 0 || matches!(inteiro(72), 3 | 5));
+            self.contar("aviso.textoSimplificado", estilo || difere(51, 0.0) || inteiro(71) != 0 || matches!(inteiro(72), 3 | 5));
         }
         self.contar("aviso.atributoSolto", o.tipo == "ATTRIB");
         let linha = self.tipo_de_linha(o.primeiro(6));

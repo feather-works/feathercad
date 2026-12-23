@@ -738,7 +738,7 @@
     "escalaDeLinha": "A escala dos tracejados do arquivo ($LTSCALE) não é usada.",
     "linhaTrocada": "{n} tipo(s) de linha trocam pelo mais parecido, ou perdem a escala própria.",
     "atributoSolto": "{n} atributo(s) de bloco viram texto comum ou ficam de fora.",
-    "textoSimplificado": "{n} texto(s) entram sem a fonte, a largura ou a inclinação do arquivo.",
+    "textoSimplificado": "{n} texto(s) entram sem a fonte ou a inclinação do arquivo.",
     "larguraIgnorada": "{n} polilinha(s) têm largura própria, que o app não mostra.",
     "convertidos": "{n} objeto(s) entram convertidos em linhas, textos ou blocos: {tipos}.",
     "mascaraIgnorada": "{n} máscara(s) (WIPEOUT) ficam de fora: o que elas escondiam aparece no desenho.",

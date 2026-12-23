@@ -10,7 +10,7 @@ use feathercad_core::quadro::{montar_com_selecao, BYTES_POR_MARCA};
 use feathercad_core::vista::Vista;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-use crate::fonte::{altura_da_fonte, escrever, Ancora, Fonte, ESQUERDA_BASE};
+use crate::fonte::{altura_da_fonte, escrever, escrever_com_largura, Ancora, Fonte, ESQUERDA_BASE};
 use crate::json::Res;
 use crate::medidas::ponto_de_rotulo;
 
@@ -78,6 +78,7 @@ struct Texto {
     y: f32,
     altura: f32,
     giro: f32,
+    largura: f32,
     h: u8,
     v: u8,
     cor: u32,
@@ -107,10 +108,12 @@ fn ler_quadro(b: &[u8]) -> Res<Lido> {
     let nt = u32_em(b, o) as usize;
     o += 4;
     let mut textos = Vec::with_capacity(nt);
+    // 5 × f32, 2 × u8, cor, tamanho
+
     for _ in 0..nt {
-        let tam = u16::from_le_bytes([b[o + 22], b[o + 23]]) as usize;
-        textos.push(Texto { x: f32_em(b, o), y: f32_em(b, o + 4), altura: f32_em(b, o + 8), giro: f32_em(b, o + 12), h: b[o + 16], v: b[o + 17], cor: u32_em(b, o + 18), conteudo: String::from_utf8_lossy(&b[o + 24..o + 24 + tam]).into_owned() });
-        o += 24 + tam;
+        let tam = u16::from_le_bytes([b[o + 26], b[o + 27]]) as usize;
+        textos.push(Texto { x: f32_em(b, o), y: f32_em(b, o + 4), altura: f32_em(b, o + 8), giro: f32_em(b, o + 12), largura: f32_em(b, o + 16), h: b[o + 20], v: b[o + 21], cor: u32_em(b, o + 22), conteudo: String::from_utf8_lossy(&b[o + 28..o + 28 + tam]).into_owned() });
+        o += 28 + tam;
     }
     let (preenchimentos, o) = ler_preenchimentos(b, o);
     Ok(Lido { segmentos, textos, preenchimentos, cortes: ler_cortes(b, o) })
@@ -346,7 +349,7 @@ fn desenhar_faixa(pix: &mut Pixmap, (preenchimentos, segmentos, textos): (&[Pree
         }
     }
     for t in textos {
-        escrever(pix, fonte, &t.conteudo, t.x, t.y, altura_da_fonte(fonte, t.altura), t.giro, rgb(t.cor), Ancora { h: t.h, v: t.v }, false);
+        escrever_com_largura(pix, fonte, &t.conteudo, t.largura, t.x, t.y, altura_da_fonte(fonte, t.altura), t.giro, rgb(t.cor), Ancora { h: t.h, v: t.v }, false);
     }
 }
 

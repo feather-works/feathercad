@@ -286,6 +286,9 @@ teto (ou padrão com > 20 mil traços) sai só com o contorno: `aviso.hachuraSoC
 e no PDF. **Limites de tela não valem no papel** (`Contexto::papel` em `quadro.rs`): o PDF leva texto de qualquer tamanho, só troca
 hachura por mancha abaixo de 0,5 pt entre linhas, e deixa de fora os pontos de bloco em camada sem "Plotar" (cotas). Só os pontos:
 há carimbo real com o logotipo numa camada dessas.
+**Largura da letra:** `Propriedades::largura_texto` (o `41` do TEXT, o `\W` do MTEXT), um f32 a mais no Texto do FCQ1; tela, PDF, MCP,
+DXF e `.fcdz` a levam. No MTEXT cada linha tem a altura (`\H`) e a largura do começo dela; troca no meio da linha não aparece. Falta:
+campo no painel de propriedades, e o clique e a caixa do texto ainda contam a largura normal.
 
 **Perguntas ainda sem resposta do usuário** (`docs/FUNCIONALIDADES.md`, fim): hachura na fase 1? linguagem de
 macro (só `.SCR` ou a da suíte)? georreferência só UTM/WGS84? importar PDF vetorial pelo FeatherPDF?
