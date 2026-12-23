@@ -239,11 +239,43 @@ struct Preenchimento {
     lacos: Vec<Vec<(f64, f64)>>,
 }
 
+/// Uma máscara: cobre o que veio antes dela (os primeiros `segmentos`, `textos` e `preenchimentos` do quadro).
+struct Corte {
+    camada: usize,
+    segmentos: usize,
+    textos: usize,
+    preenchimentos: usize,
+    lacos: Vec<Vec<(f64, f64)>>,
+}
+
 #[derive(Default)]
 struct Quadro {
     segmentos: Vec<Segmento>,
     textos: Vec<Texto>,
     preenchimentos: Vec<Preenchimento>,
+    cortes: Vec<Corte>,
+}
+
+/// O que se desenha entre uma máscara e a seguinte (sem máscara, o quadro todo).
+struct Faixa<'a> {
+    segmentos: &'a [Segmento],
+    textos: &'a [Texto],
+    preenchimentos: &'a [Preenchimento],
+}
+
+impl Quadro {
+    /// A faixa entre a máscara `i - 1` e a `i`.
+    fn faixa(&self, i: usize) -> Faixa<'_> {
+        let ate = |i: usize| self.cortes.get(i).map_or((self.segmentos.len(), self.textos.len(), self.preenchimentos.len()), |c| (c.segmentos, c.textos, c.preenchimentos));
+        let ((s0, t0, p0), (s, t, p)) = (if i == 0 { (0, 0, 0) } else { ate(i - 1) }, ate(i));
+        Faixa { segmentos: &self.segmentos[s0..s], textos: &self.textos[t0..t], preenchimentos: &self.preenchimentos[p0..p] }
+    }
+}
+
+impl Faixa<'_> {
+    fn vazia(&self) -> bool {
+        self.segmentos.is_empty() && self.textos.is_empty() && self.preenchimentos.is_empty()
+    }
 }
 
 struct Leitor<'a> {
@@ -270,6 +302,15 @@ impl Leitor<'_> {
     fn f32(&mut self) -> Result<f64, String> {
         Ok(f64::from(f32::from_le_bytes(self.pegar(4)?.try_into().map_err(|_| "quadro truncado")?)))
     }
+    fn lacos(&mut self) -> Result<Vec<Vec<(f64, f64)>>, String> {
+        let n = self.u32()?;
+        (0..n)
+            .map(|_| {
+                let nv = self.u32()?;
+                (0..nv).map(|_| Ok((self.f32()?, self.f32()?))).collect()
+            })
+            .collect()
+    }
 }
 
 /// Lê um quadro `FCQ1` (o fundo, se houver, é ignorado).
@@ -295,17 +336,20 @@ fn ler_quadro(bytes: &[u8]) -> Result<Quadro, String> {
         q.textos.push(Texto { x, y, altura, giro, h, v, cor, conteudo });
     }
     for _ in 0..l.u32()? {
-        let cor = l.u32()?;
-        let mut lacos = Vec::new();
+        q.preenchimentos.push(Preenchimento { cor: l.u32()?, lacos: l.lacos()? });
+    }
+    let marcas = l.u32()? as usize + l.u32()? as usize;
+    l.pegar(marcas * quadro::BYTES_POR_MARCA)?;
+    for _ in 0..l.u32()? {
+        l.pegar(24)?;
+        let n = usize::from(l.u16()?);
+        l.pegar(n)?;
+    }
+    if l.i < bytes.len() {
         for _ in 0..l.u32()? {
-            let nv = l.u32()?;
-            let mut laco = Vec::with_capacity(nv as usize);
-            for _ in 0..nv {
-                laco.push((l.f32()?, l.f32()?));
-            }
-            lacos.push(laco);
+            let [camada, segmentos, textos, preenchimentos, _imagens] = [l.u32()?, l.u32()?, l.u32()?, l.u32()?, l.u32()?].map(|n| n as usize);
+            q.cortes.push(Corte { camada, segmentos, textos, preenchimentos, lacos: l.lacos()? });
         }
-        q.preenchimentos.push(Preenchimento { cor, lacos });
     }
     Ok(q)
 }
@@ -483,25 +527,29 @@ fn largura_do_traco(espessura_px: f64) -> f64 {
     }
 }
 
-/// O conteúdo de uma página (`altura_pt`: para virar o eixo Y).
-fn conteudo(q: &Quadro, altura_pt: f64, papel: bool) -> Vec<u8> {
+/// Uma área cheia (par-ímpar).
+fn encher(lacos: &[Vec<(f64, f64)>], (r, g, b): (f64, f64, f64), altura_pt: f64, o: &mut Vec<u8>) {
+    o.extend(format!("{} {} {} rg\n", n(r), n(g), n(b)).bytes());
+    for laco in lacos.iter().filter(|l| l.len() >= 3) {
+        for (i, (px, py)) in laco.iter().enumerate() {
+            o.extend(format!("{} {} {}\n", n(*px), n(altura_pt - *py), if i == 0 { "m" } else { "l" }).bytes());
+        }
+        o.extend(b"h\n");
+    }
+    o.extend(b"f*\n");
+}
+
+/// O conteúdo de uma faixa da página (`altura_pt`: para virar o eixo Y).
+fn conteudo(q: &Faixa<'_>, altura_pt: f64, papel: bool) -> Vec<u8> {
     let mut o: Vec<u8> = Vec::new();
     let y = |v: f64| altura_pt - v;
-    for p in &q.preenchimentos {
-        let (r, g, b) = cor_do_preenchimento(p.cor, papel);
-        o.extend(format!("{} {} {} rg\n", n(r), n(g), n(b)).bytes());
-        for laco in p.lacos.iter().filter(|l| l.len() >= 3) {
-            for (i, (px, py)) in laco.iter().enumerate() {
-                o.extend(format!("{} {} {}\n", n(*px), n(y(*py)), if i == 0 { "m" } else { "l" }).bytes());
-            }
-            o.extend(b"h\n");
-        }
-        o.extend(b"f*\n");
+    for p in q.preenchimentos {
+        encher(&p.lacos, cor_do_preenchimento(p.cor, papel), altura_pt, &mut o);
     }
     o.extend(b"1 J 1 j\n");
     let mut atual: Option<(u32, i64)> = None;
     let mut aberto = false;
-    for s in &q.segmentos {
+    for s in q.segmentos {
         let chave = (s.cor, (s.espessura * 100.0).round() as i64);
         if atual != Some(chave) {
             if aberto {
@@ -517,7 +565,7 @@ fn conteudo(q: &Quadro, altura_pt: f64, papel: bool) -> Vec<u8> {
     if aberto {
         o.extend(b"S\n");
     }
-    for t in &q.textos {
+    for t in q.textos {
         escrever_texto(t, altura_pt, papel, &mut o);
     }
     o
@@ -559,25 +607,42 @@ fn escrever_texto(t: &Texto, altura_pt: f64, papel: bool, o: &mut Vec<u8>) {
 /// Uma página: o quadro da `janela` cabendo no papel (em pé ou deitado, conforme a janela).
 /// O conteúdo da página desenhado camada por camada, cada uma marcada como camada do PDF (`/OC /Ln BDC ... EMC`),
 /// para o leitor poder ligar e desligar; camada desligada ou congelada fica de fora (sem "Plotar" entra, mas começa
-/// desligada no leitor: ver `exportar`). Devolve também
-/// os índices das camadas que entraram.
+/// desligada no leitor: ver `exportar`). A máscara cobre o que veio antes dela em qualquer camada: com máscaras, a página
+/// sai faixa a faixa, e cada máscara na camada dona dela. Devolve também os índices das camadas que entraram, em ordem.
 fn por_camadas(doc: &Documento, vista: &Vista, altura_pt: f64, papel: bool, onde: (&Espaco, Caixa)) -> Result<(Vec<u8>, Vec<usize>), String> {
-    let mut o = Vec::new();
-    let mut usadas = Vec::new();
+    let mascaras = doc.blocos_com_mascara();
+    let mut quadros = Vec::new();
     for (i, c) in doc.camadas().iter().enumerate() {
         if !c.visivel() || !doc.entidades().iter().any(|e| e.camada == i && e.espaco == *onde.0) {
             continue;
         }
-        let q = ler_quadro(&quadro::montar_fino_da_camada(doc, vista, true, TOLERANCIA_DO_ARCO_NO_PAPEL_PX, i, onde, None))?;
-        if q.segmentos.is_empty() && q.preenchimentos.is_empty() && q.textos.is_empty() {
-            continue;
-        }
-        o.extend(format!("/OC /L{i} BDC\n").bytes());
-        o.extend(conteudo(&q, altura_pt, papel));
-        o.extend(b"EMC\n");
-        usadas.push(i);
+        let q = ler_quadro(&quadro::montar_fino_da_camada(doc, vista, true, TOLERANCIA_DO_ARCO_NO_PAPEL_PX, i, onde, mascaras.as_deref()))?;
+        quadros.push((i, q));
     }
-    Ok((o, usadas))
+    let mut o = Vec::new();
+    let mut usadas = std::collections::BTreeSet::new();
+    let mut na_camada = |i: usize, corpo: Vec<u8>| {
+        o.extend(format!("/OC /L{i} BDC\n").bytes());
+        o.extend(corpo);
+        o.extend(b"EMC\n");
+        usadas.insert(i);
+    };
+    // Os cortes são os mesmos no quadro de cada camada.
+    let cortes = quadros.first().map_or(&[][..], |(_, q)| &q.cortes);
+    for k in 0..=cortes.len() {
+        for (i, q) in &quadros {
+            let faixa = q.faixa(k);
+            if !faixa.vazia() {
+                na_camada(*i, conteudo(&faixa, altura_pt, papel));
+            }
+        }
+        if let Some(c) = cortes.get(k) {
+            let mut mascara = Vec::new();
+            encher(&c.lacos, (1.0, 1.0, 1.0), altura_pt, &mut mascara);
+            na_camada(c.camada, mascara);
+        }
+    }
+    Ok((o, usadas.into_iter().collect()))
 }
 
 /// Uma página desenhada: largura, altura (pt), conteúdo e camadas usadas.
@@ -754,24 +819,34 @@ pub fn miniatura_svg(doc: &Documento, largura: f64, altura: f64) -> Option<Strin
     let vista = Vista { centro: Ponto::novo((janela.0.x + janela.1.x) / 2.0, (janela.0.y + janela.1.y) / 2.0), escala, largura, altura, rotacao_x: 0.0, rotacao_z: 0.0 };
     let q = ler_quadro(&quadro::montar_fino(doc, &vista, false, 0.3)).ok()?;
     let cor = |c: u32| format!("#{:06X}", c & 0xFF_FFFF);
-    let mut svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {largura} {altura}\" preserveAspectRatio=\"xMidYMid meet\"><rect width=\"100%\" height=\"100%\" fill=\"#1F252C\"/>");
-    for p in &q.preenchimentos {
+    const FUNDO: &str = "#1F252C";
+    let mut svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {largura} {altura}\" preserveAspectRatio=\"xMidYMid meet\"><rect width=\"100%\" height=\"100%\" fill=\"{FUNDO}\"/>");
+    let caminho = |lacos: &[Vec<(f64, f64)>]| {
         let mut d = String::new();
-        for laco in p.lacos.iter().filter(|l| l.len() >= 3) {
+        for laco in lacos.iter().filter(|l| l.len() >= 3) {
             for (i, (x, y)) in laco.iter().enumerate() {
                 d.push_str(&format!("{}{:.1} {:.1}", if i == 0 { "M" } else { "L" }, x, y));
             }
             d.push('Z');
         }
-        svg.push_str(&format!("<path d=\"{d}\" fill=\"{}\" fill-opacity=\"0.5\" fill-rule=\"evenodd\"/>", cor(p.cor)));
-    }
+        d
+    };
     let passo = q.segmentos.len().div_ceil(MAX_TRACOS_NA_MINIATURA).max(1);
-    let mut por_cor: std::collections::BTreeMap<u32, String> = std::collections::BTreeMap::new();
-    for s in q.segmentos.iter().step_by(passo) {
-        por_cor.entry(s.cor).or_default().push_str(&format!("M{:.1} {:.1}L{:.1} {:.1}", s.x1, s.y1, s.x2, s.y2));
-    }
-    for (c, d) in por_cor {
-        svg.push_str(&format!("<path d=\"{d}\" stroke=\"{}\" stroke-width=\"0.8\" fill=\"none\" stroke-linecap=\"round\"/>", cor(c)));
+    for k in 0..=q.cortes.len() {
+        let faixa = q.faixa(k);
+        for p in faixa.preenchimentos {
+            svg.push_str(&format!("<path d=\"{}\" fill=\"{}\" fill-opacity=\"0.5\" fill-rule=\"evenodd\"/>", caminho(&p.lacos), cor(p.cor)));
+        }
+        let mut por_cor: std::collections::BTreeMap<u32, String> = std::collections::BTreeMap::new();
+        for s in faixa.segmentos.iter().step_by(passo) {
+            por_cor.entry(s.cor).or_default().push_str(&format!("M{:.1} {:.1}L{:.1} {:.1}", s.x1, s.y1, s.x2, s.y2));
+        }
+        for (c, d) in por_cor {
+            svg.push_str(&format!("<path d=\"{d}\" stroke=\"{}\" stroke-width=\"0.8\" fill=\"none\" stroke-linecap=\"round\"/>", cor(c)));
+        }
+        if let Some(c) = q.cortes.get(k) {
+            svg.push_str(&format!("<path d=\"{}\" fill=\"{FUNDO}\" fill-rule=\"evenodd\"/>", caminho(&c.lacos)));
+        }
     }
     svg.push_str("</svg>");
     Some(svg)

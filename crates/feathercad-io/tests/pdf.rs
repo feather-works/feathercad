@@ -365,3 +365,31 @@ fn o_layout_sai_no_papel_e_na_escala_dele_recortado_pela_moldura() {
     let modelo = exportar_folhas(&d, &Opcoes { papel: Papel::A3, orientacao: Orientacao::Automatica, modo_papel: true }).unwrap();
     assert_eq!(tracos_em_mm(&modelo).len(), 2, "só as duas linhas do Modelo");
 }
+
+/// A máscara cobre o que veio antes em qualquer camada e nada do que vem depois; cada pedaço sai na camada dele.
+#[test]
+fn a_mascara_sai_entre_o_que_cobre_e_o_que_vem_depois_na_camada_dela() {
+    use feathercad_core::documento::{Camada, MASCARA};
+    let nova = |camada, geometria| NovaEntidade { camada, cor: None, geometria, props: Propriedades::default(), espaco: Default::default() };
+    let linha = |y| Geometria::Linha { a: Ponto::novo(0.0, y), b: Ponto::novo(100.0, y) };
+    let texto = |s: &str| Geometria::Texto { ponto: Ponto::novo(20.0, 20.0), altura: 5.0, rotacao: 0.0, conteudo: s.into(), h: AlinhaH::Esquerda, v: AlinhaV::Base };
+    let Geometria::Polilinha { vertices, .. } = retangulo(10.0, 10.0, 50.0, 50.0) else { unreachable!() };
+    let mascara = Geometria::Hachura { contornos: vec![vertices], padrao: Vec::new(), nome: MASCARA.into() };
+    let camadas = ["0", "Coberta", "Máscaras"].map(|n| Camada::nova(n, 0xFF_FF_FF)).to_vec();
+    let doc = |com: bool| {
+        let mut pecas = vec![nova(1, linha(20.0)), nova(1, texto("ANTES")), nova(2, mascara.clone()), nova(1, texto("DEPOIS")), nova(0, linha(30.0))];
+        if !com {
+            pecas.remove(2);
+        }
+        Documento::de_partes_com_blocos(camadas.clone(), 0, Vec::new(), pecas)
+    };
+    let pdf = exportar_folhas(&doc(true), &Opcoes::default()).unwrap();
+    let onde = |trecho: &str| pdf.windows(trecho.len()).position(|w| w == trecho.as_bytes()).unwrap_or_else(|| panic!("falta {trecho}"));
+    let ordem = [onde("/OC /L1 BDC"), onde("(ANTES)"), onde("/OC /L2 BDC"), onde("1 1 1 rg"), onde("/OC /L0 BDC"), onde("(DEPOIS)")];
+    assert!(ordem.windows(2).all(|w| w[0] < w[1]), "{ordem:?}");
+    assert!(!contem(&exportar_folhas(&doc(false), &Opcoes::default()).unwrap(), b"/L2 BDC"));
+    // A miniatura também: o traço coberto, a máscara opaca na cor do fundo, o de cima.
+    let svg = feathercad_io::pdf::miniatura_svg(&doc(true), 100.0, 100.0).unwrap();
+    assert_eq!(svg.matches("stroke=").count(), 2);
+    assert!(svg.find("stroke=").unwrap() < svg.rfind("fill=\"#1F252C\"").unwrap() && svg.rfind("fill=\"#1F252C\"").unwrap() < svg.rfind("stroke=").unwrap());
+}
