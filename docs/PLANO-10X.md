@@ -72,7 +72,7 @@ sem entender o objeto. É o que faz "ler todos os DXF" ser verdade.
 
 | Ainda cai fora hoje | Plano |
 |---|---|
-| XLINE/RAY, WIPEOUT, MLINE, TOLERANCE, SHAPE | Entidades próprias, na ordem de uso: XLINE/RAY, WIPEOUT (máscara), MLINE |
+| XLINE/RAY, MLINE, TOLERANCE, SHAPE | Entidades próprias, na ordem de uso: XLINE/RAY, MLINE (WIPEOUT: feito, 23/12) |
 | IMAGE/UNDERLAY (PDF, DWF, DGN) | Referência por caminho + moldura; PDF vetorial depende do FeatherPDF |
 | VIEWPORT (espaço do papel) | Junto com a Fase 3 |
 | POLYLINE 3D/malha, LINE com Z, REGION, 3DSOLID, MESH, SURFACE | Z preservado em `Bruto`; exibir a projeção 2D como cinza |

@@ -147,7 +147,8 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
 - **`.fcdz` formato 2** só quando há algo no papel (`papel_de_fabrica()` = não há; aí grava 1 e a versão anterior abre). A
   versão anterior **recusa** o 2 com aviso: ela ignoraria o que não conhece e misturaria o papel no desenho. Formato 1 lido:
   o que foi desenhado com a aba aberta vem para o Modelo, onde aparecia (`aviso.papelNoModelo`).
-  **Formato 3** só com o desenho em polegada ou pé (a versão anterior o abriria como sem unidade).
+  **Formato 3** só com o desenho em polegada ou pé, ou com máscara (a versão anterior o abriria como sem unidade, ou com a
+  máscara cheia de cor).
 - **Unidades**: `mm`, `cm`, `m`, `in`, `ft` (`Unidade`, com o fator e o `$INSUNITS`). Abrir nunca converte a geometria. DXF em
   `in`/`ft` pede para conferir a escala (`feathercad_io::conferir_unidade`), fora de `Aberto::avisos`: esses são perdas e
   barram o gravar por cima. Cota arquitetônica (5'-3") não existe.
@@ -269,9 +270,13 @@ DXF e `.fcdz` e reabram; relatório por arquivo: `cargo test --manifest-path cra
 SOLID/TRACE (viram `Hachura` sólida, cantos na ordem 1-2-4-3), 3DFACE (contorno fechado, Z some), POINT
 (`Geometria::Ponto`, cruz de 3 px), MINSERT (matriz expandida, máx. 5000), ACAD_TABLE / ARC_DIMENSION /
 LARGE_RADIAL_DIMENSION (INSERT do bloco anônimo). MULTILEADER (linhas até o pouso + dogleg + texto) e
-LEADER (polilinha pelos vértices, reta também no trajeto spline), os dois sem ponta de seta. Ainda de fora (aviso): WIPEOUT (o quadro
-pinta áreas, traços e textos em três passadas, sem a ordem do arquivo: falta a ordem no FCQ1, na tela e no PDF), REGION, OLE2FRAME,
-RAY/XLINE (linhas infinitas), 3DSOLID, MESH. **DXF R12 gravado:** elipse/spline saem como POLYLINE; hachura de padrão
+LEADER (polilinha pelos vértices, reta também no trajeto spline), os dois sem ponta de seta. **Máscara (WIPEOUT):** é uma
+`Hachura` sem padrão de nome `documento::MASCARA` (`Geometria::eh_mascara`): cobre o que vem antes dela na lista e nada do que vem
+depois. O FCQ1 guarda os cortes no fim (sem máscara a seção não existe) e quem pinta (`area.rs`, `imagem.rs` do MCP, `pdf.rs`) vai
+faixa a faixa; no PDF cada pedaço sai no `/OC` da sua camada, e o quadro de cada camada traz os cortes de todas. Na vista girada
+não corta. A ordem vem do `SORTENTSTABLE` (`Ordem`, no leitor), usado só se o arquivo tem máscara (sem ela, aviso como antes);
+invertida, escondida ou com o recorte desligado fica de fora (`aviso.mascaraIgnorada`). Grava no R2004; o R12 não tem
+(`aviso.mascaraNaoGravada`). Ainda de fora (aviso): REGION, OLE2FRAME, RAY/XLINE (linhas infinitas), 3DSOLID, MESH. **DXF R12 gravado:** elipse/spline saem como POLYLINE; hachura de padrão
 sai como `LINE`s (traço contínuo) e sólida sem ilha como triângulos `SOLID` (`geom::triangular`, corte de orelhas) —
 avisa `aviso.hachuraDecomposta`; sólida com ilha sai em trapézios `SOLID` (`geom::faixas_cheias`), e a que passa do
 teto (ou padrão com > 20 mil traços) sai só com o contorno: `aviso.hachuraSoContorno`. O `.fcdz` guarda a hachura de verdade. Não há `.dwg` (formato fechado).
