@@ -982,6 +982,26 @@ fn multileader_vira_linha_ate_o_pouso_mais_o_dogleg_e_o_texto() {
 }
 
 #[test]
+fn leader_vira_polilinha_solto_e_dentro_de_bloco() {
+    // O `11` é da direção horizontal, não um vértice; `72` = 1 é trajeto spline, que passa pelos mesmos vértices.
+    let leader = |trajeto: u8| format!("0\nLEADER\n8\nCHAMADA\n62\n1\n71\n1\n72\n{trajeto}\n73\n0\n76\n3\n10\n0\n20\n0\n30\n0\n10\n5\n20\n5\n30\n0\n10\n9\n20\n5\n30\n0\n211\n1\n221\n0\n231\n0\n");
+    let dxf = format!(
+        "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nB\n10\n0\n20\n0\n{}0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{}0\nENDSEC\n0\nEOF\n",
+        leader(0),
+        leader(1)
+    );
+    let a = abrir(dxf.as_bytes()).unwrap();
+    assert_eq!(chaves(&a.avisos), ["aviso.convertidos"], "{:?}", a.avisos);
+    assert_eq!((a.doc.camadas()[a.doc.entidades()[0].camada].nome.as_str(), a.doc.entidades()[0].cor), ("CHAMADA", Some(0xFF0000)));
+    for g in [&a.doc.entidades()[0].geometria, &a.doc.blocos()[0].entidades[0].geometria] {
+        let Geometria::Polilinha { vertices, fechada: false } = g else { panic!("{g:?}") };
+        assert_eq!(vertices.iter().map(|v| v.p).collect::<Vec<_>>(), [p(0.0, 0.0), p(5.0, 5.0), p(9.0, 5.0)]);
+    }
+    let curto = abrir(b"0\nSECTION\n2\nENTITIES\n0\nLEADER\n8\n0\n10\n0\n20\n0\n0\nENDSEC\n0\nEOF\n").unwrap();
+    assert!(curto.avisos.iter().any(|m| m.chave == "aviso.entidadesIgnoradas"), "{:?}", curto.avisos);
+}
+
+#[test]
 fn circuit_diagram_grava_todas_as_hachuras_no_dxf() {
     let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testes/amostras-terceiros/Circuit diagram_OXB_T.dxf");
     let a = abrir(&fs::read(raiz).unwrap()).unwrap();

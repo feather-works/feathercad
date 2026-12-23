@@ -418,6 +418,21 @@ fn spline(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
         geometria: Geometria::Polilinha { vertices: vertices.into_iter().map(|p| Vertice { p, bulge: 0.0 }).collect(), fechada }, props: props_da(o), espaco: espaco_do(o) })
 }
 
+/// Um `LEADER` (a chamada antiga): os vértices viram uma polilinha, sem a ponta de seta. O texto é outra entidade do arquivo.
+/// shortcut: o trajeto spline (`72` = 1) sai reto de vértice a vértice; suavizar quando o motor tiver spline.
+fn leader(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
+    let mut vertices: Vec<Vertice> = Vec::new();
+    for (c, v) in &o.tags {
+        match (*c, numero(v), vertices.last_mut()) {
+            (10, Some(x), _) => vertices.push(Vertice { p: Ponto::novo(x, 0.0), bulge: 0.0 }),
+            (20, Some(y), Some(u)) => u.p.y = y,
+            (30, Some(z), Some(u)) => u.p.z = z,
+            _ => {}
+        }
+    }
+    (vertices.len() >= 2).then(|| NovaEntidade { camada: camada_da(o, camadas), cor: cor_da_entidade(o), geometria: Geometria::Polilinha { vertices, fechada: false }, props: props_da(o), espaco: espaco_do(o) })
+}
+
 /// Uma chamada de um `MULTILEADER`: linhas até o ponto de pouso e o pedaço horizontal (dogleg).
 #[derive(Default)]
 struct Chamada {
@@ -907,7 +922,7 @@ impl Perdas {
         let difere = |c: i32, padrao: f64| o.numero(c).is_some_and(|v| (v - padrao).abs() > 1e-9);
         let inteiro = |c: i32| o.numero(c).map_or(0, |v| v as i32);
         let convertida = match o.tipo {
-            "MTEXT" | "DIMENSION" | "ARC_DIMENSION" | "LARGE_RADIAL_DIMENSION" | "ACAD_TABLE" | "ELLIPSE" | "SPLINE" | "MULTILEADER" => true,
+            "MTEXT" | "DIMENSION" | "ARC_DIMENSION" | "LARGE_RADIAL_DIMENSION" | "ACAD_TABLE" | "ELLIPSE" | "SPLINE" | "LEADER" | "MULTILEADER" => true,
             "INSERT" if inteiro(70) > 1 || inteiro(71) > 1 => true,
             "HATCH" if inteiro(450) == 1 || hachura_aproximada(o) => true,
             // Curva ajustada (2) ou spline (4) feita de polilinha: fica só o traçado.
@@ -916,7 +931,7 @@ impl Perdas {
             _ => return, // fica de fora inteira: já é contada em `Ignorados`
         };
         if convertida {
-            let nome = ["MTEXT", "ACAD_TABLE", "ELLIPSE", "SPLINE", "MULTILEADER", "INSERT", "HATCH", "POLYLINE"].into_iter().find(|t| *t == o.tipo).unwrap_or("DIMENSION");
+            let nome = ["MTEXT", "ACAD_TABLE", "ELLIPSE", "SPLINE", "LEADER", "MULTILEADER", "INSERT", "HATCH", "POLYLINE"].into_iter().find(|t| *t == o.tipo).unwrap_or("DIMENSION");
             *self.convertidas.entry(nome).or_default() += 1;
         }
         if matches!(o.tipo, "LWPOLYLINE" | "POLYLINE") {
@@ -1172,6 +1187,7 @@ fn entidade(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<Nova
         "IMAGE" => (imagem(o, &l.imagens, camadas), 0),
         "ELLIPSE" => (elipse(o, camadas), 0),
         "SPLINE" => (spline(o, camadas), 0),
+        "LEADER" => (leader(o, camadas), 0),
         "MULTILEADER" => {
             match multileader(o, camadas) {
                 Some(v) => saida.extend(v),
