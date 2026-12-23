@@ -77,6 +77,8 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   Por isso `quadro::montar_deslocado` não recorta pela janela; `Cena::pintar` pula os textos fora dela.
   Medido em release, por movimento do mouse: 50 mil linhas + 5 mil textos, 63 ms → 1,2 ms; 2 mil + 200, 0,75 → 0,02 ms.
 - `config.json` estragado vira `config.json.ruim` em vez de ser regravado por cima ao abrir.
+- **Trocar a unidade** (`definir_unidade`) não converte nada: a escala das janelas de layout muda junto, para elas seguirem
+  mostrando o mesmo pedaço (DXF marcado em pés e desenhado em mm: 1:304,8 vira 1:1).
 - **Snap** (22/12/2026): `snap::achar` percorre só as caixas das entidades (`Documento::caixas_do_snap`, 32 bytes cada, uma
   vez por `versao`, como o mapa de ids) e abre as que contêm o cursor. A camada é conferida na hora. Por movimento: 2 mil
   0,063 → 0,006 ms; 50 mil 1,6 → 0,17; 200 mil 6,6 → 0,64. O 1º movimento depois de editar refaz as caixas e custa

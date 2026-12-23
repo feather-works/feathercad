@@ -602,7 +602,13 @@ impl Documento {
     /// Troca a unidade **depois** de o desenho existir: conta como alteração (fica "sujo").
     pub fn definir_unidade(&mut self, u: Option<Unidade>) {
         if self.unidade != u {
+            let antes = self.milimetros_da_unidade();
             self.unidade = u;
+            // Nada é convertido: a janela do layout segue mostrando o mesmo pedaço do desenho, e o que muda é a escala escrita.
+            let k = self.milimetros_da_unidade() / antes;
+            for v in self.layouts.iter_mut().flat_map(|l| &mut l.viewports).filter(|v| !v.automatica()) {
+                v.escala_modelo *= k;
+            }
             self.mudou();
         }
     }

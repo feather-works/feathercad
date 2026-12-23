@@ -498,6 +498,19 @@ mod testes {
     }
 
     #[test]
+    fn trocar_a_unidade_nao_muda_o_que_a_janela_mostra() {
+        let mut d = Documento::default().com_unidade(Some(Unidade::Pe));
+        d.adicionar_linha(Ponto::novo(0.0, 0.0), Ponto::novo(800.0, 0.0));
+        d.layouts[0].viewports[0].escala_modelo = 304.8;
+        let ver = |d: &Documento| d.vista_da_viewport(&d.layouts()[0].viewports[0], &papel()).para_tela(Ponto::novo(100.0, 50.0));
+        let antes = ver(&d);
+        d.definir_unidade(Some(Unidade::Milimetro));
+        let depois = ver(&d);
+        assert!((antes.0 - depois.0).abs() < 1e-6 && (antes.1 - depois.1).abs() < 1e-6, "{antes:?} {depois:?}");
+        assert!((d.layouts()[0].viewports[0].escala_modelo - 1.0).abs() < 1e-9, "a folha marcada em pés e desenhada em mm está em 1:1");
+    }
+
+    #[test]
     fn navegar_na_viewport_segura_o_ponto_sob_o_mouse_desfaz_de_uma_vez_e_a_trava_impede() {
         let mut d = Documento::default().com_unidade(Some(Unidade::Metro));
         d.adicionar_linha(Ponto::novo(1000.0, 5.0), Ponto::novo(1010.0, 5.0));
