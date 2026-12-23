@@ -357,7 +357,8 @@ Comandos novos (todos no Rust; botões da faixa ligados; apelidos pt/en em `coma
 - **Janela pequena** (`telas::na_janela`): diálogos, página inicial e rodapé se ajustam a 800×480; o aviso fica por cima do diálogo.
 - **Texto denso** (`area::juntar_por_celula`): textos vizinhos da mesma cor viram uma forma só por célula de 256 px, porque o
   pelicano rasteriza cada forma e guarda umas mil. Medido com 6.555 textos: quadro novo 430 → 231 ms, repintar 303 → 92 ms;
-  com 1.482: 130 → 60 e 98 → 24. O que sobra é o contorno das letras (`text_path`) e a chave por ponto, no pelicano.
+  com 1.482: 130 → 60 e 98 → 24. O contorno das letras fica guardado por conteúdo (`area::letras_prontas`) e o zoom só o
+  escala: 6 mil textos, 28–40 → 7 ms por passo (`medir_textos_no_zoom`). O que sobra é a chave por ponto, no pelicano.
 
 ## Explodir (22/12/2026)
 

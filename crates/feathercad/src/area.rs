@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use pelicano::{
     Border, Captured, Color, CursorIcon, Event, FillRule, Font, LineCap, LineJoin, Modifiers, MouseButton, Path, PathBuilder, Point, Program, Rect, Renderer,
@@ -322,14 +323,38 @@ fn parte_da_maiuscula(r: &mut Renderer) -> f32 {
     *PARTE.get_or_init(|| r.text_path("H", 100.0, Font::DEFAULT, Point::new(0.0, 0.0), None).map_or(0.72, |p| p.bounds().height / 100.0))
 }
 
+/// O corpo em que as letras ficam guardadas; cada texto só as escala.
+const CORPO_GUARDADO: f32 = 100.0;
+
+/// O contorno e a largura do conteúdo no `CORPO_GUARDADO`: o zoom muda o tamanho e o lugar, não as letras.
+fn letras_prontas(r: &mut Renderer, conteudo: &str) -> Option<(Rc<Path>, f32)> {
+    /// shortcut: cheio, esvazia tudo; trocar por descarte do mais antigo se um desenho passar disto na tela.
+    const MAXIMO: usize = 8192;
+    thread_local!(static LETRAS: RefCell<HashMap<String, (Rc<Path>, f32)>> = RefCell::default());
+    if let Some(pronto) = LETRAS.with_borrow(|l| l.get(conteudo).cloned()) {
+        return Some(pronto);
+    }
+    let p = r.text_path(conteudo, CORPO_GUARDADO, Font::DEFAULT, Point::new(0.0, 0.0), None)?;
+    let pronto = (Rc::new(p), r.measure(conteudo, CORPO_GUARDADO, Font::DEFAULT, None).width);
+    LETRAS.with_borrow_mut(|l| {
+        if l.len() >= MAXIMO {
+            l.clear();
+        }
+        l.insert(conteudo.to_owned(), pronto.clone());
+    });
+    Some(pronto)
+}
+
 /// O contorno de um texto na posição, giro e alinhamento do motor (o `at` do pelicano é o topo da linha).
 fn contorno_do_texto(r: &mut Renderer, t: &Texto) -> Option<(Color, Path)> {
     if t.altura < 1.0 || t.conteudo.trim().is_empty() {
         return None; // menor que um pixel não se lê; não vale o custo do contorno
     }
     let corpo = t.altura / parte_da_maiuscula(r);
+    let (letras, largura) = letras_prontas(r, &t.conteudo)?;
+    let escala = corpo / CORPO_GUARDADO;
     // Medido antes de estreitar a letra, que vem na transformação.
-    let largura = r.measure(&t.conteudo, corpo, Font::DEFAULT, None).width;
+    let largura = largura * escala;
     let dx = match t.h {
         1 => -largura / 2.0,
         2 => -largura,
@@ -343,9 +368,8 @@ fn contorno_do_texto(r: &mut Renderer, t: &Texto) -> Option<(Color, Path)> {
             3 => 1.0,
             _ => 0.0,
         } * t.altura;
-    let p = r.text_path(&t.conteudo, corpo, Font::DEFAULT, Point::new(dx, dy), None)?;
-    let giro = Transform::from_row(t.largura, 0.0, 0.0, 1.0, 0.0, 0.0).then(Transform::rotate(t.giro.to_degrees())).then(Transform::translate(t.x, t.y));
-    Some((cor(t.cor), p.transform(giro)?))
+    let giro = Transform::from_row(escala, 0.0, 0.0, escala, dx, dy).then(Transform::from_row(t.largura, 0.0, 0.0, 1.0, 0.0, 0.0)).then(Transform::rotate(t.giro.to_degrees())).then(Transform::translate(t.x, t.y));
+    Some((cor(t.cor), letras.transform(giro)?))
 }
 
 /// Junta os contornos pequenos e vizinhos da mesma cor numa forma só. Cada forma vira uma textura na GPU, e o pelicano
@@ -728,6 +752,46 @@ mod testes {
         let v: Vec<_> = v.iter().map(|(c, p)| (*c, p.bounds().x, p.bounds().width, p.segments().count())).collect();
         let n = caixa(0.0, 1.0).segments().count();
         assert_eq!(v, [(a, 10.0, 120.0, 2 * n), (b, 20.0, 20.0, n), (a, 0.0, 900.0, n), (a, 50.0, 5.0, n), (a, 700.0, 5.0, n)]);
+    }
+
+    #[test]
+    fn as_letras_guardadas_saem_iguais_as_feitas_no_tamanho() {
+        let mut r = Renderer::new();
+        let parte = parte_da_maiuscula(&mut r);
+        for altura in [3.0, 17.0, 240.0] {
+            for conteudo in ["CABO 4x16 mm²", "Ação"] {
+                let t = Texto { x: 0.0, y: 0.0, altura, giro: 0.0, largura: 1.0, h: 0, base: 0, cor: 0, conteudo: conteudo.into() };
+                let b = contorno_do_texto(&mut r, &t).unwrap().1.bounds();
+                let corpo = altura / parte;
+                let d = r.text_path(conteudo, corpo, Font::DEFAULT, Point::new(0.0, -0.93 * corpo), None).unwrap().bounds();
+                let folga = 0.01 * altura + 0.05;
+                // O pelicano arredonda a linha de base e cada letra ao pixel; as guardadas ficam no lugar exato.
+                assert!([b.x - d.x, b.y - d.y, b.width - d.width].iter().all(|e| e.abs() < 0.5 + folga) && (b.height - d.height).abs() < folga, "{altura} {conteudo}: {b:?} {d:?}");
+            }
+        }
+    }
+
+    /// O contorno de 6 mil textos (2 mil diferentes) a cada passo do zoom: `cargo test --release medir_textos -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "medição: rode à mão"]
+    fn medir_textos_no_zoom() {
+        let mut r = Renderer::new();
+        r.begin(Size::new(1600.0, 900.0), 1.0, Color::BLACK);
+        for passo in 0..5 {
+            let altura = 4.0 * 1.2f32.powi(passo);
+            let textos: Vec<Texto> = (0..6000).map(|i| Texto { x: (i % 100) as f32 * 16.0, y: (i / 100) as f32 * 15.0, altura, giro: 0.0, largura: 1.0, h: 0, base: 0, cor: 0xFF_FF_FF, conteudo: format!("CABO {} mm2", i % 2000) }).collect();
+            let t = std::time::Instant::now();
+            let contornos: Vec<_> = textos.iter().filter_map(|t| contorno_do_texto(&mut r, t)).collect();
+            let a = t.elapsed();
+            let direto = std::time::Instant::now();
+            for t in &textos {
+                std::hint::black_box((r.measure(&t.conteudo, t.altura / 0.72, Font::DEFAULT, None), r.text_path(&t.conteudo, t.altura / 0.72, Font::DEFAULT, Point::new(t.x, t.y), None)));
+            }
+            println!("  sem guardar as letras: {:?}", direto.elapsed());
+            let t = std::time::Instant::now();
+            let juntos = juntar_por_celula(contornos.into_iter());
+            println!("altura {altura:.1}: contornos {a:?}, juntar {:?}, {} formas", t.elapsed(), juntos.len());
+        }
     }
 
     #[test]
