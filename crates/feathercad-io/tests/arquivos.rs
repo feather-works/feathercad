@@ -38,6 +38,7 @@ fn geometrias(d: &Documento) -> Vec<Geometria> {
 
 /// Os dois desenhos têm os mesmos objetos (na mesma ordem, com as mesmas propriedades), camadas, blocos e unidade.
 fn assert_mesmo_desenho(volta: &Documento, original: &Documento, quem: &str) {
+    use feathercad_core::documento::Espaco;
     assert_eq!(volta.entidades().len(), original.entidades().len(), "{quem}");
     // O número do grupo é só um rótulo (muda se o arquivo tinha grupos vazios): vale quem está com quem.
     let com_grupos_em_ordem = |d: &Documento| {
@@ -49,6 +50,10 @@ fn assert_mesmo_desenho(volta: &Documento, original: &Documento, quem: &str) {
                 numeros.len() - 1
             });
             *g = i as u32;
+        }
+        // O DXF ainda não leva o nome do layout (e avisa): vale o que é de papel continuar de papel.
+        if volta.layouts() != original.layouts() {
+            v.iter_mut().filter(|e| e.espaco != Espaco::Modelo).for_each(|e| e.espaco = Espaco::Layout(String::new()));
         }
         v
     };
@@ -609,7 +614,7 @@ fn mtext_quebra_as_linhas_pela_largura_da_caixa() {
     assert_eq!(linhas.join(" ").trim_end(), notas.trim_end(), "nenhuma palavra se perde");
     // Sem largura, nada muda.
     for extra in ["", "41\n0\n"] {
-        assert_eq!(so_texto(&notas, extra), [notas.clone()]);
+        assert_eq!(so_texto(&notas, extra), [notas.as_str()]);
     }
     // Palavra maior que a caixa fica inteira; `\P` continua valendo; o que cabe não muda, nem os espaços; `\~` não quebra.
     assert_eq!(so_texto("A PALAVRACOMPRIDADEMAIS B", "41\n1\n"), ["A", "PALAVRACOMPRIDADEMAIS", "B"]);
@@ -1276,6 +1281,57 @@ fn definicoes_layouts_e_grupos_do_arquivo_que_nao_ficam_viram_aviso() {
     ] {
         assert_eq!(chaves(&arquivo(tabelas, objetos).avisos), [chave], "{tabelas} {objetos}");
     }
+}
+
+/// O papel ativo de um arquivo em pés ou metros, com margem de impressora: a folha tem o canto em (-5, -7) nas coordenadas dele.
+#[test]
+fn layout_do_arquivo_e_montado_com_as_janelas_dele() {
+    use feathercad_core::documento::Espaco;
+    let t = |s: &str| s.split('|').filter(|t| !t.is_empty()).map(|t| t.replacen(' ', "\n", 1) + "\n").collect::<String>();
+    let folha = "0 VIEWPORT|330 1B|100 AcDbEntity|67 1|8 0|10 0|20 0|40 900|41 600|69 1|12 0|22 0|45 600";
+    let janela = |extra: &str| format!("0 VIEWPORT|102 {{ACAD_REACTORS|330 FF|102 }}|330 1b|100 AcDbEntity|67 1|8 0|100 AcDbViewport|10 195|20 143|40 200|41 100|68 2|69 2|12 30|22 40|17 1000|27 0|45 10|90 16384{extra}");
+    let abrir_com = |janelas: &str, limites: &str| {
+        let dxf = t(&format!(
+            "0 SECTION|2 HEADER|9 $INSUNITS|70 6|0 ENDSEC|0 SECTION|2 ENTITIES|0 LINE|67 1|8 0|10 -5|20 -7|11 5|21 -7|0 LINE|8 0|10 0|20 0|11 9|21 0|{folha}|{janelas}|0 ENDSEC|\
+             0 SECTION|2 OBJECTS|0 LAYOUT|100 AcDbPlotSettings|2 none_device|44 297|45 420|72 1|73 1|100 AcDbLayout|1 Prancha|{limites}|330 1B|0 ENDSEC|0 EOF"
+        ));
+        abrir(dxf.as_bytes()).unwrap()
+    };
+    let limites = "10 -5|20 -7|11 415|21 290";
+    let a = abrir_com(&janela(""), limites);
+    assert!(a.avisos.is_empty() && !a.doc.sujo(), "{:?}", a.avisos);
+    let [l] = a.doc.layouts() else { panic!("{:?}", a.doc.layouts()) };
+    assert_eq!((l.nome.as_str(), l.papel.as_str(), l.largura_mm, l.altura_mm), ("Prancha", "A3", 420.0, 297.0));
+    let [v] = &l.viewports[..] else { panic!("{l:?}") };
+    // 10 m de altura em 100 mm = 1:100; o alvo soma no centro da vista.
+    assert_eq!((v.centro_papel, v.largura_papel, v.altura_papel), (p(200.0, 150.0), 200.0, 100.0));
+    assert_eq!((v.centro_modelo, v.escala_modelo, v.bloqueada), (p(1030.0, 40.0), 100.0, true));
+    // O que é de papel acompanha a folha; o Modelo não se mexe.
+    assert_eq!(a.doc.entidades()[0].espaco, Espaco::Layout("Prancha".into()));
+    assert_eq!(geometrias(&a.doc), [Geometria::Linha { a: p(0.0, 0.0), b: p(10.0, 0.0) }, Geometria::Linha { a: p(0.0, 0.0), b: p(9.0, 0.0) }]);
+    assert!(gravar(&a.doc, Formato::Dxf).unwrap().avisos.iter().any(|m| m.chave == "aviso.layoutNaoGravado"), "o DXF ainda não leva o layout, e diz");
+    // O que não dá para mostrar como é fica como antes, com aviso: girada, recortada, desligada, com camada congelada só nela…
+    for extra in ["|51 30", "|90 65536", "|68 0", "|331 A1"] {
+        let j = if extra.starts_with("|51") || extra.starts_with("|331") { janela(extra) } else { janela("").replace(if extra.starts_with("|90") { "|90 16384" } else { "|68 2" }, extra) };
+        let a = abrir_com(&j, limites);
+        assert!(chaves(&a.avisos).contains(&"aviso.entidadesIgnoradas"), "{extra}: {:?}", a.avisos);
+        assert_eq!((a.doc.layouts().len(), &a.doc.entidades()[0].espaco), (2, &Espaco::Layout("Layout 1".into())), "{extra}");
+    }
+    // … e também quando os limites não são a folha.
+    assert_eq!(abrir_com(&janela(""), "10 0|20 0|11 12|21 9").doc.layouts().len(), 2);
+    // Uma que dá e outra que não: a que não dá é avisada.
+    let a = abrir_com(&format!("{}|{}", janela(""), janela("|51 30")), limites);
+    assert_eq!((a.doc.layouts()[0].viewports.len(), chaves(&a.avisos)), (1, vec!["aviso.entidadesIgnoradas"]));
+}
+
+/// O que fica de fora com efeito no desenho diz qual é o efeito, solto ou dentro de bloco, uma vez só.
+#[test]
+fn mascara_regiao_e_objeto_colado_tem_aviso_proprio() {
+    let tres = "0\nWIPEOUT\n8\n0\n0\nREGION\n8\n0\n0\nOLE2FRAME\n8\n0\n";
+    let dxf = format!("0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nB\n10\n0\n20\n0\n{tres}0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{tres}0\nENDSEC\n0\nEOF\n");
+    let a = abrir(dxf.as_bytes()).unwrap();
+    assert_eq!(chaves(&a.avisos), ["aviso.mascaraIgnorada", "aviso.objetoColadoIgnorado", "aviso.regiaoIgnorada"]);
+    assert!(a.avisos.iter().all(|m| m.vars["n"] == "2"), "{:?}", a.avisos);
 }
 
 /// Um `.fcdz` com o manifesto e o desenho dados.

@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use feathercad_core::documento::{AlinhaH, AlinhaV, Bloco, Camada, Documento, Espaco, Geometria, LinhaDePadrao, NovaEntidade, Propriedades, TipoLinha, Unidade};
-use feathercad_core::geom::{normalizar_graus, Ponto, Vertice};
+use feathercad_core::documento::{AlinhaH, AlinhaV, Bloco, Camada, Documento, Espaco, Geometria, InfoLayout, LinhaDePadrao, NovaEntidade, Propriedades, TipoLinha, Unidade, Viewport};
+use feathercad_core::edicao::transformar;
+use feathercad_core::folha::nome_do_papel;
+use feathercad_core::geom::{normalizar_graus, Ponto, Transf, Vertice};
 use feathercad_core::sessao::Mensagem;
 
 use super::{decodificar_texto, decodificar_u, Objeto};
@@ -899,14 +901,14 @@ impl Perdas {
         self.definicao(o.tipo, perde);
     }
 
-    /// Um LAYOUT: o conteúdo dele já é contado à parte; aqui, o nome próprio e a impressora escolhida.
-    fn do_layout(&mut self, o: &Objeto<'_>) {
+    /// Um LAYOUT: o conteúdo dele já é contado à parte; aqui, o nome próprio (o `montado` o guarda) e a impressora escolhida.
+    fn do_layout(&mut self, o: &Objeto<'_>, montado: bool) {
         let nome = o.tags.iter().skip_while(|(c, v)| !(*c == 100 && v.trim() == "AcDbLayout")).find(|(c, _)| *c == 1).map_or("", |(_, v)| v.trim());
         let numero_do_padrao = nome.strip_prefix("Layout").map(str::trim);
         let de_fabrica = nome == "Model" || numero_do_padrao.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
         let impressora = o.tags.iter().take_while(|(_, v)| v.trim() != "AcDbLayout").find(|(c, _)| *c == 2).map_or("", |(_, v)| v.trim());
         let com_impressora = !impressora.is_empty() && !impressora.eq_ignore_ascii_case("none_device");
-        self.contar("aviso.layoutIgnorado", !de_fabrica || com_impressora);
+        self.contar("aviso.layoutIgnorado", !(de_fabrica || montado) || com_impressora);
     }
 
     /// Um nome de tipo de linha (`6`): só os que o app grava com o mesmo nome voltam iguais.
@@ -928,6 +930,10 @@ impl Perdas {
             // Curva ajustada (2) ou spline (4) feita de polilinha: fica só o traçado.
             "POLYLINE" if inteiro(70) & 6 != 0 => true,
             "LINE" | "LWPOLYLINE" | "POLYLINE" | "TEXT" | "ATTRIB" | "CIRCLE" | "ARC" | "INSERT" | "HATCH" | "POINT" | "SOLID" | "TRACE" | "3DFACE" | "IMAGE" => false,
+            // Ficam de fora inteiras, com um aviso próprio que diz o efeito (ver `entidade`).
+            "WIPEOUT" => return self.contar("aviso.mascaraIgnorada", true),
+            "REGION" => return self.contar("aviso.regiaoIgnorada", true),
+            "OLE2FRAME" => return self.contar("aviso.objetoColadoIgnorado", true),
             _ => return, // fica de fora inteira: já é contada em `Ignorados`
         };
         if convertida {
@@ -1007,6 +1013,20 @@ struct Leitura {
     perdas: Perdas,
     /// Inserções já criadas (para `INSERCOES_MAXIMAS`).
     insercoes: usize,
+}
+
+impl Leitura {
+    fn nova(objs: &[Objeto<'_>]) -> Self {
+        Self {
+            camadas: Camadas { lista: Vec::new(), por_nome: BTreeMap::new() },
+            blocos: numerar_blocos(objs),
+            imagens: arquivos_de_imagem(objs),
+            ignorados: Ignorados::default(),
+            ignorados_de_blocos: Ignorados::default(),
+            perdas: Perdas::default(),
+            insercoes: 0,
+        }
+    }
 }
 
 /// Blocos do próprio espaço modelo/papel: suas entidades já vêm em ENTITIES.
@@ -1188,6 +1208,9 @@ fn entidade(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<Nova
         "ELLIPSE" => (elipse(o, camadas), 0),
         "SPLINE" => (spline(o, camadas), 0),
         "LEADER" => (leader(o, camadas), 0),
+        // Já contados em `Perdas::da_entidade`. O WIPEOUT cobre o que veio antes dele, e o quadro não guarda essa ordem
+        // (pinta todas as áreas cheias, depois os traços, depois os textos).
+        "WIPEOUT" | "REGION" | "OLE2FRAME" => return 0,
         "MULTILEADER" => {
             match multileader(o, camadas) {
                 Some(v) => saida.extend(v),
@@ -1234,6 +1257,89 @@ fn agrupar(o: &Objeto<'_>, numero: u32, por_handle: &BTreeMap<String, std::ops::
     inteiro
 }
 
+/// O layout do arquivo montado aqui, e o que leva as coordenadas do papel dele para a folha em milímetros.
+struct Papel {
+    info: InfoLayout,
+    para_a_folha: Transf,
+}
+
+/// Monta o LAYOUT `o` com as `janelas` (as `VIEWPORT` do papel ativo). `None` = nenhuma delas é dele ou dá para mostrar
+/// como é, ou não se sabe onde fica a folha: aí tudo segue como num arquivo sem janelas.
+fn montar_layout(o: &Objeto<'_>, janelas: &[&Objeto<'_>], mm_da_unidade: f64) -> Option<Papel> {
+    let (impressao, do_layout) = o.tags.split_at(o.tags.iter().position(|(c, v)| *c == 100 && v.trim() == "AcDbLayout")?);
+    let texto = |c: i32| do_layout.iter().find(|t| t.0 == c).map(|t| t.1.trim());
+    let n = |tags: &[(i32, &str)], c: i32| tags.iter().find(|t| t.0 == c).and_then(|t| numero(t.1));
+    let (nome, bloco) = (decodificar_u(texto(1)?), texto(330)?);
+    if nome.is_empty() || nome.eq_ignore_ascii_case("modelo") {
+        return None;
+    }
+    // O papel (`44`/`45`) vem sempre em mm e sem o giro (`73`); as coordenadas, em polegadas ou mm (`72`).
+    let mm = match n(impressao, 72)? as i32 {
+        0 => 25.4,
+        1 => 1.0,
+        _ => return None,
+    };
+    let (mut largura, mut altura) = (n(impressao, 44)?, n(impressao, 45)?);
+    if matches!(n(impressao, 73).map(|g| g as i32), Some(1 | 3)) {
+        (largura, altura) = (altura, largura);
+    }
+    // Os limites do layout são a folha inteira: o canto deles já desconta as margens da impressora.
+    let canto = Ponto::novo(n(do_layout, 10)? * mm, n(do_layout, 20)? * mm);
+    let (dx, dy) = (n(do_layout, 11)? * mm - canto.x, n(do_layout, 21)? * mm - canto.y);
+    if (dx - largura).abs() > 1.0 || (dy - altura).abs() > 1.0 {
+        return None;
+    }
+    let para_a_folha = Transf { a: mm, d: mm, e: -canto.x, f: -canto.y, ..Transf::IDENTIDADE };
+    let dona = |v: &Objeto<'_>| v.tags.iter().take_while(|t| t.0 != 100).filter(|t| t.0 == 330).last().is_some_and(|t| t.1.trim().eq_ignore_ascii_case(bloco));
+    let viewports: Vec<Viewport> = janelas.iter().filter(|v| dona(v)).filter_map(|v| janela(v, &para_a_folha, mm_da_unidade)).collect();
+    (!viewports.is_empty()).then(|| Papel { info: InfoLayout { nome, papel: nome_do_papel(largura, altura).into(), largura_mm: largura, altura_mm: altura, viewports, viewport_ativa: None }, para_a_folha })
+}
+
+/// Bandeiras (`90`) de uma `VIEWPORT` que a daqui não tem: perspectiva, recorte que não é o retângulo e janela desligada.
+const JANELA_QUE_NAO_SE_MOSTRA: i64 = 0x1 | 0x1_0000 | 0x2_0000;
+/// Escala travada (`90`).
+const JANELA_TRAVADA: i64 = 0x4000;
+
+/// Uma `VIEWPORT` vista de cima, sem giro e sem camada congelada só nela (`331`/`341`): o resto mostraria outra coisa.
+fn janela(o: &Objeto<'_>, para_a_folha: &Transf, mm_da_unidade: f64) -> Option<Viewport> {
+    let n = |c: i32, padrao: f64| o.numero(c).unwrap_or(padrao);
+    let bandeiras = n(90, 0.0) as i64;
+    let de_cima = n(16, 0.0) == 0.0 && n(26, 0.0) == 0.0 && n(36, 1.0) > 0.0 && n(51, 0.0) == 0.0;
+    if !de_cima || bandeiras & JANELA_QUE_NAO_SE_MOSTRA != 0 || n(68, 1.0) == 0.0 || o.tags.iter().any(|t| matches!(t.0, 331 | 341)) {
+        return None;
+    }
+    let (meia_largura, meia_altura) = (o.numero(40)? / 2.0, o.numero(41)? / 2.0);
+    let (c, vista) = (ponto(o, 10, 20)?, o.numero(45).filter(|v| *v > 0.0)?);
+    let canto = |lado: f64| para_a_folha.aplicar(Ponto::novo(c.x + lado * meia_largura, c.y + lado * meia_altura));
+    let mut v = Viewport::nova(0, (canto(-1.0), canto(1.0)));
+    // O centro da vista (`12`) conta a partir do alvo (`17`).
+    v.centro_modelo = Ponto::novo(n(17, 0.0) + o.numero(12)?, n(27, 0.0) + o.numero(22)?);
+    let escala = vista * mm_da_unidade / v.altura_papel;
+    // 1:99,9999999 é 1:100 com o arredondamento do arquivo.
+    v.escala_modelo = if (escala - escala.round()).abs() < escala * 1e-6 { escala.round() } else { escala };
+    v.bloqueada = bandeiras & JANELA_TRAVADA != 0;
+    Some(v)
+}
+
+/// O documento lido. Com um layout montado, o que é de papel vai para ele, já em milímetros da folha; a janela que não
+/// deu para mostrar conta como ignorada.
+fn montar_documento(l: &mut Leitura, atual: usize, blocos: Vec<Bloco>, mut entidades: Vec<NovaEntidade>, unidade: Option<Unidade>, (papel, janelas): (Option<Papel>, usize)) -> Documento {
+    if let Some(p) = &papel {
+        for e in entidades.iter_mut().filter(|e| e.espaco != Espaco::Modelo) {
+            e.geometria = transformar(&e.geometria, &p.para_a_folha);
+            e.espaco = Espaco::Layout(p.info.nome.clone());
+        }
+    }
+    let mut doc = Documento::de_partes_com_blocos(std::mem::take(&mut l.camadas.lista), atual, blocos, entidades).com_unidade(unidade);
+    let mut montadas = 0;
+    if let Some(p) = papel {
+        doc.receber_layouts(vec![p.info], false);
+        montadas = doc.layouts()[0].viewports.len();
+    }
+    (montadas..janelas).for_each(|_| ignorar(&mut l.ignorados, "VIEWPORT"));
+    doc
+}
+
 /// Lê um DXF de texto.
 pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
     if bytes.starts_with(BINARIO.as_bytes()) {
@@ -1244,15 +1350,7 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
     if objs.is_empty() {
         return Err("O arquivo não parece um DXF (nenhuma seção encontrada).".into());
     }
-    let mut l = Leitura {
-        camadas: Camadas { lista: Vec::new(), por_nome: BTreeMap::new() },
-        blocos: numerar_blocos(&objs),
-        imagens: arquivos_de_imagem(&objs),
-        ignorados: Ignorados::default(),
-        ignorados_de_blocos: Ignorados::default(),
-        perdas: Perdas::default(),
-        insercoes: 0,
-    };
+    let mut l = Leitura::nova(&objs);
     let mut entidades = Vec::new();
     let mut blocos: Vec<Bloco> = Vec::new();
     // Dentro de um BLOCK: `Some(true)` = definição que entra em `blocos`; `Some(false)` = do espaço modelo/papel.
@@ -1265,6 +1363,8 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
     let com_grupos = objs.iter().any(|o| o.tipo == "GROUP");
     let mut por_handle: BTreeMap<String, std::ops::Range<usize>> = BTreeMap::new();
     let mut grupos = 0;
+    let mut janelas: Vec<&Objeto<'_>> = Vec::new();
+    let mut papel: Option<Papel> = None;
     let mut i = 0;
     while i < objs.len() {
         let o = &objs[i];
@@ -1297,7 +1397,11 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
                 let inteiro = agrupar(o, grupos, &por_handle, &mut entidades);
                 l.perdas.contar("aviso.grupoIgnorado", !inteiro);
             }
-            "LAYOUT" if secao == "OBJECTS" => l.perdas.do_layout(o),
+            "LAYOUT" if secao == "OBJECTS" => {
+                let montado = montar_layout(o, &janelas, unidade.unwrap_or(Unidade::Milimetro).em_milimetros());
+                l.perdas.do_layout(o, montado.is_some());
+                papel = papel.or(montado);
+            }
             t if secao == "OBJECTS" => l.perdas.definicao(t, !OBJETOS_DE_FABRICA.contains(&t)),
             "ATTDEF" => l.perdas.contar("aviso.atributoSolto", secao == "ENTITIES" || em_bloco == Some(true)),
             "BLOCK" if secao == "BLOCKS" => {
@@ -1324,6 +1428,8 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
                     l.ignorados.papel += 1;
                 }
             }
+            // A de número 1 é a própria folha na tela do AutoCAD, não uma janela.
+            "VIEWPORT" if secao == "ENTITIES" => janelas.extend((o.numero(69) != Some(1.0)).then_some(o)),
             t if secao == "ENTITIES" && !FILHAS.contains(&t) => {
                 let antes = entidades.len();
                 i += entidade(objs.as_slice(), i - 1, &mut l, &mut entidades, false);
@@ -1335,7 +1441,8 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
         }
     }
     let atual = camada_atual.and_then(|c| l.camadas.por_nome.get(&c)).or_else(|| l.camadas.por_nome.get("0")).copied().unwrap_or(0);
+    let doc = montar_documento(&mut l, atual, blocos, entidades, unidade, (papel, janelas.len()));
     let mut avisos = avisos(&l.ignorados, &l.ignorados_de_blocos);
     avisos.extend(l.perdas.avisos());
-    Ok(Aberto { doc: Documento::de_partes_com_blocos(l.camadas.lista, atual, blocos, entidades).com_unidade(unidade), avisos, versao_dxf: versao })
+    Ok(Aberto { doc, avisos, versao_dxf: versao })
 }
