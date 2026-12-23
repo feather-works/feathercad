@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use feathercad_core::documento::{Documento, Id};
 use feathercad_core::geom::Ponto;
-use feathercad_core::quadro::montar_com_selecao;
+use feathercad_core::quadro::{montar_com_selecao, BYTES_POR_MARCA};
 use feathercad_core::vista::Vista;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
@@ -53,10 +53,22 @@ pub struct Imagem {
 
 /// O que se lê de um quadro (só a parte de desenhar objetos).
 struct Lido {
-    segmentos: Vec<([f32; 4], u32, f32)>,
+    segmentos: Vec<Segmento>,
     textos: Vec<Texto>,
     preenchimentos: Vec<Preenchimento>,
+    cortes: Vec<Corte>,
 }
+
+/// Uma máscara: quantos segmentos, textos e preenchimentos ela cobre (os que vieram antes) e os laços dela.
+struct Corte {
+    segmentos: usize,
+    textos: usize,
+    preenchimentos: usize,
+    lacos: Vec<Vec<f32>>,
+}
+
+/// `(x1, y1, x2, y2)`, cor e espessura.
+type Segmento = ([f32; 4], u32, f32);
 
 /// Uma área cheia: a cor e os laços (pontos em pixels, x e y alternados).
 type Preenchimento = (u32, Vec<Vec<f32>>);
@@ -100,8 +112,44 @@ fn ler_quadro(b: &[u8]) -> Res<Lido> {
         textos.push(Texto { x: f32_em(b, o), y: f32_em(b, o + 4), altura: f32_em(b, o + 8), giro: f32_em(b, o + 12), h: b[o + 16], v: b[o + 17], cor: u32_em(b, o + 18), conteudo: String::from_utf8_lossy(&b[o + 24..o + 24 + tam]).into_owned() });
         o += 24 + tam;
     }
-    let (preenchimentos, _) = ler_preenchimentos(b, o);
-    Ok(Lido { segmentos, textos, preenchimentos })
+    let (preenchimentos, o) = ler_preenchimentos(b, o);
+    Ok(Lido { segmentos, textos, preenchimentos, cortes: ler_cortes(b, o) })
+}
+
+/// As máscaras, que vêm depois das marcas do fundo e das imagens raster (nenhuma das duas entra nesta imagem).
+fn ler_cortes(b: &[u8], mut o: usize) -> Vec<Corte> {
+    o += 8 + (u32_em(b, o) + u32_em(b, o + 4)) as usize * BYTES_POR_MARCA;
+    let imagens = u32_em(b, o);
+    o += 4;
+    for _ in 0..imagens {
+        o += 26 + usize::from(u16::from_le_bytes([b[o + 24], b[o + 25]]));
+    }
+    if o >= b.len() {
+        return Vec::new();
+    }
+    let n = u32_em(b, o);
+    o += 4;
+    (0..n)
+        .map(|_| {
+            let [segmentos, textos, preenchimentos] = [4, 8, 12].map(|k| u32_em(b, o + k) as usize);
+            let (lacos, fim) = ler_lacos(b, o + 20);
+            o = fim;
+            Corte { segmentos, textos, preenchimentos, lacos }
+        })
+        .collect()
+}
+
+fn ler_lacos(b: &[u8], mut o: usize) -> (Vec<Vec<f32>>, usize) {
+    let nl = u32_em(b, o) as usize;
+    o += 4;
+    let mut lacos = Vec::with_capacity(nl);
+    for _ in 0..nl {
+        let nv = u32_em(b, o) as usize;
+        o += 4;
+        lacos.push((0..nv * 2).map(|k| f32_em(b, o + k * 4)).collect());
+        o += nv * 8;
+    }
+    (lacos, o)
 }
 
 fn ler_preenchimentos(b: &[u8], mut o: usize) -> (Vec<Preenchimento>, usize) {
@@ -109,15 +157,9 @@ fn ler_preenchimentos(b: &[u8], mut o: usize) -> (Vec<Preenchimento>, usize) {
     o += 4;
     let mut fora = Vec::with_capacity(n);
     for _ in 0..n {
-        let (cor, nl) = (u32_em(b, o), u32_em(b, o + 4) as usize);
-        o += 8;
-        let mut lacos = Vec::with_capacity(nl);
-        for _ in 0..nl {
-            let nv = u32_em(b, o) as usize;
-            o += 4;
-            lacos.push((0..nv * 2).map(|k| f32_em(b, o + k * 4)).collect());
-            o += nv * 8;
-        }
+        let cor = u32_em(b, o);
+        let (lacos, fim) = ler_lacos(b, o + 4);
+        o = fim;
         fora.push((cor, lacos));
     }
     (fora, o)
@@ -262,23 +304,38 @@ fn desenhar_grade(pix: &mut Pixmap, v: &Vista, fonte: &Fonte) {
     }
 }
 
-/// Preenchimentos, segmentos (um caminho por cor e espessura) e textos do quadro.
+fn encher(pix: &mut Pixmap, lacos: &[Vec<f32>], tinta: &Paint) {
+    let mut pb = PathBuilder::new();
+    for laco in lacos.iter().filter(|l| l.len() >= 6) {
+        pb.move_to(laco[0], laco[1]);
+        for k in (2..laco.len()).step_by(2) {
+            pb.line_to(laco[k], laco[k + 1]);
+        }
+        pb.close();
+    }
+    if let Some(p) = pb.finish() {
+        pix.fill_path(&p, tinta, FillRule::EvenOdd, Transform::identity(), None);
+    }
+}
+
+/// Os objetos do quadro, faixa a faixa: cada máscara cobre de branco (o fundo da imagem) o que veio antes dela.
 fn desenhar_objetos(pix: &mut Pixmap, l: &Lido, fonte: &Fonte) {
-    for (cor, lacos) in &l.preenchimentos {
-        let mut pb = PathBuilder::new();
-        for laco in lacos.iter().filter(|l| l.len() >= 6) {
-            pb.move_to(laco[0], laco[1]);
-            for k in (2..laco.len()).step_by(2) {
-                pb.line_to(laco[k], laco[k + 1]);
-            }
-            pb.close();
-        }
-        if let Some(p) = pb.finish() {
-            pix.fill_path(&p, &tinta(rgb(*cor), 90), FillRule::EvenOdd, Transform::identity(), None);
-        }
+    let (mut s, mut t, mut p) = (0, 0, 0);
+    for c in &l.cortes {
+        desenhar_faixa(pix, (&l.preenchimentos[p..c.preenchimentos], &l.segmentos[s..c.segmentos], &l.textos[t..c.textos]), fonte);
+        encher(pix, &c.lacos, &tinta([255; 3], 255));
+        (s, t, p) = (c.segmentos, c.textos, c.preenchimentos);
+    }
+    desenhar_faixa(pix, (&l.preenchimentos[p..], &l.segmentos[s..], &l.textos[t..]), fonte);
+}
+
+/// Preenchimentos, segmentos (um caminho por cor e espessura) e textos, nessa ordem.
+fn desenhar_faixa(pix: &mut Pixmap, (preenchimentos, segmentos, textos): (&[Preenchimento], &[Segmento], &[Texto]), fonte: &Fonte) {
+    for (cor, lacos) in preenchimentos {
+        encher(pix, lacos, &tinta(rgb(*cor), 90));
     }
     let mut grupos: HashMap<(u32, u32), PathBuilder> = HashMap::new();
-    for (s, cor, esp) in &l.segmentos {
+    for (s, cor, esp) in segmentos {
         let pb = grupos.entry((*cor, esp.to_bits())).or_default();
         pb.move_to(s[0], s[1]);
         pb.line_to(s[2], s[3]);
@@ -288,7 +345,7 @@ fn desenhar_objetos(pix: &mut Pixmap, l: &Lido, fonte: &Fonte) {
             pix.stroke_path(&p, &tinta(rgb(cor), 255), &Stroke { width: f32::from_bits(esp).max(1.2), ..Stroke::default() }, Transform::identity(), None);
         }
     }
-    for t in &l.textos {
+    for t in textos {
         escrever(pix, fonte, &t.conteudo, t.x, t.y, t.altura, t.giro, rgb(t.cor), Ancora { h: t.h, v: t.v }, false);
     }
 }
@@ -430,6 +487,29 @@ mod testes {
         assert_eq!(&img.png[1..4], b"PNG");
         assert!(img.janela.0.x < 0.0 && img.janela.1.x > 100.0, "a janela tem folga em volta do desenho");
         assert!((img.largura as f64 * img.unidades_por_pixel) >= 100.0);
+    }
+
+    /// A máscara cobre de branco o que veio antes e deixa o que vem depois; o `.fct` guarda a ordem.
+    #[test]
+    fn a_mascara_vale_na_imagem_e_o_texto_compacto_vai_e_volta() {
+        let fct = "camada A #FF0000\nL 0 25 100 25\ncamada B #00FF00\nH mascara 20 0 80 0 80 50 20 50\nL 0 30 100 30\ncamada A #FF0000\nL 40 0 40 20\n";
+        let mut d = Documento::default();
+        crate::mutacoes::aplicar_compacto(&mut d, &crate::compacto::importar(fct).unwrap()).unwrap();
+        assert_eq!(crate::compacto::exportar(&d, None, false).0, fct);
+        assert_eq!(crate::medidas::tipo_de(&d.entidades()[1].geometria), "mascara");
+        let o = Opcoes { janela: Some((Ponto::novo(0.0, 0.0), Ponto::novo(100.0, 50.0))), rotulos: false, grade: false, ..Opcoes::default() };
+        let img = desenhar(&d, &o, &crate::fonte::Fonte::Basica).unwrap();
+        let foto = Pixmap::decode_png(&img.png).unwrap();
+        let cor = |x: f64, y: f64, qual: usize| {
+            let (cx, cy) = ((x - img.janela.0.x) / img.unidades_por_pixel, (img.janela.1.y - y) / img.unidades_por_pixel);
+            (-3i32..=3).any(|dy| (-3i32..=3).any(|dx| {
+                let p = foto.pixel((cx as i32 + dx) as u32, (cy as i32 + dy) as u32).unwrap();
+                let c = [p.red(), p.green(), p.blue()];
+                (0..3).all(|i| if i == qual { c[i] > 200 } else { c[i] < 200 })
+            }))
+        };
+        assert!(cor(10.0, 25.0, 0) && !cor(50.0, 25.0, 0), "a linha de antes some dentro da máscara");
+        assert!(cor(50.0, 30.0, 1) && cor(40.0, 10.0, 0), "as de depois aparecem");
     }
 
     #[test]

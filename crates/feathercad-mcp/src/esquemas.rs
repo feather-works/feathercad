@@ -18,7 +18,7 @@ fn janela() -> Value {
 
 fn filtros() -> Value {
     json!({
-        "tipo": { "type": "string", "enum": ["linha", "polilinha", "circulo", "arco", "texto", "ponto", "hachura", "bloco"] },
+        "tipo": { "type": "string", "enum": ["linha", "polilinha", "circulo", "arco", "texto", "ponto", "hachura", "mascara", "bloco"] },
         "camada": { "type": "string" },
         "ids": { "type": "array", "items": { "type": "integer" } },
         "janela": janela(),

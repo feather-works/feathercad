@@ -17,6 +17,7 @@
 //! H solida 0 0 10 0 10 10 | 2 2 4 2 4 4   hachura (laços separados por |); em vez de `solida`: `padrao` (45°) ou um da
 //!                                           biblioteca — concreto, areia, brita, terra, tijolo, ansi32, ansi37, horizontal,
 //!                                           vertical, grade, pontos — e `terra*2` dobra o espaço do padrão
+//! H mascara 0 0 10 0 10 10   máscara (o WIPEOUT do DXF): esconde o que está escrito antes dela; o que vem depois aparece
 //! ```
 //! Uma linha pode começar por `@id` (o id que a IA cita) e terminar por `#RRGGBB` (cor própria).
 //! `camada NOME [#cor] [off] [congelada] [bloqueada] [esp=0.35] [linha=eixo] [transp=30]` define a camada e a usa
@@ -25,7 +26,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use feathercad_core::documento::{AlinhaH, AlinhaV, Camada, Documento, Geometria, Id, TipoLinha};
+use feathercad_core::documento::{AlinhaH, AlinhaV, Camada, Documento, Geometria, Id, TipoLinha, MASCARA};
 use feathercad_core::edicao::transformar;
 use feathercad_core::geom::{Ponto, Transf, Vertice};
 
@@ -160,7 +161,7 @@ fn linha_da_forma(g: &Geometria) -> Option<String> {
         Geometria::Arco { centro, raio, inicio, fim } => format!("A {} {} {} {}", pt(*centro), numero(*raio), numero(*inicio), numero(*fim)),
         Geometria::Texto { ponto, altura, rotacao, conteudo, h, v } => format!("T {} {} {} {}{}", pt(*ponto), numero(*altura), numero(*rotacao), texto_entre_aspas(conteudo), sufixo_de_alinhamento(*h, *v)),
         Geometria::Ponto { p } => format!(". {}", pt(*p)),
-        Geometria::Hachura { contornos, padrao, nome } => format!("H {} {}", if padrao.is_empty() { "solida".to_string() } else if feathercad_core::padroes::reconhecer(nome).is_some() { nome.to_lowercase() } else { "padrao".to_string() }, contornos.iter().map(|c| como_laco(c)).collect::<Vec<_>>().join(" | ")),
+        Geometria::Hachura { contornos, padrao, nome } => format!("H {} {}", if g.eh_mascara() { "mascara".to_string() } else if padrao.is_empty() { "solida".to_string() } else if feathercad_core::padroes::reconhecer(nome).is_some() { nome.to_lowercase() } else { "padrao".to_string() }, contornos.iter().map(|c| como_laco(c)).collect::<Vec<_>>().join(" | ")),
         Geometria::Face3D { p1, p2, p3, p4 } => format!("F3D {} {} {} {}", pt(*p1), pt(*p2), pt(*p3), pt(*p4)),
         Geometria::Insercao { .. } | Geometria::Imagem { .. } => return None,
     })
@@ -217,13 +218,14 @@ pub fn exportar(doc: &Documento, ids: Option<&BTreeSet<Id>>, com_ids: bool) -> (
     if let Some(u) = doc.unidade() {
         let _ = writeln!(s, "unidade {}", u.nome());
     }
-    let mut usadas: Vec<usize> = formas.iter().map(|f| f.0).collect();
-    usadas.sort_unstable();
-    usadas.dedup();
-    for c in usadas {
-        let Some(camada) = doc.camadas().get(c) else { continue };
+    // Uma máscara vale pela ordem: aí a camada se repete a cada troca, em vez de juntar tudo que é dela.
+    if !formas.iter().any(|f| f.3.eh_mascara()) {
+        formas.sort_by_key(|f| f.0);
+    }
+    for da_camada in formas.chunk_by(|a, b| a.0 == b.0) {
+        let Some(camada) = doc.camadas().get(da_camada[0].0) else { continue };
         s.push_str(&declaracao(camada));
-        for (_, cor, id, g) in formas.iter().filter(|f| f.0 == c) {
+        for (_, cor, id, g) in da_camada {
             let Some(l) = linha_da_forma(g) else {
                 est.ignorados += 1;
                 continue;
@@ -358,11 +360,15 @@ fn hachura(p: &[String]) -> Res<Geometria> {
         Some((n, e)) => (n, e.replace(',', ".").parse::<f64>().map_err(|_| format!("hachura: escala `{e}` inválida"))?),
         None => (primeiro, 1.0),
     };
-    let nome = if nome_pedido.eq_ignore_ascii_case("solida") { feathercad_core::padroes::SOLIDA } else if nome_pedido.eq_ignore_ascii_case("padrao") { feathercad_core::padroes::PADRAO_DE_FABRICA } else { feathercad_core::padroes::reconhecer(nome_pedido).ok_or_else(|| format!("hachura: padrão `{nome_pedido}` não existe (solida, padrao ou {})", feathercad_core::padroes::NOMES.join(", ").to_lowercase()))? };
+    let mascara = nome_pedido.eq_ignore_ascii_case("mascara");
+    let nome = if mascara || nome_pedido.eq_ignore_ascii_case("solida") { feathercad_core::padroes::SOLIDA } else if nome_pedido.eq_ignore_ascii_case("padrao") { feathercad_core::padroes::PADRAO_DE_FABRICA } else { feathercad_core::padroes::reconhecer(nome_pedido).ok_or_else(|| format!("hachura: padrão `{nome_pedido}` não existe (solida, padrao ou {})", feathercad_core::padroes::NOMES.join(", ").to_lowercase()))? };
     let corpo = p.get(1..).unwrap_or(&[]).join(" ");
     let contornos: Vec<Vec<Vertice>> = corpo.split('|').map(|l| lista_de_vertices(&l.split_whitespace().map(str::to_string).collect::<Vec<_>>())).collect::<Res<_>>()?;
     if contornos.iter().any(|c| c.len() < 3) {
         return Err("hachura: cada laço precisa de ao menos 3 pontos".into());
+    }
+    if mascara {
+        return Ok(Geometria::Hachura { contornos, padrao: Vec::new(), nome: MASCARA.into() });
     }
     let (padrao, nome) = feathercad_core::padroes::para_contornos(nome, escala, &contornos);
     Ok(Geometria::Hachura { contornos, padrao, nome })

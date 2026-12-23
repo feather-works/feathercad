@@ -67,6 +67,7 @@ pub fn tipo_de(g: &Geometria) -> &'static str {
         Geometria::Arco { .. } => "arco",
         Geometria::Texto { .. } => "texto",
         Geometria::Ponto { .. } => "ponto",
+        g @ Geometria::Hachura { .. } if g.eh_mascara() => "mascara",
         Geometria::Hachura { .. } => "hachura",
         Geometria::Insercao { .. } => "bloco",
         Geometria::Face3D { .. } => "face3d",
@@ -104,6 +105,7 @@ fn detalhes(doc: &Documento, g: &Geometria) -> Value {
         }
         Geometria::Texto { ponto, altura, rotacao, conteudo, .. } => json!({ "ponto": par(*ponto), "altura": arred(*altura), "rotacao": arred(*rotacao), "conteudo": conteudo }),
         Geometria::Ponto { p } => json!({ "ponto": par(*p) }),
+        g @ Geometria::Hachura { contornos, .. } if g.eh_mascara() => json!({ "contornos": contornos.len(), "esconde": "o que foi desenhado antes dela" }),
         Geometria::Hachura { contornos, nome, padrao } => json!({ "padrao": nome, "solida": padrao.is_empty(), "contornos": contornos.len() }),
         Geometria::Insercao { bloco, ponto, escala_x, escala_y, rotacao } => json!({ "bloco": doc.blocos().get(*bloco).map(|b| b.nome.clone()), "ponto": par(*ponto), "escala": [arred(*escala_x), arred(*escala_y)], "rotacao": arred(*rotacao) }),
         Geometria::Face3D { p1, p2, p3, p4 } => json!({ "p1": [arred(p1.x), arred(p1.y), arred(p1.z)], "p2": [arred(p2.x), arred(p2.y), arred(p2.z)], "p3": [arred(p3.x), arred(p3.y), arred(p3.z)], "p4": [arred(p4.x), arred(p4.y), arred(p4.z)] }),

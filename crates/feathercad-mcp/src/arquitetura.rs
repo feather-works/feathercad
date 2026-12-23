@@ -203,7 +203,7 @@ pub fn ambiente(doc: &mut Documento, args: &Value) -> Res<Value> {
 pub fn paredes_do_desenho(doc: &Documento) -> Vec<Vec<Ponto>> {
     doc.entidades()
         .iter()
-        .filter(|e| doc.visivel(e) && doc.camadas().get(e.camada).is_some_and(|c| c.nome.to_uppercase().contains("PAREDE")))
+        .filter(|e| doc.visivel(e) && !e.geometria.eh_mascara() && doc.camadas().get(e.camada).is_some_and(|c| c.nome.to_uppercase().contains("PAREDE")))
         .filter_map(|e| match &e.geometria {
             Geometria::Hachura { contornos, .. } => contornos.first().map(|c| c.iter().map(|v| v.p).collect::<Vec<_>>()),
             Geometria::Polilinha { vertices, fechada: true } => Some(vertices.iter().map(|v| v.p).collect()),

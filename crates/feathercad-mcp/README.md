@@ -39,7 +39,7 @@ P 0 0 100 0 ~0.5 100 50 f  polilinha (~b = arco até o próximo ponto; f = fecha
 C 50 25 10                 círculo: centro, raio
 A 50 25 10 0 90            arco: centro, raio, ângulo inicial e final
 T 10 10 2.5 0 "Sala"       texto: ponto, altura, giro, conteúdo
-H solida 0 0 10 0 10 10    hachura
+H solida 0 0 10 0 10 10    hachura (`mascara` = esconde o que vem antes dela)
 ```
 
 `cad_exportar` / `cad_importar` trocam esse texto com a IA; `cad_converter` converte arquivos no disco (DXF ⇄ `.fct`)
