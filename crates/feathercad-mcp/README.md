@@ -7,6 +7,9 @@ Servidor [MCP](https://modelcontextprotocol.io) do FeatherCAD. Conversa por **st
 
 Em outro cliente MCP, o comando é só o caminho do binário (sem argumentos).
 
+A versão no `serverInfo` traz o commit e a data dele (`0.1.0+cd91d4a.2026-12-22`): se `git log -1` mostra um mais novo, recompile e
+reinicie o cliente. Compilado fora do git, é só `0.1.0`.
+
 ## Como a IA ganha "noção de espaço e geometria"
 
 Uma IA não enxerga coordenadas; então o servidor dá **olhos, réguas e mapa**:

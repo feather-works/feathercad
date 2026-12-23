@@ -24,7 +24,7 @@ fn erro(id: &Value, codigo: i32, mensagem: &str) -> Value {
 fn inicializar(params: &Value) -> Value {
     let pedida = params.get("protocolVersion").and_then(Value::as_str).unwrap_or(VERSOES[0]);
     let versao = if VERSOES.contains(&pedida) { pedida } else { VERSOES[0] };
-    json!({ "protocolVersion": versao, "capabilities": { "tools": {}, "prompts": {} }, "serverInfo": { "name": "feathercad", "version": env!("CARGO_PKG_VERSION") }, "instructions": INSTRUCOES })
+    json!({ "protocolVersion": versao, "capabilities": { "tools": {}, "prompts": {} }, "serverInfo": { "name": "feathercad", "version": env!("FEATHERCAD_MCP_VERSAO") }, "instructions": INSTRUCOES })
 }
 
 /// O resultado de `tools/call`: erro de ferramenta volta como resultado com `isError` (não como erro de protocolo).

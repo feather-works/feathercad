@@ -22,6 +22,7 @@ pub mod expressao;
 pub mod ferramentas;
 pub mod folhas;
 pub mod fonte;
+pub mod frases;
 pub mod grafico;
 pub mod guias;
 pub mod imagem;

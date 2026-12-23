@@ -219,6 +219,9 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   `cad_ramais`, `cad_simbolo {encostar, bloco}`, `cad_contar {simbolos}`, leiaute ligado no `cad_salvar`; detalhes na
   "Fase elétrica" de `docs/PLANO-MCP.md`. **Para testar uma correção do MCP**: `cargo build --release` no
   `crates/feathercad-mcp` e reiniciar o MCP; a sessão em curso continua com o binário antigo.
+  O `serverInfo` diz o commit do binário (`0.1.0+cd91d4a.2026-12-22`); mudança não commitada não aparece nele.
+- **Avisos do motor no MCP** saem como frase (`frases.rs`, lendo o `idiomas/pt-BR.json` do app): chave `aviso.*` nova em
+  core/io precisa da frase no JSON, e um teste do MCP confere.
 - Botão e atalho usam o **nome interno** do comando (`executar`); o texto
   digitado só vale pela tabela da língua (no en-US `LINHA` não existe).
 

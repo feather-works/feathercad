@@ -55,6 +55,9 @@ fn handshake_e_lista_de_ferramentas() {
     let mut s = Servidor::novo();
     let r = s.pedir("initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "teste", "version": "1" } }));
     assert_eq!(r["result"]["serverInfo"]["name"], "feathercad");
+    let versao = r["result"]["serverInfo"]["version"].as_str().unwrap();
+    let no_git = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.git").exists();
+    assert!(versao.starts_with(env!("CARGO_PKG_VERSION")) && versao.contains('+') == no_git, "a versão diz de que commit é o binário: {versao}");
     assert!(r["result"]["capabilities"]["tools"].is_object());
     let t = s.pedir("tools/list", json!({}));
     let nomes: Vec<&str> = t["result"]["tools"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
@@ -419,7 +422,7 @@ fn topografia_mcp_gera_levantamento_e_abre_arquivo() {
     let tmp = std::env::temp_dir().join(format!("teste_topo_{}.csv", std::process::id()));
     std::fs::write(&tmp, csv).unwrap();
     let abrir = s.json("cad_abrir", json!({ "caminho": tmp.to_str().unwrap() }));
-    assert!(abrir["avisos"].as_array().unwrap().iter().any(|a| a.as_str().unwrap().contains("aviso.nuvemCarregada")));
+    assert!(abrir["avisos"].as_array().unwrap().iter().any(|a| a.as_str().unwrap().starts_with("Nuvem de pontos carregada: ")));
 
     let resumo = s.json("cad_resumo", json!({}));
     assert!(resumo["camadas"].as_array().unwrap().iter().any(|c| c["nome"] == "TOPOGRAFIA_CURVAS_MESTRAS"));

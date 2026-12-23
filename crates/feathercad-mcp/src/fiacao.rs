@@ -6,6 +6,7 @@ use feathercad_core::documento::{AlinhaH, AlinhaV, Documento, Geometria};
 use feathercad_core::geom::{Ponto, Vertice};
 use serde_json::{json, Value};
 
+use crate::frases::erro_de_camada;
 use crate::json::{numero_opcional, Res};
 use crate::mutacoes::camada_por_nome;
 use crate::pecas::{aplicar, caixa_das, fator_papel, relatorio, Peca, Pincel};
@@ -30,7 +31,7 @@ fn garantir_camada(doc: &mut Documento, nome: &str, cor: u32) -> Res<()> {
     }
     let i = camada_por_nome(doc, nome)?;
     for p in [Propriedade::Cor(cor), Propriedade::Espessura(Some(0.4))] {
-        doc.definir_propriedade_de_camadas(&[i], p).map_err(|e| format!("camada `{nome}`: {}", e.chave()))?;
+        doc.definir_propriedade_de_camadas(&[i], p).map_err(|e| format!("camada `{nome}`: {}", erro_de_camada(e)))?;
     }
     Ok(())
 }

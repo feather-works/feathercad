@@ -9,6 +9,7 @@ use feathercad_core::geom::{arco_por_3_pontos, Ponto, Transf, Vertice};
 use serde_json::{json, Value};
 
 use crate::consulta::passa_filtros;
+use crate::frases::erro_de_camada;
 use crate::json::{lista_de_pontos, numero_de, numero_opcional, par, ponto, ponto_de, texto_de, texto_opcional, Res};
 use crate::medidas::tipo_de;
 
@@ -131,7 +132,7 @@ pub fn camada_por_nome(doc: &mut Documento, nome: &str) -> Res<usize> {
     if let Some(i) = doc.camadas().iter().position(|c| c.nome.eq_ignore_ascii_case(nome)) {
         return Ok(i);
     }
-    doc.nova_camada(nome, None).map_err(|e| format!("camada `{nome}` inválida ({})", e.chave()))
+    doc.nova_camada(nome, None).map_err(|e| format!("camada `{nome}`: {}", erro_de_camada(e)))
 }
 
 /// Cor `#RRGGBB` (ou `RRGGBB`).
@@ -259,15 +260,15 @@ pub fn camadas(doc: &mut Documento, args: &Value) -> Res<Value> {
         ("criar", Some(n)) => {
             let i = camada_por_nome(doc, n)?;
             if let Some(c) = texto_opcional(args, "cor") {
-                doc.definir_propriedade_de_camadas(&[i], Propriedade::Cor(cor_hex(c)?)).map_err(|e| e.chave().to_string())?;
+                doc.definir_propriedade_de_camadas(&[i], Propriedade::Cor(cor_hex(c)?)).map_err(erro_de_camada)?;
             }
             for p in estilo_de_camada(args)? {
-                doc.definir_propriedade_de_camadas(&[i], p).map_err(|e| e.chave().to_string())?;
+                doc.definir_propriedade_de_camadas(&[i], p).map_err(erro_de_camada)?;
             }
         }
         ("atual", Some(n)) => {
             let i = doc.camadas().iter().position(|c| c.nome.eq_ignore_ascii_case(n)).ok_or_else(|| format!("não existe a camada `{n}`"))?;
-            doc.tornar_camada_atual(i).map_err(|e| e.chave().to_string())?;
+            doc.tornar_camada_atual(i).map_err(erro_de_camada)?;
         }
         ("propriedade", Some(n)) => propriedade_de_camada(doc, n, args)?,
         _ => return Err("`acao` precisa ser listar, criar, atual ou propriedade (as três últimas pedem `nome`)".into()),
@@ -316,7 +317,7 @@ fn propriedade_de_camada(doc: &mut Documento, nome: &str, args: &Value) -> Res<(
         return Err("diga o que mudar: ligada, congelada, bloqueada, cor, espessura ou tipo_linha".into());
     }
     for p in pedidos {
-        doc.definir_propriedade_de_camadas(&[i], p).map_err(|e| e.chave().to_string())?;
+        doc.definir_propriedade_de_camadas(&[i], p).map_err(erro_de_camada)?;
     }
     Ok(())
 }
@@ -347,14 +348,14 @@ pub fn aplicar_compacto(doc: &mut Documento, lido: &crate::compacto::Lido) -> Re
     for c in &lido.camadas {
         let i = camada_por_nome(doc, &c.nome)?;
         for p in c.cor.map(Propriedade::Cor).into_iter().chain([Propriedade::Ligada(c.ligada), Propriedade::Bloqueada(c.bloqueada)]) {
-            doc.definir_propriedade_de_camadas(&[i], p).map_err(|e| format!("camada `{}`: {}", c.nome, e.chave()))?;
+            doc.definir_propriedade_de_camadas(&[i], p).map_err(|e| format!("camada `{}`: {}", c.nome, erro_de_camada(e)))?;
         }
         if c.congelada {
             let _ = doc.definir_propriedade_de_camadas(&[i], Propriedade::Congelada(true));
         }
         let extras = [c.espessura.map(|e| Propriedade::Espessura(Some(e))), c.tipo_linha.map(Propriedade::TipoLinha), c.transparencia.map(Propriedade::Transparencia)];
         for p in extras.into_iter().flatten() {
-            doc.definir_propriedade_de_camadas(&[i], p).map_err(|e| format!("camada `{}`: {}", c.nome, e.chave()))?;
+            doc.definir_propriedade_de_camadas(&[i], p).map_err(|e| format!("camada `{}`: {}", c.nome, erro_de_camada(e)))?;
         }
     }
     let mut ms = Vec::with_capacity(lido.formas.len());

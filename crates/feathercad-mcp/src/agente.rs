@@ -53,7 +53,7 @@ fn formato_do_caminho(caminho: &Path) -> Res<Fmt> {
 }
 
 fn avisos_de(v: &[feathercad_core::sessao::Mensagem]) -> Vec<String> {
-    v.iter().map(|m| format!("{} {:?}", m.chave, m.vars)).collect()
+    v.iter().map(crate::frases::frase).collect()
 }
 
 /// Lê um arquivo do disco como documento (e os avisos do que ficou de fora).
@@ -176,9 +176,9 @@ impl Agente {
             return Err(format!("`{}` já existe; passe `sobrescrever: true` se é isso mesmo", destino.display()));
         }
         if mesmo_arquivo && self.dxf_perderia && !sobrescrever {
-            let nao_lido = carregar(&destino.to_string_lossy()).map(|(_, avisos)| avisos.join("; ")).unwrap_or_default();
+            let nao_lido = carregar(&destino.to_string_lossy()).map(|(_, avisos)| avisos.join(" ")).unwrap_or_default();
             return Err(format!(
-                "`{}` tem coisas que o FeatherCAD não guarda, e gravar por cima as apagaria: {nao_lido}. Passe outro `caminho` (ex.: .fcdz) ou `sobrescrever: true` se é isso mesmo",
+                "`{}` tem coisas que o FeatherCAD não guarda, e gravar por cima as apagaria: {nao_lido} Passe outro `caminho` (ex.: .fcdz) ou `sobrescrever: true` se é isso mesmo",
                 destino.display()
             ));
         }
@@ -204,9 +204,9 @@ impl Agente {
         let (bytes, avisos) = gravar_bytes(&self.doc, &destino, r12)?;
         if destino.exists() && !sobrescrever && !avisos.is_empty() {
             return Err(format!(
-                "gravar `{}` por cima perderia: {}. Passe outro `caminho` (o .fcdz guarda tudo) ou `sobrescrever: true` se é isso mesmo",
+                "gravar `{}` por cima perderia: {} Passe outro `caminho` (o .fcdz guarda tudo) ou `sobrescrever: true` se é isso mesmo",
                 destino.display(),
-                avisos.join("; ")
+                avisos.join(" ")
             ));
         }
         gravar_seguro(&destino, &bytes)?;
@@ -244,7 +244,7 @@ mod testes_ao_vivo {
         let imagem = feathercad_core::documento::Geometria::Imagem { origem: feathercad_core::geom::Ponto::novo(0.0, 0.0), u: feathercad_core::geom::Ponto::novo(1.0, 0.0), v: feathercad_core::geom::Ponto::novo(0.0, 1.0), arquivo: "x.png".into() };
         ag.doc.adicionar_geometria(imagem);
         let antes = std::fs::read(&arq).unwrap();
-        assert!(ag.salvar(None, false, false, None, true).unwrap_err().contains("imagemNaoGravada"));
+        assert!(ag.salvar(None, false, false, None, true).unwrap_err().contains("1 imagem(ns) ficam de fora do DXF."));
         assert_eq!(std::fs::read(&arq).unwrap(), antes);
         let _ = std::fs::remove_dir_all(&pasta);
     }
