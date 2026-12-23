@@ -201,6 +201,8 @@ enum Destino {
     SoContorno,
     /// Imagem: fica de fora.
     Imagem,
+    /// Máscara: fica de fora (o R12 não tem WIPEOUT, e uma área cheia esconderia de verdade).
+    Mascara,
 }
 
 /// O que se conta ao gravar, para virar avisos.
@@ -210,6 +212,7 @@ struct Contas {
     decompostas: usize,
     so_contorno: usize,
     imagens: usize,
+    mascaras: usize,
 }
 
 impl Contas {
@@ -219,6 +222,7 @@ impl Contas {
             Destino::Decomposta => self.decompostas += 1,
             Destino::SoContorno => self.so_contorno += 1,
             Destino::Imagem => self.imagens += 1,
+            Destino::Mascara => self.mascaras += 1,
         }
     }
 }
@@ -276,6 +280,9 @@ fn hachura(doc: &Documento, e: &Peca, contornos: &[Vec<Vertice>], padrao: &[feat
 
 /// Uma entidade (qualquer geometria), do desenho ou de dentro de um bloco.
 fn peca(doc: &Documento, e: &Peca, g: &Geometria, s: &mut String, aproximadas: &mut Aproximadas) -> Destino {
+    if g.eh_mascara() {
+        return Destino::Mascara;
+    }
     if let Geometria::Hachura { contornos, padrao, .. } = g {
         return hachura(doc, e, contornos, padrao, s, aproximadas);
     }
@@ -397,6 +404,7 @@ fn avisos(doc: &Documento, c: &Contas) -> Vec<Mensagem> {
     let grupos: BTreeSet<u32> = doc.entidades().iter().filter_map(|e| e.props.grupo).collect();
     [
         ("aviso.imagemNaoGravada", c.imagens),
+        ("aviso.mascaraNaoGravada", c.mascaras),
         ("aviso.hachuraSoContorno", c.so_contorno),
         ("aviso.hachuraDecomposta", c.decompostas),
         ("aviso.layoutNaoGravado", papeis_fora(doc)),

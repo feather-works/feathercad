@@ -14,7 +14,7 @@ use zip::write::SimpleFileOptions;
 
 use crate::Aberto;
 
-/// 1 = nada no papel; 2 = com layouts; 3 = em polegada ou pé.
+/// 1 = nada no papel; 2 = com layouts; 3 = em polegada ou pé, ou com máscara.
 const VERSAO: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
@@ -165,8 +165,9 @@ pub fn gravar(doc: &Documento) -> Result<Vec<u8>, String> {
     if !finito {
         return Err(erro(&"há coordenada que não é número (NaN ou infinito)"));
     }
-    // O menor formato que guarda o desenho: a versão que não o conhece recusa, em vez de abrir em pés como "sem unidade".
-    let formato = if doc.unidade().is_some_and(Unidade::imperial) { VERSAO } else if doc.papel_de_fabrica() { 1 } else { 2 };
+    // O menor formato que guarda o desenho: a versão que não o conhece recusa, em vez de abrir em pés como "sem unidade"
+    // ou de mostrar a máscara como uma área cheia.
+    let formato = if doc.unidade().is_some_and(Unidade::imperial) || doc.blocos_com_mascara().is_some() { VERSAO } else if doc.papel_de_fabrica() { 1 } else { 2 };
     let manifesto = serde_json::to_vec_pretty(&Manifesto { aplicativo: "feathercad".into(), formato }).map_err(|e| erro(&e))?;
     let desenho = serde_json::to_vec(&para_json(doc)).map_err(|e| erro(&e))?;
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));

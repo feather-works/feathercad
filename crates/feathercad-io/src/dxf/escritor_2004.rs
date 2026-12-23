@@ -9,6 +9,7 @@ use std::io::{Read, Seek, SeekFrom};
 
 use feathercad_core::documento::{Camada, Documento, Espaco, Geometria, LinhaDePadrao, NovaEntidade, Propriedades, TipoLinha};
 use feathercad_core::geom::{Ponto, Vertice};
+use feathercad_core::quadro::lacos_da_hachura;
 use feathercad_core::sessao::Mensagem;
 
 use super::escritor::{alinhamento, papeis_fora, ponto3, ponto3d, tag, tracos_do_tipo_de_linha};
@@ -57,6 +58,9 @@ const CLASSES: [(&str, &str, &str, i32, i32); 7] = [
     ("IMAGEDEF_REACTOR", "AcDbRasterImageDefReactor", "ISM", 1, 0),
 ];
 
+/// As das máscaras, só declaradas quando há uma.
+const CLASSES_DA_MASCARA: [(&str, &str, &str, i32, i32); 2] = [("WIPEOUT", "AcDbWipeout", "WipeOut", 127, 1), ("WIPEOUTVARIABLES", "AcDbWipeoutVariables", "WipeOut", 0, 0)];
+
 /// Um arquivo de imagem usado no desenho (o `IMAGEDEF`) e os `IMAGEDEF_REACTOR` das inserções dele.
 struct Imagem<'a> {
     arquivo: &'a str,
@@ -100,6 +104,7 @@ struct Escritor<'a> {
     /// Por número e espaço: um GROUP não pode ter objetos do modelo e do papel.
     grupos: BTreeMap<(u32, bool), Grupo>,
     imagens: Vec<Imagem<'a>>,
+    com_mascara: bool,
     contas: Contas,
 }
 
@@ -113,6 +118,7 @@ impl<'a> Escritor<'a> {
             cores: HashMap::new(),
             grupos: BTreeMap::new(),
             imagens: Vec::new(),
+            com_mascara: doc.blocos_com_mascara().is_some(),
             contas: Contas::default(),
         };
         for n in doc.entidades() {
@@ -425,6 +431,7 @@ impl<'a> Escritor<'a> {
                 self.tag(100, "AcDbPoint");
                 ponto3d(&mut self.s, 10, *onde);
             }
+            Geometria::Hachura { contornos, .. } if g.eh_mascara() => self.mascara(p, contornos, grupo),
             Geometria::Hachura { contornos, padrao, nome } => self.hachura(p, contornos, padrao, nome, grupo),
             Geometria::Imagem { origem, u, v, arquivo } => self.imagem(p, [*origem, *u, *v], arquivo, grupo),
             Geometria::Insercao { bloco, ponto, escala_x, escala_y, rotacao } => {
@@ -537,6 +544,33 @@ impl<'a> Escritor<'a> {
         self.tag(98, 0);
     }
 
+    /// Um `WIPEOUT`: uma imagem de um pixel do tamanho da caixa do contorno, recortada por ele (Y para baixo, a partir do centro
+    /// do pixel).
+    fn mascara(&mut self, p: &Peca, contornos: &[Vec<Vertice>], grupo: Option<(u32, bool)>) {
+        let caixa = |pts: &mut dyn Iterator<Item = Ponto>| pts.fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |c, q| (c.0.min(q.x), c.1.min(q.y), c.2.max(q.x), c.3.max(q.y)));
+        let (x0, y0, x1, y1) = caixa(&mut contornos.iter().flatten().map(|v| v.p));
+        let lacos = lacos_da_hachura(contornos, ((x1 - x0).max(y1 - y0) / 2000.0).max(1e-9));
+        let Some(laco) = lacos.first() else { return };
+        // De novo: o arco de um bulge passa da caixa dos vértices.
+        let (x0, y0, x1, y1) = caixa(&mut laco.iter().copied());
+        let (w, h) = (x1 - x0, y1 - y0);
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        self.cabeca(p, "WIPEOUT", grupo);
+        self.tags(&[(100, "AcDbWipeout"), (90, "0")]);
+        ponto3d(&mut self.s, 10, Ponto::novo3d(x0, y0, laco[0].z));
+        ponto3d(&mut self.s, 11, Ponto::novo(w, 0.0));
+        ponto3d(&mut self.s, 12, Ponto::novo(0.0, h));
+        self.tags(&[(13, "1"), (23, "1"), (340, "0"), (70, "7"), (280, "1"), (281, "50"), (282, "50"), (283, "0"), (360, "0"), (71, "2")]);
+        // O AutoCAD exige o contorno fechado: o primeiro vértice de novo no fim.
+        self.tag(91, laco.len() + 1);
+        for q in laco.iter().chain(laco.first()) {
+            self.tag(14, (q.x - x0) / w - 0.5);
+            self.tag(24, 0.5 - (q.y - y0) / h);
+        }
+    }
+
     fn imagem(&mut self, p: &Peca, [origem, u, v]: [Ponto; 3], arquivo: &'a str, grupo: Option<(u32, bool)>) {
         let i = self.imagens.iter().position(|i| i.arquivo == arquivo).unwrap_or_else(|| {
             let pixels = tamanho_em_pixels(arquivo).unwrap_or_else(|| {
@@ -586,7 +620,14 @@ impl<'a> Escritor<'a> {
         if !self.imagens.is_empty() {
             raiz.extend([("ACAD_IMAGE_DICT", D_IMAGENS), ("ACAD_IMAGE_VARS", VARIAVEIS_DE_IMAGEM)]);
         }
+        let moldura = self.com_mascara.then(|| self.handle());
+        raiz.extend(moldura.map(|h| ("ACAD_WIPEOUT_VARS", h)));
         self.dicionario(RAIZ, 0, &raiz);
+        if let Some(h) = moldura {
+            // 0 = as máscaras não mostram a moldura, como aqui.
+            self.objeto("WIPEOUTVARIABLES", h, RAIZ);
+            self.tags(&[(100, "AcDbWipeoutVariables"), (70, "0")]);
+        }
         self.objetos_dos_grupos();
         self.layouts();
         self.objeto("ACDBDICTIONARYWDFLT", D_ESTILOS_DE_PLOTAGEM, RAIZ);
@@ -697,7 +738,7 @@ impl<'a> Escritor<'a> {
         for (c, v) in [(0, "ENDSEC"), (0, "SECTION"), (2, "CLASSES")] {
             tag(&mut s, c, v);
         }
-        for (nome, classe, aplicativo, proxy, entidade) in CLASSES {
+        for (nome, classe, aplicativo, proxy, entidade) in CLASSES.into_iter().chain(CLASSES_DA_MASCARA.into_iter().filter(|_| self.com_mascara)) {
             for (c, v) in [(0, "CLASS"), (1, nome), (2, classe), (3, aplicativo)] {
                 tag(&mut s, c, v);
             }

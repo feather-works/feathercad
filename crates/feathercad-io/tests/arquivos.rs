@@ -1355,6 +1355,113 @@ fn mascara_regiao_e_objeto_colado_tem_aviso_proprio() {
     assert!(a.avisos.iter().all(|m| m.vars["n"] == "2"), "{:?}", a.avisos);
 }
 
+/// Um `WIPEOUT` retangular, com o handle `h`: vetores de um pixel de tamanho 1, imagem de 100 x 100, `extra` com `|` entre as tags.
+fn wipeout(h: &str, x: f64, y: f64, l: f64, a: f64, extra: &str) -> String {
+    let (x1, y1) = (x + l - 0.5, 99.5 - y - a);
+    format!("0\nWIPEOUT\n5\n{h}\n8\n0\n100\nAcDbWipeout\n10\n0\n20\n0\n11\n1\n21\n0\n12\n0\n22\n1\n13\n100\n23\n100\n70\n7\n280\n1\n71\n1\n91\n2\n14\n{}\n24\n{}\n14\n{x1}\n24\n{y1}\n{}", x - 0.5, 99.5 - y, extra.replace('|', "\n"))
+}
+
+fn linha_com_handle(h: &str, y: f64) -> String {
+    format!("0\nLINE\n5\n{h}\n8\n0\n10\n0\n20\n{y}\n11\n9\n21\n{y}\n")
+}
+
+/// Uma tabela de ordem: os pares (entidade, handle de ordenação).
+fn sortents(pares: &[(&str, &str)]) -> String {
+    let pares: String = pares.iter().map(|(e, h)| format!("331\n{e}\n5\n{h}\n")).collect();
+    format!("0\nSORTENTSTABLE\n5\nFF\n330\n1F\n100\nAcDbSortentsTable\n330\n1F\n{pares}")
+}
+
+fn com_blocos_e_objetos(blocos: &str, entidades: &str, objetos: &str) -> feathercad_io::Aberto {
+    abrir(format!("0\nSECTION\n2\nBLOCKS\n{blocos}0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{entidades}0\nENDSEC\n0\nSECTION\n2\nOBJECTS\n{objetos}0\nENDSEC\n0\nEOF\n").as_bytes()).unwrap()
+}
+
+/// `M` a máscara, `T` um texto, `I` uma inserção e o Y de cada linha, na ordem de desenho.
+fn ordem<'a>(g: impl Iterator<Item = &'a Geometria>) -> String {
+    g.map(|g| match g {
+        Geometria::Linha { a, .. } => format!("{}", a.y),
+        g if g.eh_mascara() => "M".into(),
+        Geometria::Texto { .. } => "T".into(),
+        Geometria::Insercao { .. } => "I".into(),
+        _ => "?".into(),
+    })
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
+#[test]
+fn o_wipeout_entra_como_mascara_no_lugar_certo_e_o_que_nao_cobre_por_dentro_fica_de_fora() {
+    let a = com_blocos_e_objetos("", &wipeout("A", 10.0, 20.0, 30.0, 5.0, ""), "");
+    assert_eq!(chaves(&a.avisos), [""; 0]);
+    let Geometria::Hachura { contornos, .. } = &a.doc.entidades()[0].geometria else { panic!() };
+    assert_eq!(contornos[0].iter().map(|v| (v.p.x, v.p.y)).collect::<Vec<_>>(), [(10.0, 20.0), (40.0, 20.0), (40.0, 25.0), (10.0, 25.0)]);
+    // Invertida, escondida ou sem área: esconderia o que deve aparecer.
+    for extra in ["290|1|", "60|1|"] {
+        let a = com_blocos_e_objetos("", &wipeout("A", 10.0, 20.0, 30.0, 5.0, extra), "");
+        assert_eq!((a.doc.entidades().len(), chaves(&a.avisos)), (0, vec!["aviso.mascaraIgnorada"]), "{extra}");
+    }
+    for (de, para) in [("280\n1", "280\n0"), ("70\n7", "70\n6"), ("14\n39.5", "14\n9.5")] {
+        let w = wipeout("A", 10.0, 20.0, 30.0, 5.0, "");
+        assert!(w.contains(de));
+        let a = com_blocos_e_objetos("", &w.replacen(de, para, 1), "");
+        assert_eq!((a.doc.entidades().len(), chaves(&a.avisos)), (0, vec!["aviso.mascaraIgnorada"]), "{para:?}");
+    }
+}
+
+/// O `SORTENTSTABLE` manda na ordem do modelo e na de cada bloco; quem não está nele usa o próprio handle.
+#[test]
+fn a_ordem_de_desenho_do_arquivo_vale_no_modelo_e_no_bloco() {
+    let bloco = |nome: &str, dentro: &str| format!("0\nBLOCK\n2\n{nome}\n10\n0\n20\n0\n{dentro}0\nENDBLK\n");
+    let tres = |a: &str, b: &str, m: &str| format!("{}{}{}", linha_com_handle(a, 1.0), linha_com_handle(b, 2.0), wipeout(m, 0.0, 0.0, 9.0, 9.0, ""));
+    let blocos = bloco("COM", &tres("20", "21", "22")) + &bloco("SEM", &tres("32", "31", "30"));
+    // No modelo a máscara (12) vai para o fundo e a linha 10 para cima dela; no bloco, só a linha 20 sobe.
+    let tabelas = sortents(&[("10", "12"), ("12", "10")]) + &sortents(&[("20", "22"), ("22", "20")]);
+    let a = com_blocos_e_objetos(&blocos, &tres("10", "11", "12"), &tabelas);
+    assert_eq!(chaves(&a.avisos), [""; 0], "a ordem não se perde mais");
+    assert_eq!(ordem(a.doc.entidades().iter().map(|e| &e.geometria)), "M 2 1");
+    let do_bloco = |i: usize| ordem(a.doc.blocos()[i].entidades.iter().map(|n| &n.geometria));
+    assert_eq!(do_bloco(0), "M 2 1");
+    assert_eq!(do_bloco(1), "1 2 M", "sem tabela, vale a ordem do arquivo");
+    // 0 = por cima de tudo, e o atributo acompanha a inserção dele: a máscara de dentro do bloco não o esconde.
+    let insercao = "0\nINSERT\n5\n40\n8\n0\n66\n1\n2\nCOM\n10\n0\n20\n0\n0\nATTRIB\n5\n9\n8\n0\n10\n1\n20\n1\n40\n1\n1\nTAG\n0\nSEQEND\n5\n42\n8\n0\n";
+    let a = com_blocos_e_objetos(&blocos, &format!("{}{insercao}{}", linha_com_handle("50", 1.0), linha_com_handle("51", 2.0)), &sortents(&[("50", "0"), ("40", "60")]));
+    assert_eq!(ordem(a.doc.entidades().iter().map(|e| &e.geometria)), "2 I T 1");
+    // Sem máscara no desenho a ordem não muda nada, e o aviso continua.
+    let linhas = linha_com_handle("10", 1.0) + &linha_com_handle("11", 2.0);
+    let a = com_blocos_e_objetos("", &linhas, &sortents(&[("10", "11"), ("11", "10")]));
+    assert_eq!((ordem(a.doc.entidades().iter().map(|e| &e.geometria)).as_str(), chaves(&a.avisos)), ("1 2", vec!["aviso.definicoesIgnoradas"]));
+}
+
+/// Vai e volta com a ordem e o contorno; o R12, que não tem WIPEOUT, avisa.
+#[test]
+fn a_mascara_vai_e_volta_no_dxf_e_no_fcdz() {
+    let bloco = format!("0\nBLOCK\n2\nB\n10\n0\n20\n0\n{}{}0\nENDBLK\n", wipeout("20", 1.0, 2.0, 3.0, 4.0, ""), linha_com_handle("21", 3.0));
+    let insercao = "0\nINSERT\n5\n13\n8\n0\n2\nB\n10\n50\n20\n50\n41\n2\n42\n2\n50\n30\n";
+    let a = com_blocos_e_objetos(&bloco, &format!("{}{}{}{insercao}", linha_com_handle("10", 1.0), wipeout("11", 10.0, 20.0, 30.0, 5.0, ""), linha_com_handle("12", 2.0)), "").doc;
+    let contornos = |d: &Documento| -> Vec<Vec<(i64, i64)>> {
+        let em_milesimos = |v: f64| (v * 1000.0).round() as i64;
+        d.entidades().iter().map(|e| &e.geometria).chain(d.blocos().iter().flat_map(|b| &b.entidades).map(|n| &n.geometria))
+            .filter_map(|g| if let Geometria::Hachura { contornos, .. } = g { Some(contornos[0].iter().map(|v| (em_milesimos(v.p.x), em_milesimos(v.p.y))).collect()) } else { None })
+            .collect()
+    };
+    assert_eq!(contornos(&a).len(), 2);
+    for formato in [Formato::Dxf, Formato::Fcdz] {
+        let g = gravar(&a, formato).unwrap();
+        assert_eq!(chaves(&g.avisos), [""; 0], "{formato:?}");
+        let b = abrir(&g.bytes).unwrap();
+        assert_eq!(chaves(&b.avisos), [""; 0], "{formato:?}");
+        assert_eq!(ordem(b.doc.entidades().iter().map(|e| &e.geometria)), "1 M 2 I", "{formato:?}");
+        assert_eq!(ordem(b.doc.blocos()[0].entidades.iter().map(|n| &n.geometria)), "M 3", "{formato:?}");
+        assert_eq!(contornos(&b.doc), contornos(&a), "{formato:?}");
+    }
+    // Uma versão que não a conhece recusa o `.fcdz`, em vez de mostrar uma área cheia.
+    let bytes = gravar(&a, Formato::Fcdz).unwrap().bytes;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let manifesto = std::io::read_to_string(z.by_name("manifest.json").unwrap()).unwrap();
+    assert!(manifesto.contains("\"formato\": 3"), "{manifesto}");
+    let r12 = gravar(&a, Formato::DxfR12).unwrap();
+    assert!(r12.avisos.iter().any(|m| m.chave == "aviso.mascaraNaoGravada" && m.vars["n"] == "2"), "{:?}", r12.avisos);
+}
+
 /// Um `.fcdz` com o manifesto e o desenho dados.
 fn fcdz(formato: u32, desenho: &str) -> Vec<u8> {
     let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

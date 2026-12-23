@@ -755,6 +755,7 @@
     "pdfGravado": "PDF gravado: {caminho}",
     "entidadesIgnoradas": "{n} objeto(s) ficam de fora do desenho (ainda não suportados): {tipos}.",
     "dentroDeBlocos": "{n} objeto(s) dentro de blocos ficam de fora (ainda não suportados): {tipos}.",
+    "mascaraNaoGravada": "{n} máscara(s) (WIPEOUT) ficam de fora do DXF: o que elas escondem vai aparecer.",
     "imagemNaoGravada": "{n} imagem(ns) ficam de fora do DXF.",
     "espacoPapelIgnorado": "{n} objeto(s) do espaço do papel ficam de fora.",
     "corAproximada": "{n} cor(es) trocam pela mais próxima da tabela do DXF.",

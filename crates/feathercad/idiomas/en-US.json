@@ -755,6 +755,7 @@
     "pdfGravado": "PDF saved: {caminho}",
     "entidadesIgnoradas": "{n} object(s) are left out of the drawing (not supported yet): {tipos}.",
     "dentroDeBlocos": "{n} object(s) inside blocks are left out (not supported yet): {tipos}.",
+    "mascaraNaoGravada": "{n} mask(s) (WIPEOUT) are left out of the DXF: what they hide will show.",
     "imagemNaoGravada": "{n} image(s) are left out of the DXF.",
     "espacoPapelIgnorado": "{n} paper space object(s) are left out.",
     "corAproximada": "{n} color(s) change to the closest one in the DXF table.",

@@ -1,8 +1,8 @@
 //! Leitura de DXF: bytes → `Documento`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use feathercad_core::documento::{AlinhaH, AlinhaV, Bloco, Camada, Documento, Espaco, Geometria, InfoLayout, LinhaDePadrao, NovaEntidade, Propriedades, TipoLinha, Unidade, Viewport};
+use feathercad_core::documento::{AlinhaH, AlinhaV, Bloco, Camada, Documento, Espaco, Geometria, InfoLayout, LinhaDePadrao, NovaEntidade, Propriedades, TipoLinha, Unidade, Viewport, MASCARA};
 use feathercad_core::edicao::transformar;
 use feathercad_core::folha::nome_do_papel;
 use feathercad_core::geom::{normalizar_graus, Ponto, Transf, Vertice};
@@ -310,6 +310,114 @@ fn imagem(o: &Objeto<'_>, arquivos: &BTreeMap<String, String>, camadas: &mut Cam
         props: props_da(o),
         espaco: espaco_do(o),
     })
+}
+
+/// O contorno de um `WIPEOUT` no desenho. Ele é uma imagem de mentira: os vetores são de um pixel, e os vértices do recorte
+/// contam pixels do centro do primeiro, com o Y para baixo. `None` = não cobre o lado de dentro do contorno: escondido,
+/// com o recorte desligado ou invertido, sem área.
+fn contorno_da_mascara(o: &Objeto<'_>) -> Option<Vec<Vertice>> {
+    let inteiro = |c: i32, padrao: i32| o.numero(c).map_or(padrao, |v| v as i32);
+    if inteiro(70, 1) & 1 == 0 || inteiro(60, 0) == 1 || inteiro(280, 1) == 0 || inteiro(290, 0) == 1 {
+        return None;
+    }
+    let (origem, u, v, altura) = (ponto(o, 10, 20)?, ponto(o, 11, 21)?, ponto(o, 12, 22)?, o.numero(23)?);
+    let todos = |c: i32| o.tags.iter().filter(move |t| t.0 == c).filter_map(|t| numero(t.1));
+    let mut pixels: Vec<(f64, f64)> = todos(14).zip(todos(24)).collect();
+    if let [(x1, y1), (x2, y2)] = pixels[..] {
+        pixels = vec![(x1, y1), (x2, y1), (x2, y2), (x1, y2)];
+    }
+    if pixels.first() == pixels.last() {
+        pixels.pop();
+    }
+    let area: f64 = (0..pixels.len()).map(|i| (pixels[i], pixels[(i + 1) % pixels.len()])).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum();
+    if area * (u.x * v.y - u.y * v.x) == 0.0 {
+        return None;
+    }
+    let no_desenho = |(x, y): (f64, f64)| {
+        let (a, b) = (x + 0.5, altura - y - 0.5);
+        Ponto::novo3d(origem.x + u.x * a + v.x * b, origem.y + u.y * a + v.y * b, origem.z + u.z * a + v.z * b)
+    };
+    Some(pixels.into_iter().map(|p| Vertice { p: no_desenho(p), bulge: 0.0 }).collect())
+}
+
+/// A ordem de desenho do arquivo (`SORTENTSTABLE`), que as máscaras exigem: numa ordem errada, elas escondem o que
+/// deveria aparecer. Quem está na tabela é desenhado na vez do handle que ela dá; quem não está, na do próprio handle.
+struct Ordem {
+    /// Handle da entidade → o handle de ordenação.
+    tabela: HashMap<u64, u64>,
+    /// A vez da entidade sendo lida, e se é a tabela que a diz.
+    atual: (u64, bool),
+    /// A vez de cada entidade do desenho (lista 0) e dos blocos (as seguintes).
+    vezes: Vec<Vec<(u64, bool)>>,
+}
+
+fn handle_de(v: &str) -> Option<u64> {
+    u64::from_str_radix(v.trim(), 16).ok()
+}
+
+impl Ordem {
+    fn nova(objs: &[Objeto<'_>]) -> Self {
+        let mut tabela = HashMap::new();
+        for o in objs.iter().filter(|o| o.tipo == "SORTENTSTABLE") {
+            // O primeiro `5` é o handle da própria tabela, antes da subclasse.
+            let mut quem = None;
+            for (c, v) in o.tags.iter().skip_while(|(c, _)| *c != 100) {
+                match c {
+                    331 => quem = handle_de(v),
+                    5 => tabela.extend(quem.take().zip(handle_de(v))),
+                    _ => {}
+                }
+            }
+        }
+        Self { tabela, atual: (0, false), vezes: Vec::new() }
+    }
+
+    /// `o` acabou de entrar na `lista`, que agora tem `ate` entidades.
+    fn anotar(&mut self, lista: usize, o: &Objeto<'_>, ate: usize) {
+        if self.tabela.is_empty() {
+            return;
+        }
+        // O atributo é desenhado com a inserção dele: a máscara de dentro do bloco não o cobre.
+        if let Some(h) = o.primeiro(5).and_then(handle_de).filter(|_| o.tipo != "ATTRIB") {
+            self.atual = match self.tabela.get(&h) {
+                // 0 = por cima de tudo.
+                Some(0) => (u64::MAX, true),
+                Some(vez) => (*vez, true),
+                None => (h, false),
+            };
+        }
+        if self.vezes.len() <= lista {
+            self.vezes.resize(lista + 1, Vec::new());
+        }
+        self.vezes[lista].resize(ate, self.atual);
+    }
+
+    /// Ordena o modelo, o papel e cada bloco que a tabela cita. Sem máscara a ordem não é usada, e segue sendo avisada.
+    fn aplicar(self, blocos: &mut [Bloco], entidades: &mut Vec<NovaEntidade>, perdas: &mut Perdas, tabelas: usize) {
+        let tem_mascara = |v: &[NovaEntidade]| v.iter().any(|e| e.geometria.eh_mascara());
+        if !tem_mascara(entidades) && !blocos.iter().any(|b| tem_mascara(&b.entidades)) {
+            (0..tabelas).for_each(|_| perdas.definicao("SORTENTSTABLE", true));
+            return;
+        }
+        for (lista, vezes) in std::iter::once(entidades).chain(blocos.iter_mut().map(|b| &mut b.entidades)).zip(&self.vezes) {
+            ordenar(lista, vezes);
+        }
+    }
+}
+
+/// Modelo e papel têm cada um a sua tabela: as entidades de um só trocam de lugar entre si.
+fn ordenar(entidades: &mut Vec<NovaEntidade>, vezes: &[(u64, bool)]) {
+    let mut de: Vec<usize> = (0..entidades.len()).collect();
+    for modelo in [true, false] {
+        let lugares: Vec<usize> = (0..vezes.len()).filter(|i| (entidades[*i].espaco == Espaco::Modelo) == modelo).collect();
+        if lugares.iter().any(|i| vezes[*i].1) {
+            let mut em_ordem = lugares.clone();
+            em_ordem.sort_by_key(|i| vezes[*i].0);
+            lugares.into_iter().zip(em_ordem).for_each(|(lugar, i)| de[lugar] = i);
+        }
+    }
+    let mut antigas: Vec<Option<NovaEntidade>> = entidades.drain(..).map(Some).collect();
+    entidades.extend(de.into_iter().filter_map(|i| antigas[i].take()));
 }
 
 /// Handle (maiúsculo) de cada `IMAGEDEF` → o arquivo da imagem.
@@ -930,6 +1038,7 @@ impl Perdas {
             // Curva ajustada (2) ou spline (4) feita de polilinha: fica só o traçado.
             "POLYLINE" if inteiro(70) & 6 != 0 => true,
             "LINE" | "LWPOLYLINE" | "POLYLINE" | "TEXT" | "ATTRIB" | "CIRCLE" | "ARC" | "INSERT" | "HATCH" | "POINT" | "SOLID" | "TRACE" | "3DFACE" | "IMAGE" => false,
+            "WIPEOUT" if contorno_da_mascara(o).is_some() => false,
             // Ficam de fora inteiras, com um aviso próprio que diz o efeito (ver `entidade`).
             "WIPEOUT" => return self.contar("aviso.mascaraIgnorada", true),
             "REGION" => return self.contar("aviso.regiaoIgnorada", true),
@@ -1208,9 +1317,15 @@ fn entidade(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<Nova
         "ELLIPSE" => (elipse(o, camadas), 0),
         "SPLINE" => (spline(o, camadas), 0),
         "LEADER" => (leader(o, camadas), 0),
-        // Já contados em `Perdas::da_entidade`. O WIPEOUT cobre o que veio antes dele, e o quadro não guarda essa ordem
-        // (pinta todas as áreas cheias, depois os traços, depois os textos).
-        "WIPEOUT" | "REGION" | "OLE2FRAME" => return 0,
+        // Os que ficam de fora já foram contados em `Perdas::da_entidade`.
+        "WIPEOUT" => match contorno_da_mascara(o) {
+            Some(contorno) => {
+                let geometria = Geometria::Hachura { contornos: vec![contorno], padrao: Vec::new(), nome: MASCARA.into() };
+                (Some(NovaEntidade { camada: camada_da(o, camadas), cor: cor_da_entidade(o), geometria, props: props_da(o), espaco: espaco_do(o) }), 0)
+            }
+            None => return 0,
+        },
+        "REGION" | "OLE2FRAME" => return 0,
         "MULTILEADER" => {
             match multileader(o, camadas) {
                 Some(v) => saida.extend(v),
@@ -1362,6 +1477,8 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
     // Handle da entidade → o que ela virou em `entidades` (os GROUP dizem os membros pelo handle).
     let com_grupos = objs.iter().any(|o| o.tipo == "GROUP");
     let mut por_handle: BTreeMap<String, std::ops::Range<usize>> = BTreeMap::new();
+    let mut ordem = Ordem::nova(&objs);
+    let mut tabelas_de_ordem = 0;
     let mut grupos = 0;
     let mut janelas: Vec<&Objeto<'_>> = Vec::new();
     let mut papel: Option<Papel> = None;
@@ -1402,6 +1519,7 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
                 l.perdas.do_layout(o, montado.is_some());
                 papel = papel.or(montado);
             }
+            "SORTENTSTABLE" if secao == "OBJECTS" => tabelas_de_ordem += 1,
             t if secao == "OBJECTS" => l.perdas.definicao(t, !OBJETOS_DE_FABRICA.contains(&t)),
             "ATTDEF" => l.perdas.contar("aviso.atributoSolto", secao == "ENTITIES" || em_bloco == Some(true)),
             "BLOCK" if secao == "BLOCKS" => {
@@ -1422,6 +1540,8 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
                     i += entidade(objs.as_slice(), i - 1, &mut l, &mut dentro, true);
                     if let Some(b) = blocos.last_mut() {
                         b.entidades.append(&mut dentro);
+                        let ate = b.entidades.len();
+                        ordem.anotar(blocos.len(), o, ate);
                     }
                 } else if em_bloco == Some(false) {
                     // Espaço de papel que não é o ativo (`*Paper_Space0`…): o desenho dele fica de fora, com aviso.
@@ -1433,6 +1553,7 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
             t if secao == "ENTITIES" && !FILHAS.contains(&t) => {
                 let antes = entidades.len();
                 i += entidade(objs.as_slice(), i - 1, &mut l, &mut entidades, false);
+                ordem.anotar(0, o, entidades.len());
                 if let (true, Some(h)) = (com_grupos, o.primeiro(5)) {
                     por_handle.insert(h.trim().to_uppercase(), antes..entidades.len());
                 }
@@ -1441,6 +1562,7 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
         }
     }
     let atual = camada_atual.and_then(|c| l.camadas.por_nome.get(&c)).or_else(|| l.camadas.por_nome.get("0")).copied().unwrap_or(0);
+    ordem.aplicar(&mut blocos, &mut entidades, &mut l.perdas, tabelas_de_ordem);
     let doc = montar_documento(&mut l, atual, blocos, entidades, unidade, (papel, janelas.len()));
     let mut avisos = avisos(&l.ignorados, &l.ignorados_de_blocos);
     avisos.extend(l.perdas.avisos());
