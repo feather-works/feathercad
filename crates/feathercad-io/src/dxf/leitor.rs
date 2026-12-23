@@ -1359,6 +1359,15 @@ fn entidade(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<Nova
     consumidos
 }
 
+/// Trata a entidade `objs[i]` do último bloco; devolve o mesmo que `entidade`.
+fn entidade_do_bloco(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, blocos: &mut [Bloco], ordem: &mut Ordem) -> usize {
+    let lista = blocos.len();
+    let Some(b) = blocos.last_mut() else { return 0 };
+    let consumidos = entidade(objs, i, l, &mut b.entidades, true);
+    ordem.anotar(lista, &objs[i], b.entidades.len());
+    consumidos
+}
+
 /// Põe os membros de um `GROUP` (os `340`) no grupo `numero`. `false` se algo dele se perde: o nome, o "não selecionável",
 /// ou um membro que já está noutro grupo (aqui cada objeto tem um só).
 fn agrupar(o: &Objeto<'_>, numero: u32, por_handle: &BTreeMap<String, std::ops::Range<usize>>, entidades: &mut [NovaEntidade]) -> bool {
@@ -1536,13 +1545,7 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
             "ENDBLK" if secao == "BLOCKS" => em_bloco = None,
             t if secao == "BLOCKS" && !FILHAS.contains(&t) => {
                 if em_bloco == Some(true) {
-                    let mut dentro = Vec::new();
-                    i += entidade(objs.as_slice(), i - 1, &mut l, &mut dentro, true);
-                    if let Some(b) = blocos.last_mut() {
-                        b.entidades.append(&mut dentro);
-                        let ate = b.entidades.len();
-                        ordem.anotar(blocos.len(), o, ate);
-                    }
+                    i += entidade_do_bloco(&objs, i - 1, &mut l, &mut blocos, &mut ordem);
                 } else if em_bloco == Some(false) {
                     // Espaço de papel que não é o ativo (`*Paper_Space0`…): o desenho dele fica de fora, com aviso.
                     l.ignorados.papel += 1;
