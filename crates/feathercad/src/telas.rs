@@ -9,7 +9,7 @@ use pelicano::{
     tooltip, Align, Border, Element, Font, Length, MenuItem, Point, Size, Space, Style, TooltipPosition, WindowCmd, WindowId,
 };
 
-use crate::app::{interruptor_ligado, App, Msg, IA_ATIVA_POR, ID_COMANDO};
+use crate::app::{interruptor_ligado, App, Msg, IA_ATIVA_POR, ID_COMANDO, ID_LAYOUTS};
 use crate::area::{Area, Cores};
 use crate::doc::{Doc, FATOR_DO_ZOOM};
 use crate::idioma::{t, texto_com, tv};
@@ -260,6 +260,8 @@ impl App {
             .chain(e.layouts.iter().map(|l| button(text(l.nome.clone()).size(11)).padding([2u16, 8]).style(estilo_aba_faixa(ativo == Some(l.nome.as_str()))).on_press(Msg::Espaco(l.nome.clone())).into()))
             .chain([tooltip(button(text("＋").size(11)).padding([2u16, 6]).style(estilo_botao_pequeno(false)).on_press(Msg::NovoLayout), t("rodape.novoLayout"), TooltipPosition::Top).into()]))
         .spacing(2);
+        // Os layouts rolam no espaço que sobra: por muitos que sejam, não empurram os interruptores para fora da janela.
+        let espacos = pelicano::scrollable(espacos).id(ID_LAYOUTS).direction(pelicano::Direction::Horizontal).width(Length::FILL).height(26).scrollbar_width(3);
         let orto = tooltip(pick_list(&self.angulos, Some(format!("{}°", e.orto_angulo)), Msg::OrtoAngulo).size(11).width(70), t("rodape.anguloOrto"), TooltipPosition::Top);
         let modos = tooltip(button(text("▾").size(11)).padding([2u16, 4]).style(estilo_botao_pequeno(self.snap_modos_aberto)).on_press(Msg::AlternarSnapModos), t("rodape.osnapModos"), TooltipPosition::Top);
         // Na janela estreita o fundo (está nas Configurações e no F7) e a unidade saem para caber o Orto e o OSNAP.
@@ -273,7 +275,6 @@ impl App {
             tooltip(liga("orto", "rodape.orto"), t("rodape.segureShift"), TooltipPosition::Top),
             orto,
             row![tooltip(liga("osnap", "rodape.osnap"), t("rodape.segureCtrl"), TooltipPosition::Top), modos].spacing(0),
-            horizontal_space(),
         ]
         .spacing(10)
         .align(Align::Center);

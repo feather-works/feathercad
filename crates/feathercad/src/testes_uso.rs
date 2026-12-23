@@ -413,3 +413,26 @@ fn a_moldura_se_escolhe_pela_borda_move_estica_e_apaga() {
     }
     assert_eq!(caixas(&mut a), inicio);
 }
+
+#[test]
+fn muitos_layouts_nao_empurram_os_interruptores_para_fora_da_janela() {
+    let mut a = app();
+    for _ in 0..12 {
+        let _ = a.update(Msg::NovoLayout);
+    }
+    assert!(a.doc().unwrap().estado.layouts.len() >= 12);
+    let (tema, st) = (a.theme(), pelicano::States::default());
+    for largura in [900.0, 1100.0, 1360.0, 1920.0] {
+        let _ = a.update(Msg::Tamanho(Size::new(largura, 560.0)));
+        let mut r = pelicano::Renderer::new();
+        r.begin(a.tamanho_janela, 1.0, tema.background);
+        let el = a.view_window(WindowId::MAIN);
+        let no = pelicano::layout(&el, a.tamanho_janela, &mut r, &st, &tema);
+        let arvore = pelicano::access_tree(&el, &no, &mut r, &st, &tema, "");
+        for chave in ["rodape.snap", "rodape.orto", "rodape.osnap"] {
+            let rotulo = t(chave);
+            let b = arvore.nodes.iter().rev().find(|(_, n)| n.label() == Some(rotulo.as_str())).and_then(|(_, n)| n.bounds()).unwrap_or_else(|| panic!("sem {rotulo}"));
+            assert!(b.x1 <= f64::from(largura) - 10.0 && b.x1 - b.x0 > 20.0, "{rotulo} em {largura}: {b:?}");
+        }
+    }
+}

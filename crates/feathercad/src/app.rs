@@ -28,6 +28,7 @@ use crate::propriedades::{MsgProps, Propriedades};
 use crate::{arquivos, recuperacao};
 
 pub const ID_COMANDO: &str = "linha-de-comando";
+pub const ID_LAYOUTS: &str = "layouts";
 /// A IA conta como "trabalhando" por este tempo depois da última ferramenta.
 pub const IA_ATIVA_POR: Duration = Duration::from_secs(4);
 /// Quanto tempo um aviso fica na tela; o de erro fica mais, que ele diz o que fazer ou onde está a cópia.
@@ -1539,7 +1540,11 @@ impl App {
                     self.camada_fita(json!({ "acao": "propriedade", "indices": [i], "propriedade": prop, "valor": valor }));
                 }
             }
-            Msg::ConfigurarLayout | Msg::Viewport | Msg::MolduraNova | Msg::MolduraApagar | Msg::NovoLayout => self.despachar_layout(&msg),
+            Msg::ConfigurarLayout | Msg::Viewport | Msg::MolduraNova | Msg::MolduraApagar => self.despachar_layout(&msg),
+            Msg::NovoLayout => {
+                self.despachar_layout(&msg);
+                return Task::snap_to(ID_LAYOUTS, Point::new(1.0, 0.0));
+            }
             _ => {}
         }
         Task::none()

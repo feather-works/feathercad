@@ -1,7 +1,7 @@
 //! Pegas (grips): os quadradinhos dos objetos selecionados. Clicar numa e clicar no destino estica, move ou muda o raio;
 //! pegas de objetos diferentes no mesmo lugar vão juntas. Coordenada digitada, snap, orto e Esc são os da sessão.
 
-use crate::documento::{caixa_do_texto, cantos_da_imagem, AlinhaH, AlinhaV, Documento, Geometria, Id, Mudanca, PROFUNDIDADE_MAXIMA};
+use crate::documento::{caixa_do_texto, cantos_da_imagem, Documento, Geometria, Id, Mudanca, PROFUNDIDADE_MAXIMA};
 use crate::edicao::{caixa_da_entidade, esticar, retangulo, transformar};
 use crate::edicao_sessao::PREVIA_MAXIMA;
 use crate::explodir::{meio_do_trecho, pecas_da_insercao, trechos};
