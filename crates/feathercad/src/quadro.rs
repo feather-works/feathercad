@@ -151,7 +151,7 @@ pub fn ler(bytes: &[u8]) -> Result<Option<Quadro>, String> {
         let contas = |c: &Corte| [c.segmentos, c.textos, c.preenchimentos, c.imagens];
         let fim = [q.segmentos.len(), q.textos.len(), q.preenchimentos.len(), q.imagens.len()];
         let em_ordem = |a: [usize; 4], b: [usize; 4]| a.iter().zip(b).all(|(a, b)| *a <= b);
-        if !q.cortes.windows(2).all(|w| em_ordem(contas(&w[0]), contas(&w[1]))) || !q.cortes.last().map_or(true, |c| em_ordem(contas(c), fim)) {
+        if !q.cortes.windows(2).all(|w| em_ordem(contas(&w[0]), contas(&w[1]))) || q.cortes.last().is_some_and(|c| !em_ordem(contas(c), fim)) {
             return Err("quadro com máscaras fora de ordem".into());
         }
     }
