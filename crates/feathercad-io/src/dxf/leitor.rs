@@ -559,6 +559,10 @@ struct Coleta {
     altura: Option<f64>,
     lugar: (Option<f64>, Option<f64>),
     conteudo: Option<String>,
+    /// Giro do texto, em radianos (`42`).
+    giro: Option<f64>,
+    /// De que lado do ponto o texto fica (`171`): 1 esquerda, 2 centro, 3 direita. O ponto é o topo dele.
+    alinhamento: Option<f64>,
 }
 
 fn numero(v: &str) -> Option<f64> {
@@ -600,6 +604,9 @@ fn coletar_multileader(o: &Objeto<'_>) -> Option<Coleta> {
             (41, _) if c.altura.is_none() => c.altura = numero(v),
             (12, _) => c.lugar.0 = numero(v),
             (22, _) => c.lugar.1 = numero(v),
+            // Só depois do texto (`304`): fora do contexto os mesmos códigos são outra coisa.
+            (42, _) if c.conteudo.is_some() && c.giro.is_none() => c.giro = numero(v),
+            (171, _) if c.conteudo.is_some() && c.alinhamento.is_none() => c.alinhamento = numero(v),
             (304, texto) if c.conteudo.is_none() => c.conteudo = Some(texto.to_string()),
             _ => {}
         }
@@ -610,7 +617,7 @@ fn coletar_multileader(o: &Objeto<'_>) -> Option<Coleta> {
 /// Um `MULTILEADER` (chamada): as linhas de cada seta até o ponto de pouso, o dogleg e o texto.
 /// Sem a ponta de seta e sem estilo; chamada com bloco no lugar do texto só mostra as linhas.
 fn multileader(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<Vec<NovaEntidade>> {
-    let Coleta { chamadas, altura, lugar, conteudo } = coletar_multileader(o)?;
+    let Coleta { chamadas, altura, lugar, conteudo, giro, alinhamento } = coletar_multileader(o)?;
     let camada = camada_da(o, camadas);
     let cor = cor_da_entidade(o);
     let mut feitas = Vec::new();
@@ -629,12 +636,18 @@ fn multileader(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<Vec<NovaEntidade
     }
     if let (Some(texto), Some(altura), (Some(x), Some(y))) = (conteudo, altura.filter(|a| *a > 0.0), lugar) {
         let passo = altura * ENTRELINHA_MTEXT;
+        let giro = giro.unwrap_or(0.0);
+        let h = match alinhamento.unwrap_or(1.0) as i32 {
+            2 => AlinhaH::Centro,
+            3 => AlinhaH::Direita,
+            _ => AlinhaH::Esquerda,
+        };
         for (i, conteudo) in limpar_mtext(&decodificar_texto(&texto)).into_iter().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
             let conteudo = conteudo.replace(SEM_QUEBRA, " ");
             feitas.push(NovaEntidade {
                 camada,
                 cor,
-                geometria: Geometria::Texto { ponto: Ponto::novo(x, y - i as f64 * passo), altura, rotacao: 0.0, conteudo, h: AlinhaH::Esquerda, v: AlinhaV::Meio }, props: props_da(o), espaco: espaco_do(o) });
+                geometria: Geometria::Texto { ponto: Ponto::novo(x + giro.sin() * i as f64 * passo, y - giro.cos() * i as f64 * passo), altura, rotacao: giro.to_degrees(), conteudo, h, v: AlinhaV::Topo }, props: props_da(o), espaco: espaco_do(o) });
         }
     }
     (!feitas.is_empty()).then_some(feitas)

@@ -269,7 +269,7 @@ DXF e `.fcdz` e reabram; relatório por arquivo: `cargo test --manifest-path cra
 -- --nocapture --ignored`. Lidos desde 29/09 (tarde): ELLIPSE e SPLINE (viram `Polilinha` amostrada; spline = B-spline racional, de Boor),
 SOLID/TRACE (viram `Hachura` sólida, cantos na ordem 1-2-4-3), 3DFACE (contorno fechado, Z some), POINT
 (`Geometria::Ponto`, cruz de 3 px), MINSERT (matriz expandida, máx. 5000), ACAD_TABLE / ARC_DIMENSION /
-LARGE_RADIAL_DIMENSION (INSERT do bloco anônimo). MULTILEADER (linhas até o pouso + dogleg + texto) e
+LARGE_RADIAL_DIMENSION (INSERT do bloco anônimo). MULTILEADER (linhas até o pouso + dogleg + texto, com o topo no ponto, o lado do `171` e o giro do `42`) e
 LEADER (polilinha pelos vértices, reta também no trajeto spline), os dois sem ponta de seta. **Máscara (WIPEOUT):** é uma
 `Hachura` sem padrão de nome `documento::MASCARA` (`Geometria::eh_mascara`): cobre o que vem antes dela na lista e nada do que vem
 depois. O FCQ1 guarda os cortes no fim (sem máscara a seção não existe) e quem pinta (`area.rs`, `imagem.rs` do MCP, `pdf.rs`) vai
@@ -281,6 +281,11 @@ sai como `LINE`s (traço contínuo) e sólida sem ilha como triângulos `SOLID` 
 avisa `aviso.hachuraDecomposta`; sólida com ilha sai em trapézios `SOLID` (`geom::faixas_cheias`), e a que passa do
 teto (ou padrão com > 20 mil traços) sai só com o contorno: `aviso.hachuraSoContorno`. O `.fcdz` guarda a hachura de verdade. Não há `.dwg` (formato fechado).
 **Falta d) reiniciar o app.** O texto abaixo é o plano original.
+
+**Altura de texto = altura da maiúscula**, na tela (`area.rs::parte_da_maiuscula`), na imagem do MCP (`fonte.rs::altura_da_fonte`)
+e no PDF. **Limites de tela não valem no papel** (`Contexto::papel` em `quadro.rs`): o PDF leva texto de qualquer tamanho, só troca
+hachura por mancha abaixo de 0,5 pt entre linhas, e deixa de fora os pontos de bloco em camada sem "Plotar" (cotas). Só os pontos:
+há carimbo real com o logotipo numa camada dessas.
 
 **Perguntas ainda sem resposta do usuário** (`docs/FUNCIONALIDADES.md`, fim): hachura na fase 1? linguagem de
 macro (só `.SCR` ou a da suíte)? georreferência só UTM/WGS84? importar PDF vetorial pelo FeatherPDF?

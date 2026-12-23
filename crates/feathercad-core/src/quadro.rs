@@ -163,12 +163,12 @@ fn codigo_v(v: AlinhaV) -> u8 {
 }
 
 /// Um texto no quadro, se cabe na janela e é grande o bastante para ler.
-fn escrever_texto(saida: &mut Vec<u8>, geo: &Geometria, cor: u32, vista: &Vista, area: (Ponto, Ponto)) -> bool {
+fn escrever_texto(saida: &mut Vec<u8>, geo: &Geometria, cor: u32, vista: &Vista, area: (Ponto, Ponto), minimo_px: f64) -> bool {
     let Geometria::Texto { ponto, altura, rotacao, conteudo, h, v } = geo else { return false };
     let altura_px = altura * vista.escala;
     let alcance = altura * crate::documento::LARGURA_DO_CARACTERE * conteudo.chars().count() as f64;
     let (min, max) = (Ponto::novo(area.0.x - alcance, area.0.y - alcance), Ponto::novo(area.1.x + alcance, area.1.y + alcance));
-    if altura_px < ALTURA_MINIMA_DO_TEXTO_PX || !toca((min, max), *ponto, *ponto) {
+    if altura_px < minimo_px || !toca((min, max), *ponto, *ponto) {
         return false;
     }
     let (x, y) = vista.para_tela(*ponto);
@@ -246,6 +246,9 @@ struct Contexto<'a> {
     fundo_claro: bool,
     /// Tela: descarta o que não se enxerga (`sem_traco_invisivel`). Impressão (PDF) não: o leitor dá zoom.
     simplificar: bool,
+    /// Página do PDF: os limites do que se enxerga são os do papel, e ponto de bloco em camada sem "Plotar" (os da
+    /// `Defpoints` nas cotas) fica de fora. Só ponto: há prancha com o logotipo do carimbo numa camada dessas.
+    papel: bool,
     /// Só as máscaras contam, descendo só nestes blocos ([`Documento::blocos_com_mascara`]).
     so_mascaras: Option<&'a [bool]>,
 }
@@ -396,13 +399,15 @@ fn desenhar_insercao(ctx: &Contexto<'_>, geo: &Geometria, nivel: &Nivel, cor: u3
 fn desenhar_texto(ctx: &Contexto<'_>, geo: &Geometria, t: &Transf, cor: u32, saida: &mut Saida) {
     let Geometria::Texto { ponto, altura, rotacao, conteudo, h, v } = geo else { return };
     let movido = Geometria::Texto { ponto: t.aplicar(*ponto), altura: altura * t.escala_media(), rotacao: rotacao + t.rotacao_graus(), conteudo: conteudo.clone(), h: *h, v: *v };
-    saida.nt += u32::from(escrever_texto(&mut saida.textos, &movido, cor, ctx.vista, ctx.area));
+    saida.nt += u32::from(escrever_texto(&mut saida.textos, &movido, cor, ctx.vista, ctx.area, if ctx.papel { 0.0 } else { ALTURA_MINIMA_DO_TEXTO_PX }));
 }
 
 /// Meia-largura da cruz que marca um `POINT`, em pixels.
 const MEIA_MARCA_DO_PONTO_PX: f64 = 3.0;
 /// Menos que isto de espaço entre linhas do padrão (em pixels) e a hachura vira preenchimento sólido.
 const ESPACO_MINIMO_DO_PADRAO_PX: f64 = 3.0;
+/// O mesmo no papel, em pontos (0,18 mm): a impressora ainda separa as linhas.
+const ESPACO_MINIMO_DO_PADRAO_NO_PAPEL_PT: f64 = 0.5;
 /// Mais linhas que isto numa família e a hachura vira preenchimento sólido (proteção de tempo).
 const LINHAS_MAXIMAS_DO_PADRAO: f64 = 4000.0;
 
@@ -679,13 +684,14 @@ fn desenhar_hachura(ctx: &Contexto<'_>, contornos: &[Vec<crate::geom::Vertice>],
     }
     let escala_tela = ctx.vista.escala * t.escala_media();
     let mut tracos = Vec::new();
-    let denso = padrao.iter().any(|l| passo_do_padrao(l) * escala_tela < ESPACO_MINIMO_DO_PADRAO_PX);
+    let minimo = if ctx.papel { ESPACO_MINIMO_DO_PADRAO_NO_PAPEL_PT } else { ESPACO_MINIMO_DO_PADRAO_PX };
+    let mut denso = padrao.iter().any(|l| passo_do_padrao(l) * escala_tela < minimo);
     if !padrao.is_empty() && !denso {
         for l in padrao {
             match linhas_do_padrao(&lacos, l, LINHAS_MAXIMAS_DO_PADRAO) {
                 Some(mut v) => tracos.append(&mut v),
                 None => {
-                    tracos.clear();
+                    denso = true;
                     break;
                 }
             }
@@ -754,7 +760,7 @@ fn decimar(tracos: &mut Vec<TracoPx>) {
 /// Desenha uma entidade (do desenho ou de dentro de um bloco).
 fn desenhar(ctx: &Contexto<'_>, peca: &Peca<'_>, nivel: &Nivel, saida: &mut Saida) {
     let Some(c) = ctx.doc.camadas().get(peca.camada) else { return };
-    if !c.visivel() || !ctx.interessa(peca.geo) {
+    if !c.visivel() || !ctx.interessa(peca.geo) || (ctx.papel && nivel.profundidade > 0 && !c.plotar && matches!(peca.geo, Geometria::Ponto { .. })) {
         return;
     }
     // A camada `0` é especial: dentro de um bloco ela adota a cor do `INSERT` (regra do DXF).
@@ -853,7 +859,7 @@ pub fn montar_fino_da_camada(doc: &Documento, vista: &Vista, fundo_claro: bool, 
 
 /// `onde` = o espaço e o pedaço dele a desenhar.
 fn montar_fino_filtrado(doc: &Documento, vista: &Vista, fundo_claro: bool, tolerancia_px: f64, (espaco, area): (&Espaco, (Ponto, Ponto)), camada: Option<usize>, mascaras: Option<&[bool]>) -> Vec<u8> {
-    let ctx = Contexto { doc, vista, area, tolerancia: tolerancia_px / vista.escala, fundo_claro, simplificar: false, so_mascaras: None };
+    let ctx = Contexto { doc, vista, area, tolerancia: tolerancia_px / vista.escala, fundo_claro, simplificar: false, papel: camada.is_some(), so_mascaras: None };
     let das_outras = Contexto { so_mascaras: mascaras, ..ctx };
     let mut dentro = Saida::default();
     let raiz = Nivel { t: Transf::IDENTIDADE, herdada: None, profundidade: 0, destaque: false };
@@ -895,7 +901,7 @@ pub fn montar_viewport(doc: &Documento, vista: &Vista, area: (Ponto, Ponto), fun
 
 /// As entidades de `espaco` na `area`, como a tela as mostra.
 fn da_tela(doc: &Documento, vista: &Vista, area: (Ponto, Ponto), fundo_claro: bool, selecao: &BTreeSet<Id>, ocultar_selecao: bool, espaco: &Espaco) -> Saida {
-    let ctx = Contexto { doc, vista, area, tolerancia: TOLERANCIA_DO_ARCO_PX / vista.escala, fundo_claro, simplificar: true, so_mascaras: None };
+    let ctx = Contexto { doc, vista, area, tolerancia: TOLERANCIA_DO_ARCO_PX / vista.escala, fundo_claro, simplificar: true, papel: false, so_mascaras: None };
     let mut dentro = Saida { lod: true, ..Saida::default() };
     let raiz = Nivel { t: Transf::IDENTIDADE, herdada: None, profundidade: 0, destaque: false };
     for e in doc.entidades().iter().filter(|e| e.espaco == *espaco) {
@@ -912,7 +918,7 @@ fn da_tela(doc: &Documento, vista: &Vista, area: (Ponto, Ponto), fundo_claro: bo
 /// Sempre é um quadro novo. Sem recorte pela janela: a tela reaproveita este quadro transladado até soltar, e o que
 /// começou fora pode entrar.
 pub fn montar_deslocado(doc: &Documento, vista: &Vista, fundo_claro: bool, selecao: &BTreeSet<Id>, dx: f64, dy: f64) -> Vec<u8> {
-    let ctx = Contexto { doc, vista, area: PLANO_TODO, tolerancia: TOLERANCIA_DO_ARCO_PX / vista.escala, fundo_claro, simplificar: true, so_mascaras: None };
+    let ctx = Contexto { doc, vista, area: PLANO_TODO, tolerancia: TOLERANCIA_DO_ARCO_PX / vista.escala, fundo_claro, simplificar: true, papel: false, so_mascaras: None };
     let mut dentro = Saida::default();
     let raiz = Nivel { t: Transf::mover(dx, dy), herdada: None, profundidade: 0, destaque: false };
     for e in doc.entidades().iter().filter(|e| selecao.contains(&e.id)) {
@@ -1022,5 +1028,33 @@ mod lod {
         // escala 50: a árvore mede 100 px → círculo (muitas cordas) e a linha
         let perto = montar(&d, &Vista { centro: Ponto::novo(0.0, 0.0), escala: 50.0, largura: 1000.0, altura: 800.0, rotacao_x: 0.0, rotacao_z: 0.0 }, None, None, false);
         assert!(segmentos_do_quadro(&perto) > 10, "{}", segmentos_do_quadro(&perto));
+    }
+
+    #[test]
+    fn o_papel_mostra_a_letra_miuda_e_a_hachura_fina_e_esconde_o_ponto_auxiliar_da_cota() {
+        let nova = |camada, geometria| NovaEntidade { camada, cor: None, geometria, props: Default::default(), espaco: Espaco::Modelo };
+        let auxiliar = crate::documento::Camada { plotar: false, ..crate::documento::Camada::nova("Defpoints", 0xFF_FF_FF) };
+        let camadas = vec![crate::documento::Camada::nova("0", 0xFF_FF_FF), auxiliar];
+        let cota = Bloco {
+            nome: "*D1".into(),
+            base: Ponto::novo(0.0, 0.0),
+            entidades: vec![nova(1, Geometria::Ponto { p: Ponto::novo(0.0, 0.0) }), nova(1, Geometria::Linha { a: Ponto::novo(0.0, 0.0), b: Ponto::novo(50.0, 0.0) })],
+        };
+        let insercao = Geometria::Insercao { bloco: 0, ponto: Ponto::novo(0.0, 0.0), escala_x: 1.0, escala_y: 1.0, rotacao: 0.0 };
+        let texto = Geometria::Texto { ponto: Ponto::novo(0.0, 9.0), altura: 0.5, rotacao: 0.0, conteudo: "a".into(), h: crate::documento::AlinhaH::Esquerda, v: crate::documento::AlinhaV::Base };
+        let quadrado = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)].map(|(x, y)| Vertice { p: Ponto::novo(x, y), bulge: 0.0 }).to_vec();
+        let linhas = LinhaDePadrao { angulo: 0.0, base: Ponto::novo(0.0, 0.5), dx: 0.0, dy: 1.0, tracos: Vec::new() };
+        let contagens = |geo: Geometria, papel: bool| {
+            let d = Documento::de_partes_com_blocos(camadas.clone(), 0, vec![cota.clone()], vec![nova(0, geo)]);
+            let v = vista(1.0);
+            let q = if papel { montar_fino_da_camada(&d, &v, true, 0.05, 0, (&Espaco::Modelo, area_de_corte(&v)), None) } else { montar(&d, &v, None, None, true) };
+            let u32_em = |o: usize| u32::from_le_bytes(q[o..o + 4].try_into().unwrap());
+            let n = u32_em(12);
+            (n, u32_em(16 + n as usize * BYTES_POR_SEGMENTO))
+        };
+        assert_eq!((contagens(texto.clone(), false), contagens(texto, true)), ((0, 0), (0, 1)), "texto de 0,5");
+        assert_eq!((contagens(insercao.clone(), false).0, contagens(insercao, true).0), (3, 1), "ponto da cota");
+        let hachura = Geometria::Hachura { contornos: vec![quadrado], padrao: vec![linhas], nome: "L".into() };
+        assert_eq!((contagens(hachura.clone(), false).0, contagens(hachura, true).0), (0, 20), "hachura a cada 1 pt");
     }
 }

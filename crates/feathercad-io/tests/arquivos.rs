@@ -984,6 +984,11 @@ fn multileader_vira_linha_ate_o_pouso_mais_o_dogleg_e_o_texto() {
     assert_eq!(textos.len(), 2);
     assert_eq!((textos[0].0, textos[0].1, textos[0].2), ("LEADER", 10.0, 20.0));
     assert_eq!(textos[1].0, "Segunda");
+
+    // `171` = 3: o texto termina no ponto. O `171` e o `42` de fora do contexto (depois) não contam.
+    let direita = dxf.replacen("22\n20\n302", "22\n20\n42\n0\n171\n3\n302", 1).replacen("301\n}\n", "301\n}\n42\n9\n171\n1\n", 1);
+    let g = geometrias(&abrir(direita.as_bytes()).unwrap().doc);
+    assert!(g.iter().filter(|g| matches!(g, Geometria::Texto { .. })).all(|g| matches!(g, Geometria::Texto { h: AlinhaH::Direita, v: AlinhaV::Topo, rotacao, .. } if *rotacao == 0.0)), "{g:?}");
 }
 
 #[test]

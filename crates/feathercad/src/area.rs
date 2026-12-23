@@ -316,25 +316,33 @@ fn fundo(q: &Quadro, modo: &str, t: Size) -> (Vec<(bool, Path)>, Option<Path>) {
     }
 }
 
+/// Quanto do corpo da fonte é a maiúscula: o CAD mede o texto por ela, e a fonte, pelo corpo.
+fn parte_da_maiuscula(r: &mut Renderer) -> f32 {
+    static PARTE: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *PARTE.get_or_init(|| r.text_path("H", 100.0, Font::DEFAULT, Point::new(0.0, 0.0), None).map_or(0.72, |p| p.bounds().height / 100.0))
+}
+
 /// O contorno de um texto na posição, giro e alinhamento do motor (o `at` do pelicano é o topo da linha).
 fn contorno_do_texto(r: &mut Renderer, t: &Texto) -> Option<(Color, Path)> {
     if t.altura < 1.0 || t.conteudo.trim().is_empty() {
         return None; // menor que um pixel não se lê; não vale o custo do contorno
     }
-    let largura = r.measure(&t.conteudo, t.altura, Font::DEFAULT, None).width;
+    let corpo = t.altura / parte_da_maiuscula(r);
+    let largura = r.measure(&t.conteudo, corpo, Font::DEFAULT, None).width;
     let dx = match t.h {
         1 => -largura / 2.0,
         2 => -largura,
         _ => 0.0,
     };
-    // Da linha de base (como no canvas) para o topo da linha, que é onde o pelicano começa.
-    let dy = match t.base {
-        1 => -1.2,
-        2 => -0.6,
-        3 => 0.0,
-        _ => -0.93,
-    } * t.altura;
-    let p = r.text_path(&t.conteudo, t.altura, Font::DEFAULT, Point::new(dx, dy), None)?;
+    // Do topo da linha, que é onde o pelicano começa, para a linha de base e dela para a âncora (as mesmas do PDF).
+    let dy = -0.93 * corpo
+        + match t.base {
+            1 => -0.2,
+            2 => 0.5,
+            3 => 1.0,
+            _ => 0.0,
+        } * t.altura;
+    let p = r.text_path(&t.conteudo, corpo, Font::DEFAULT, Point::new(dx, dy), None)?;
     let giro = Transform::rotate(t.giro.to_degrees()).then(Transform::translate(t.x, t.y));
     Some((cor(t.cor), p.transform(giro)?))
 }
@@ -697,6 +705,16 @@ mod testes {
         let mut q = feathercad_core::quadro::montar(&doc, &d.vista, None, None, false);
         q.extend([1u32, 0, 9, 0, 0, 0, 0].into_iter().flat_map(u32::to_le_bytes));
         assert!(crate::quadro::ler(&q).is_err());
+    }
+
+    #[test]
+    fn a_maiuscula_na_tela_tem_a_altura_do_desenho() {
+        let mut r = Renderer::new();
+        for (base, topo) in [(0, 30.0), (2, 40.0), (3, 50.0)] {
+            let t = Texto { x: 40.0, y: 50.0, altura: 20.0, giro: 0.0, h: 0, base, cor: 0, conteudo: "H".into() };
+            let b = contorno_do_texto(&mut r, &t).unwrap().1.bounds();
+            assert!((b.height - 20.0).abs() < 0.6 && (b.y - topo).abs() < 1.2, "{base}: {b:?}");
+        }
     }
 
     #[test]

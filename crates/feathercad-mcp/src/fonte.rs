@@ -4,12 +4,13 @@
 use ab_glyph::{point, Font, FontVec, PxScale, ScaleFont};
 use tiny_skia::Pixmap;
 
+/// A Liberation primeiro: as letras têm a largura da Helvetica do PDF, então o que se sobrepõe lá se sobrepõe aqui.
 const CAMINHOS: [&str; 8] = [
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
     "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
     "/System/Library/Fonts/Supplemental/Arial.ttf",
     "/Library/Fonts/Arial.ttf",
     "C:\\Windows\\Fonts\\arial.ttf",
@@ -52,6 +53,19 @@ fn misturar(pix: &mut Pixmap, x: i64, y: i64, rgb: [u8; 3], cobertura: f32) {
         let antes = f32::from(dados[i + k]);
         dados[i + k] = (antes + (f32::from(rgb[k]) - antes) * cobertura.min(1.0)).round() as u8;
     }
+}
+
+/// Quanto da altura da fonte é a maiúscula.
+fn parte_da_maiuscula(fonte: &Fonte) -> f32 {
+    match fonte {
+        Fonte::Sistema(f) => f.outline(f.glyph_id('H')).map_or(0.62, |o| o.bounds.height().abs() / f.height_unscaled()),
+        Fonte::Basica => 5.0 / 7.0,
+    }
+}
+
+/// A altura de fonte (a de [`escrever`]) em que a maiúscula mede `maiuscula`, que é como o CAD mede texto.
+pub fn altura_da_fonte(fonte: &Fonte, maiuscula: f32) -> f32 {
+    maiuscula / parte_da_maiuscula(fonte)
 }
 
 /// Um bloco de pixels de um glifo já medido: origem relativa à âncora e cobertura.
@@ -125,16 +139,17 @@ fn glifos_basicos(texto: &str, altura: f32) -> (Vec<Pintado>, f32) {
 /// (o eixo Y da imagem cresce para baixo). Com `halo`, um contorno branco ajuda a ler sobre o desenho.
 #[allow(clippy::too_many_arguments)]
 pub fn escrever(pix: &mut Pixmap, fonte: &Fonte, texto: &str, x: f32, y: f32, altura: f32, giro: f32, rgb: [u8; 3], ancora: Ancora, halo: bool) {
-    let altura = altura.clamp(4.0, 400.0);
+    let altura = altura.clamp(4.0, 640.0);
+    let maiuscula = altura * parte_da_maiuscula(fonte);
     let (glifos, largura) = match fonte {
         Fonte::Sistema(f) => glifos_do_sistema(f, texto, altura),
         Fonte::Basica => glifos_basicos(texto, altura),
     };
     let ox = -largura * f32::from(ancora.h) / 2.0;
     let oy = match ancora.v {
-        1 => -altura * 0.2,
-        2 => altura * 0.35,
-        3 => altura * 0.8,
+        1 => -maiuscula * 0.2,
+        2 => maiuscula / 2.0,
+        3 => maiuscula,
         _ => 0.0,
     };
     let (s, c) = giro.sin_cos();
@@ -151,5 +166,27 @@ pub fn escrever(pix: &mut Pixmap, fonte: &Fonte, texto: &str, x: f32, y: f32, al
     }
     for g in &glifos {
         pintar(g.dx, g.dy, g.c, rgb);
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn a_maiuscula_tem_a_altura_pedida_e_fica_onde_a_ancora_manda() {
+        let fonte = carregar();
+        if matches!(fonte, Fonte::Basica) {
+            return; // sem fonte no sistema: o alfabeto de traços só tem tamanhos inteiros
+        }
+        // (âncora vertical, topo e base esperados com o ponto em y = 50 e altura 20)
+        for (v, topo, base) in [(0, 30, 50), (2, 40, 60), (3, 50, 70)] {
+            let mut pix = Pixmap::new(100, 100).unwrap();
+            pix.fill(tiny_skia::Color::WHITE);
+            escrever(&mut pix, &fonte, "H", 40.0, 50.0, altura_da_fonte(&fonte, 20.0), 0.0, [0, 0, 0], Ancora { h: 0, v }, false);
+            let com_tinta: Vec<i32> = (0..100).filter(|y| (0..100).any(|x| pix.pixel(x, *y).unwrap().red() < 128)).map(|y| y as i32).collect();
+            let (a, b) = (com_tinta[0], com_tinta[com_tinta.len() - 1] + 1);
+            assert!((a - topo).abs() <= 1 && (b - base).abs() <= 1, "âncora {v}: {a}..{b}");
+        }
     }
 }

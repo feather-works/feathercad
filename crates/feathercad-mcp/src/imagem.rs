@@ -10,7 +10,7 @@ use feathercad_core::quadro::{montar_com_selecao, BYTES_POR_MARCA};
 use feathercad_core::vista::Vista;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-use crate::fonte::{escrever, Ancora, Fonte, ESQUERDA_BASE};
+use crate::fonte::{altura_da_fonte, escrever, Ancora, Fonte, ESQUERDA_BASE};
 use crate::json::Res;
 use crate::medidas::ponto_de_rotulo;
 
@@ -346,7 +346,7 @@ fn desenhar_faixa(pix: &mut Pixmap, (preenchimentos, segmentos, textos): (&[Pree
         }
     }
     for t in textos {
-        escrever(pix, fonte, &t.conteudo, t.x, t.y, t.altura, t.giro, rgb(t.cor), Ancora { h: t.h, v: t.v }, false);
+        escrever(pix, fonte, &t.conteudo, t.x, t.y, altura_da_fonte(fonte, t.altura), t.giro, rgb(t.cor), Ancora { h: t.h, v: t.v }, false);
     }
 }
 
