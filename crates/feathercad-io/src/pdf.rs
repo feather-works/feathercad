@@ -404,6 +404,8 @@ fn cor_do_preenchimento(cor: u32, papel: bool) -> (f64, f64, f64) {
 
 /// O maior lado (pontos do PDF, 3,5 mm) de um triângulo ou círculo cheio que ainda é ponta de seta, não fundo de peça.
 const PONTA_MAXIMA: f64 = 10.0;
+/// O mesmo para o triângulo esguio (dois lados iguais, base de até meio comprimento), que é seta e não peça: 21 mm.
+const PONTA_ESGUIA_MAXIMA: f64 = 60.0;
 
 /// É a ponta de uma seta ou a bolinha de uma chamada? Ela sai na cor da linha dela, sem clarear.
 fn ponta_de_seta(lacos: &[Vec<(f64, f64)>]) -> bool {
@@ -415,6 +417,14 @@ fn ponta_de_seta(lacos: &[Vec<(f64, f64)>]) -> bool {
     }
     let lado = |eixo: fn(&(f64, f64)) -> f64| pts.iter().map(eixo).fold(f64::MIN, f64::max) - pts.iter().map(eixo).fold(f64::MAX, f64::min);
     let (largura, altura) = (lado(|p| p.0), lado(|p| p.1));
+    if let [a, b, c] = pts[..] {
+        let d = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).hypot(p.1 - q.1);
+        let mut lados = [d(a, b), d(b, c), d(c, a)];
+        lados.sort_by(f64::total_cmp);
+        if lados[2] - lados[1] < lados[2] * 0.02 && lados[0] <= lados[2] * 0.5 && lados[2] <= PONTA_ESGUIA_MAXIMA {
+            return true;
+        }
+    }
     if pts.len() < 3 || largura.max(altura) > PONTA_MAXIMA {
         return false;
     }

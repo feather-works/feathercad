@@ -31,42 +31,43 @@ fn agora_ms() -> u64 {
 }
 
 pub fn lembrar(caminho: &Path) {
-    let Some(arq) = arquivo_de_preferencias() else { return };
-    let mut p = Preferencias::carregar(&arq);
-    p.adicionar_recente(&caminho.to_string_lossy(), agora_ms());
-    if let Some(pasta) = arq.parent() {
-        let _ = std::fs::create_dir_all(pasta);
-    }
-    let _ = p.gravar(&arq);
+    alterar(|p| p.adicionar_recente(&caminho.to_string_lossy(), agora_ms()));
 }
 
 /// As preferências da página inicial (recentes e pastas de projeto). Na primeira vez, `Documentos/FeatherCAD` já
 /// entra em Projetos (pode ser tirada da lista depois).
 pub fn preferencias() -> Preferencias {
     let Some(arq) = arquivo_de_preferencias() else { return Preferencias::default() };
-    let primeira_vez = !arq.exists();
-    let mut p = Preferencias::carregar(&arq);
-    if primeira_vez {
+    if !arq.exists() {
         if let Some(pasta) = pasta_padrao() {
-            p.adicionar_projeto(&pasta.to_string_lossy());
-            if let Some(d) = arq.parent() {
-                let _ = std::fs::create_dir_all(d);
-            }
-            let _ = p.gravar(&arq);
+            mudar_em(&arq, |p| {
+                // Outra janela pode ter gravado enquanto esta esperava a vez.
+                if *p == Preferencias::default() {
+                    p.adicionar_projeto(&pasta.to_string_lossy());
+                }
+            });
         }
     }
-    p
+    Preferencias::carregar(&arq)
 }
 
 /// Muda e grava as preferências da página inicial.
 pub fn alterar(f: impl FnOnce(&mut Preferencias)) {
-    let Some(arq) = arquivo_de_preferencias() else { return };
-    let mut p = Preferencias::carregar(&arq);
-    f(&mut p);
+    if let Some(arq) = arquivo_de_preferencias() {
+        mudar_em(&arq, f);
+    }
+}
+
+/// Lê, muda e grava com a vez presa (`inicio.trava`): duas janelas do app não apagam a mudança uma da outra.
+fn mudar_em(arq: &Path, f: impl FnOnce(&mut Preferencias)) {
     if let Some(d) = arq.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = p.gravar(&arq);
+    // Sem trava (disco de rede), segue sem ela.
+    let _vez = std::fs::File::create(arq.with_extension("trava")).ok().filter(|t| t.lock().is_ok());
+    let mut p = Preferencias::carregar(arq);
+    f(&mut p);
+    let _ = p.gravar(arq);
 }
 
 /// `Documentos/FeatherCAD` (criada se não existir); `None` se não há como.
@@ -284,6 +285,18 @@ mod testes {
         std::fs::write(pasta.join("casa.dxf"), b"outro").unwrap();
         std::fs::write(pasta.join("casa (2).dxf"), b"outro").unwrap();
         assert_eq!(com_extensao(&pasta.join("casa"), "dxf"), pasta.join("casa (3).dxf"));
+    }
+
+    #[test]
+    fn mudancas_ao_mesmo_tempo_nao_se_apagam() {
+        let arq = pasta_de_teste().join("ao-mesmo-tempo").join("inicio.json");
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let arq = &arq;
+                s.spawn(move || (0..3).for_each(|k| mudar_em(arq, |p| p.adicionar_recente(&format!("{i}-{k}"), 0))));
+            }
+        });
+        assert_eq!(Preferencias::carregar(&arq).recentes.len(), 24);
     }
 
     #[test]

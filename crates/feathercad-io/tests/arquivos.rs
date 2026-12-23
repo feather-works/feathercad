@@ -1458,16 +1458,26 @@ fn ordem<'a>(g: impl Iterator<Item = &'a Geometria>) -> String {
 }
 
 #[test]
+fn o_objeto_invisivel_fica_de_fora_com_as_partes_dele_no_desenho_e_no_bloco() {
+    let pecas = "0|LINE|8|0|60|1|10|0|20|0|11|1|21|1|0|POLYLINE|8|0|60|1|66|1|0|VERTEX|8|0|10|0|20|0|0|VERTEX|8|0|10|1|20|0|0|SEQEND|0|LINE|8|0|60|0|10|0|20|5|11|9|21|5|".replace('|', "\n");
+    let a = com_blocos_e_objetos(&format!("0\nBLOCK\n2\nB\n10\n0\n20\n0\n{pecas}0\nENDBLK\n"), &pecas, "");
+    assert_eq!((a.doc.entidades().len(), a.doc.blocos()[0].entidades.len()), (1, 1));
+    assert_eq!(chaves(&a.avisos), ["aviso.invisivelIgnorado"]);
+    assert_eq!(a.avisos[0].vars.get("n").map(String::as_str), Some("4"));
+}
+
+#[test]
 fn o_wipeout_entra_como_mascara_no_lugar_certo_e_o_que_nao_cobre_por_dentro_fica_de_fora() {
     let a = com_blocos_e_objetos("", &wipeout("A", 10.0, 20.0, 30.0, 5.0, ""), "");
     assert_eq!(chaves(&a.avisos), [""; 0]);
     let Geometria::Hachura { contornos, .. } = &a.doc.entidades()[0].geometria else { panic!() };
     assert_eq!(contornos[0].iter().map(|v| (v.p.x, v.p.y)).collect::<Vec<_>>(), [(10.0, 20.0), (40.0, 20.0), (40.0, 25.0), (10.0, 25.0)]);
-    // Invertida, escondida ou sem área: esconderia o que deve aparecer.
-    for extra in ["290|1|", "60|1|"] {
-        let a = com_blocos_e_objetos("", &wipeout("A", 10.0, 20.0, 30.0, 5.0, extra), "");
-        assert_eq!((a.doc.entidades().len(), chaves(&a.avisos)), (0, vec!["aviso.mascaraIgnorada"]), "{extra}");
-    }
+    // Escondida no arquivo: não cobria nada, então o aviso é outro.
+    let a = com_blocos_e_objetos("", &wipeout("A", 10.0, 20.0, 30.0, 5.0, "").replacen("8\n0\n", "8\n0\n60\n1\n", 1), "");
+    assert_eq!((a.doc.entidades().len(), chaves(&a.avisos)), (0, vec!["aviso.invisivelIgnorado"]));
+    // Invertida ou sem área: esconderia o que deve aparecer.
+    let a = com_blocos_e_objetos("", &wipeout("A", 10.0, 20.0, 30.0, 5.0, "290|1|"), "");
+    assert_eq!((a.doc.entidades().len(), chaves(&a.avisos)), (0, vec!["aviso.mascaraIgnorada"]));
     for (de, para) in [("280\n1", "280\n0"), ("70\n7", "70\n6"), ("14\n39.5", "14\n9.5")] {
         let w = wipeout("A", 10.0, 20.0, 30.0, 5.0, "");
         assert!(w.contains(de));

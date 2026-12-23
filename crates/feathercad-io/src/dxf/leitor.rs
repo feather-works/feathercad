@@ -325,11 +325,11 @@ fn imagem(o: &Objeto<'_>, arquivos: &BTreeMap<String, String>, camadas: &mut Cam
 }
 
 /// O contorno de um `WIPEOUT` no desenho. Ele é uma imagem de mentira: os vetores são de um pixel, e os vértices do recorte
-/// contam pixels do centro do primeiro, com o Y para baixo. `None` = não cobre o lado de dentro do contorno: escondido,
-/// com o recorte desligado ou invertido, sem área.
+/// contam pixels do centro do primeiro, com o Y para baixo. `None` = não cobre o lado de dentro do contorno: com o
+/// recorte desligado ou invertido, sem área.
 fn contorno_da_mascara(o: &Objeto<'_>) -> Option<Vec<Vertice>> {
     let inteiro = |c: i32, padrao: i32| o.numero(c).map_or(padrao, |v| v as i32);
-    if inteiro(70, 1) & 1 == 0 || inteiro(60, 0) == 1 || inteiro(280, 1) == 0 || inteiro(290, 0) == 1 {
+    if inteiro(70, 1) & 1 == 0 || inteiro(280, 1) == 0 || inteiro(290, 0) == 1 {
         return None;
     }
     let (origem, u, v, altura) = (ponto(o, 10, 20)?, ponto(o, 11, 21)?, ponto(o, 12, 22)?, o.numero(23)?);
@@ -361,6 +361,12 @@ struct Ordem {
     atual: (u64, bool),
     /// A vez de cada entidade do desenho (lista 0) e dos blocos (as seguintes).
     vezes: Vec<Vec<(u64, bool)>>,
+}
+
+/// Escondida no arquivo (`60 = 1` na parte comum): é como o bloco dinâmico guarda as peças que não está mostrando. O motor não tem
+/// objeto invisível: fica de fora, com aviso.
+fn invisivel(o: &Objeto<'_>) -> bool {
+    o.tags.iter().take_while(|(c, v)| *c != 100 || v.trim() == "AcDbEntity").any(|(c, v)| *c == 60 && v.trim() == "1")
 }
 
 fn handle_de(v: &str) -> Option<u64> {
@@ -1157,6 +1163,9 @@ impl Perdas {
     /// O que a entidade `objs[i]` tem e o desenho não guarda.
     fn da_entidade(&mut self, objs: &[Objeto<'_>], i: usize) {
         let o = &objs[i];
+        if invisivel(o) {
+            return self.contar("aviso.invisivelIgnorado", true);
+        }
         let difere = |c: i32, padrao: f64| o.numero(c).is_some_and(|v| (v - padrao).abs() > 1e-9);
         let inteiro = |c: i32| o.numero(c).map_or(0, |v| v as i32);
         let convertida = match o.tipo {
@@ -1196,7 +1205,7 @@ impl Perdas {
         let translucida = o.numero(440).is_some_and(|v| (v as u32) >> 24 == 2 && (v as u32) & 0xFF != 0xFF);
         let arestas_ocultas = o.tipo == "3DFACE" && inteiro(70) != 0;
         let nome_de_cor = o.primeiro(430).is_some_and(|n| !n.trim().is_empty());
-        self.contar("aviso.aparenciaIgnorada", translucida || inteiro(60) == 1 || arestas_ocultas || nome_de_cor || (o.tipo == "IMAGE" && imagem_ajustada(o)));
+        self.contar("aviso.aparenciaIgnorada", translucida || arestas_ocultas || nome_de_cor || (o.tipo == "IMAGE" && imagem_ajustada(o)));
         let do_bloco = (inteiro(62) == 0 && o.numero(62).is_some() && o.numero(420).is_none()) || o.primeiro(6).is_some_and(|t| t.trim().eq_ignore_ascii_case("BYBLOCK")) || inteiro(370) < -1;
         self.contar("aviso.porBloco", do_bloco);
         self.contar("aviso.hachuraSolta", o.tipo == "HATCH" && inteiro(71) == 1);
@@ -1391,6 +1400,10 @@ fn ignorar(ig: &mut Ignorados, tipo: &str) {
 fn entidade(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<NovaEntidade>, dentro: bool) -> usize {
     let o = &objs[i];
     l.perdas.da_entidade(objs, i);
+    if invisivel(o) {
+        // As partes dela (vértices, atributos) vão junto.
+        return objs[i + 1..].iter().take_while(|p| matches!(p.tipo, "VERTEX" | "ATTRIB" | "SEQEND")).count();
+    }
     let camadas = &mut l.camadas;
     let (feita, consumidos) = match o.tipo {
         "LINE" => (linha(o, camadas), 0),

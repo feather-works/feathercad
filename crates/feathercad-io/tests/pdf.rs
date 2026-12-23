@@ -410,6 +410,7 @@ fn a_ponta_da_seta_sai_na_cor_da_linha_e_o_fundo_de_peca_clareia() {
     let quadrado = vec![v(30.0, 20.0, 0.0), v(30.6, 20.0, 0.0), v(30.6, 20.6, 0.0), v(30.0, 20.6, 0.0)];
     let azul_vivo = |pdf: &[u8]| contem(pdf, b"0 0 1 rg");
     assert!(azul_vivo(&cheia(triangulo(0.6))), "a ponta da seta");
+    assert!(azul_vivo(&cheia(vec![v(30.0, 20.0, 0.0), v(32.0, 20.35, 0.0), v(32.0, 19.65, 0.0)])), "a seta de cota de 8 mm");
     assert!(azul_vivo(&cheia(bolinha(0.3))), "a bolinha");
     for fundo in [triangulo(10.0), bolinha(5.0), quadrado] {
         assert!(!azul_vivo(&cheia(fundo.clone())), "fundo de peça: {fundo:?}");

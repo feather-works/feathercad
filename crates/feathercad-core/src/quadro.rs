@@ -512,6 +512,15 @@ fn passo_do_padrao(l: &LinhaDePadrao) -> f64 {
     (-l.dx * seno + l.dy * cosseno).abs()
 }
 
+/// O espaço que se enxerga entre os traços de uma família. Tracejada, é maior que o das linhas: na brita (GRAVEL) elas ficam a
+/// 0,004 uma da outra, mas cada uma é quase toda vão. A raiz limita a poeira de traços miúdos (um por `minimo`²).
+fn espaco_visivel(l: &LinhaDePadrao) -> f64 {
+    let passo = passo_do_padrao(l);
+    let periodo: f64 = l.tracos.iter().map(|t| t.abs()).sum();
+    let riscado: f64 = l.tracos.iter().map(|t| if *t == 0.0 { 0.12 * passo } else { t.max(0.0) }).sum();
+    if periodo > 0.0 && riscado > 0.0 { passo.max((passo * periodo / riscado).min((passo * periodo).sqrt())) } else { passo }
+}
+
 struct Plano3D {
     p0: Ponto,
     e1: (f64, f64, f64),
@@ -685,10 +694,12 @@ fn desenhar_hachura(ctx: &Contexto<'_>, contornos: &[Vec<crate::geom::Vertice>],
     let escala_tela = ctx.vista.escala * t.escala_media();
     let mut tracos = Vec::new();
     let minimo = if ctx.papel { ESPACO_MINIMO_DO_PADRAO_NO_PAPEL_PT } else { ESPACO_MINIMO_DO_PADRAO_PX };
-    let mut denso = padrao.iter().any(|l| passo_do_padrao(l) * escala_tela < minimo);
+    let mut denso = padrao.iter().any(|l| espaco_visivel(l) * escala_tela < minimo);
     if !padrao.is_empty() && !denso {
         for l in padrao {
-            match linhas_do_padrao(&lacos, l, LINHAS_MAXIMAS_DO_PADRAO) {
+            // Linha quase toda vão custa pouco: o teto cresce na mesma proporção.
+            let teto = LINHAS_MAXIMAS_DO_PADRAO * (espaco_visivel(l) / passo_do_padrao(l).max(1e-12)).max(1.0);
+            match linhas_do_padrao(&lacos, l, teto) {
                 Some(mut v) => tracos.append(&mut v),
                 None => {
                     denso = true;
@@ -1056,5 +1067,14 @@ mod lod {
         assert_eq!((contagens(insercao.clone(), false).0, contagens(insercao, true).0), (3, 1), "ponto da cota");
         let hachura = Geometria::Hachura { contornos: vec![quadrado], padrao: vec![linhas], nome: "L".into() };
         assert_eq!((contagens(hachura.clone(), false).0, contagens(hachura, true).0), (0, 20), "hachura a cada 1 pt");
+        // Brita: linhas a 0,04 pt, mas quase todas vão, saem em traços; cheias a 0,1 pt, em mancha.
+        let com = |dy: f64, tracos: Vec<f64>| Geometria::Hachura {
+            contornos: vec![[(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)].map(|(x, y)| Vertice { p: Ponto::novo(x, y), bulge: 0.0 }).to_vec()],
+            padrao: vec![LinhaDePadrao { angulo: 0.0, base: Ponto::novo(0.0, 0.02), dx: 1.7, dy, tracos }],
+            nome: "G".into(),
+        };
+        let brita = contagens(com(0.04, vec![0.4, -39.2]), true).0;
+        assert!((150..400).contains(&brita), "{brita}");
+        assert_eq!(contagens(com(0.1, Vec::new()), true).0, 0);
     }
 }

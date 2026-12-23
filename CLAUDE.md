@@ -274,17 +274,20 @@ DXF e `.fcdz` e reabram; relatório por arquivo: `cargo test --manifest-path cra
 SOLID/TRACE (viram `Hachura` sólida, cantos na ordem 1-2-4-3), 3DFACE (contorno fechado, Z some), POINT
 (`Geometria::Ponto`, cruz de 3 px), MINSERT (matriz expandida, máx. 5000), ACAD_TABLE / ARC_DIMENSION /
 LARGE_RADIAL_DIMENSION (INSERT do bloco anônimo). MULTILEADER (linhas até o pouso + dogleg + texto, com o topo no ponto, o lado do `171` e o giro do `42`) e
-LEADER (polilinha pelos vértices, reta também no trajeto spline), os dois com a ponta de seta (`Setas`: cheia, `_Dot`, `_Open*`, `_None`; outros blocos saem cheios). No PDF a ponta pequena sai na cor da linha (`ponta_de_seta`), sem o clareamento dos fundos de peça. **Máscara (WIPEOUT):** é uma
+LEADER (polilinha pelos vértices, reta também no trajeto spline), os dois com a ponta de seta (`Setas`: cheia, `_Dot`, `_Open*`, `_None`; outros blocos saem cheios). No PDF a ponta pequena sai na cor da linha (`ponta_de_seta`; o triângulo esguio até 21 mm), sem o clareamento dos fundos de peça. **Máscara (WIPEOUT):** é uma
 `Hachura` sem padrão de nome `documento::MASCARA` (`Geometria::eh_mascara`): cobre o que vem antes dela na lista e nada do que vem
 depois. O FCQ1 guarda os cortes no fim (sem máscara a seção não existe) e quem pinta (`area.rs`, `imagem.rs` do MCP, `pdf.rs`) vai
 faixa a faixa; no PDF cada pedaço sai no `/OC` da sua camada, e o quadro de cada camada traz os cortes de todas. Na vista girada
 não corta. A ordem vem do `SORTENTSTABLE` (`Ordem`, no leitor), usado só se o arquivo tem máscara (sem ela, aviso como antes);
-invertida, escondida ou com o recorte desligado fica de fora (`aviso.mascaraIgnorada`). Grava no R2004; o R12 não tem
+invertida ou com o recorte desligado fica de fora (`aviso.mascaraIgnorada`). Grava no R2004; o R12 não tem
 (`aviso.mascaraNaoGravada`). Ainda de fora (aviso): REGION, OLE2FRAME, RAY/XLINE (linhas infinitas), 3DSOLID, MESH. **DXF R12 gravado:** elipse/spline saem como POLYLINE; hachura de padrão
 sai como `LINE`s (traço contínuo) e sólida sem ilha como triângulos `SOLID` (`geom::triangular`, corte de orelhas) —
 avisa `aviso.hachuraDecomposta`; sólida com ilha sai em trapézios `SOLID` (`geom::faixas_cheias`), e a que passa do
 teto (ou padrão com > 20 mil traços) sai só com o contorno: `aviso.hachuraSoContorno`. O `.fcdz` guarda a hachura de verdade. Não há `.dwg` (formato fechado).
 **Falta d) reiniciar o app.** O texto abaixo é o plano original.
+  **Invisível no arquivo** (`60 = 1`, as peças que o bloco dinâmico esconde) fica de fora com `aviso.invisivelIgnorado`: o motor não tem objeto
+  invisível. **Hachura de padrão** só vira mancha pelo espaço que se enxerga (`espaco_visivel`: conta os vãos da família tracejada, como na brita).
+  O `inicio.json` só se muda por `arquivos::mudar_em`, com a vez presa em `inicio.trava`.
 
 **Altura de texto = altura da maiúscula**, na tela (`area.rs::parte_da_maiuscula`), na imagem do MCP (`fonte.rs::altura_da_fonte`)
 e no PDF. **Limites de tela não valem no papel** (`Contexto::papel` em `quadro.rs`): o PDF leva texto de qualquer tamanho, só troca
