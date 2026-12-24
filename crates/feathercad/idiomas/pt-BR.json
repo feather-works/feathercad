@@ -734,7 +734,7 @@
     "grupoIgnorado": "{n} grupo(s) do arquivo perdem o nome ou objetos que já estão em outro grupo.",
     "dadosExtras": "{n} objeto(s) têm dados extras de outro programa, que não são lidos.",
     "aparenciaIgnorada": "{n} objeto(s) aparecem normais, sem a transparência, o recorte ou o brilho de imagem ou a aresta oculta do arquivo.",
-    "plano3d": "{n} objeto(s) têm elevação, espessura 3D ou plano inclinado, que o app não usa.",
+    "plano3d": "{n} objeto(s) têm espessura 3D, escala em Z ou foram desenhados de lado: aparecem vistos de cima, e salvar em DXF guarda só essa vista.",
     "escalaDeLinha": "A escala dos tracejados do arquivo ($LTSCALE) não é usada.",
     "linhaTrocada": "{n} tipo(s) de linha trocam pelo mais parecido, ou perdem a escala própria.",
     "atributoSolto": "{n} atributo(s) de bloco viram texto comum ou ficam de fora.",

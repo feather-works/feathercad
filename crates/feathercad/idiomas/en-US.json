@@ -734,7 +734,7 @@
     "grupoIgnorado": "{n} group(s) in the file lose their name, or objects that already belong to another group.",
     "dadosExtras": "{n} object(s) carry extra data from another program, which is not read.",
     "aparenciaIgnorada": "{n} object(s) show as normal, without the file's transparency, image clipping or brightness or hidden edge.",
-    "plano3d": "{n} object(s) have elevation, 3D thickness or a tilted plane, which the app does not use.",
+    "plano3d": "{n} object(s) have 3D thickness, a Z scale or were drawn sideways: they are shown from above, and saving to DXF keeps only that view.",
     "escalaDeLinha": "The file's dash scale ($LTSCALE) is not used.",
     "linhaTrocada": "{n} linetype(s) change to the closest one, or lose their own scale.",
     "atributoSolto": "{n} block attribute(s) become plain text or are left out.",

@@ -821,7 +821,7 @@ fn o_que_o_leitor_nao_guarda_vira_aviso_e_o_simples_nao() {
         (format!("{linha}|370 -2"), "aviso.porBloco"),
         ("0 3DFACE|8 0|10 0|20 0|11 1|21 0|12 1|22 1|70 1".into(), "aviso.aparenciaIgnorada"),
         ("0 POLYLINE|8 0|66 1|70 4|0 VERTEX|8 0|10 0|20 0|0 VERTEX|8 0|10 1|20 0|0 SEQEND".into(), "aviso.convertidos"),
-        (format!("{texto}|230 -1"), "aviso.plano3d"),
+        (format!("{texto}|220 1|230 0"), "aviso.plano3d"),
         (format!("{linha}|39 2"), "aviso.plano3d"),
         (format!("{linha}|440 33554559"), "aviso.aparenciaIgnorada"),
         (format!("{linha}|1001 APP|1000 x"), "aviso.dadosExtras"),
@@ -1765,4 +1765,61 @@ fn figura_colada_vira_imagem_recortada() {
     }
     // Dois desenhos no mesmo EMF: a figura não é o objeto inteiro.
     assert_eq!(chaves(&abrir(colado(2).as_bytes()).unwrap().avisos), ["aviso.objetoColadoIgnorado"]);
+}
+
+// ---------- objetos virados para baixo ou de lado (OCS) ----------
+
+/// Bloco `B` (base 1,0): linha de (1,0) a (3,0), linha em pé de (1,0,0) a (1,0,5) e um círculo.
+const BLOCO_B: &str = "0 SECTION|2 BLOCKS|0 BLOCK|2 B|10 1|20 0|0 LINE|8 0|10 1|20 0|11 3|21 0|0 LINE|8 0|10 1|20 0|30 0|11 1|21 0|31 5|\
+0 CIRCLE|8 0|10 1|20 0|40 2|0 ENDBLK|0 BLOCK|2 FORA|10 0|20 0|0 INSERT|8 0|2 B|10 10|20 0|0 ENDBLK|0 ENDSEC";
+
+fn caixa(g: &Geometria) -> [f64; 4] {
+    let mut c = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    g.para_cada_ponto_de_caixa(&mut |p| c = [c[0].min(p.x), c[1].min(p.y), c[2].max(p.x), c[3].max(p.y)]);
+    c.map(|v| (v * 1e3).round() / 1e3 + 0.0)
+}
+
+#[test]
+fn o_que_esta_virado_para_baixo_aparece_espelhado_no_lugar() {
+    let tags = "0 INSERT|8 0|2 B|10 -100|20 7|50 30|230 -1|0 LWPOLYLINE|8 0|90 2|10 -5|20 0|42 1|10 -8|20 0|230 -1|\
+0 TEXT|8 0|10 -40|20 2|40 1|1 a|50 10|230 -1|0 ELLIPSE|8 0|10 0|20 0|11 2|21 0|40 0.5|41 0|42 1.5707963267948966|230 -1";
+    let a = abrir(com_entidades(BLOCO_B, tags).as_bytes()).unwrap();
+    assert_eq!(chaves(&a.avisos), ["aviso.convertidos"], "só a elipse");
+    let g = geometrias(&a.doc);
+    assert_eq!(g[0], Geometria::Insercao { bloco: 0, ponto: p(100.0, 7.0), escala_x: 1.0, escala_y: -1.0, rotacao: 150.0 });
+    let Geometria::Polilinha { vertices, .. } = &g[1] else { panic!() };
+    assert_eq!((vertices[0].p.x, vertices[1].p.x, vertices[0].bulge), (5.0, 8.0, -1.0));
+    // Lido da direita para a esquerda em x negativo: aqui ele se apoia à direita e continua legível.
+    assert!(matches!(&g[2], Geometria::Texto { ponto, rotacao, h: AlinhaH::Direita, .. } if ponto.x == 40.0 && (rotacao - 350.0).abs() < 1e-9), "{:?}", g[2]);
+    assert_eq!(caixa(&g[3]), [0.0, -1.0, 2.0, 0.0], "o quarto de elipse desce em vez de subir");
+}
+
+#[test]
+fn o_bloco_de_lado_aparece_visto_de_cima_no_lugar_certo() {
+    // Extrusão -Y: o X do objeto é o X do desenho, o Y dele é a altura e o Z dele é -Y.
+    let tags = "0 INSERT|8 0|2 B|10 100|20 50|30 -7|220 -1|230 0|0 INSERT|8 0|2 FORA|10 100|20 50|30 -7|220 -1|230 0|\
+0 ARC|8 0|10 4|20 0|30 0|40 1|50 0|51 180|220 1|230 0|0 TEXT|8 0|10 0|20 0|40 1|1 a|220 1|230 0";
+    let a = abrir(com_entidades(BLOCO_B, tags).as_bytes()).unwrap();
+    let blocos = a.doc.blocos();
+    assert_eq!(blocos.iter().map(|b| b.nome.as_str()).collect::<Vec<_>>(), ["B", "FORA", "B_VISTA1", "FORA_VISTA2"], "a vista de B serve às duas");
+    let g = geometrias(&a.doc);
+    assert_eq!(g[0], Geometria::Insercao { bloco: 2, ponto: Ponto::novo3d(100.0, 7.0, 50.0), escala_x: 1.0, escala_y: 1.0, rotacao: 0.0 });
+    let b = &blocos[2].entidades;
+    assert_eq!(caixa(&b[0].geometria), [0.0, 0.0, 2.0, 0.0], "a linha deitada continua ao longo de X, a partir da base");
+    assert_eq!(caixa(&b[1].geometria), [0.0, -5.0, 0.0, 0.0], "a que estava em pé no bloco aparece em planta");
+    assert_eq!(caixa(&b[2].geometria), [-2.0, 0.0, 2.0, 0.0], "o círculo de perfil é um traço");
+    assert!(matches!(&blocos[3].entidades[0].geometria, Geometria::Insercao { bloco: 2, ponto, .. } if ponto.x == 10.0));
+    // Extrusão +Y: o X do objeto aponta para -X.
+    assert_eq!(caixa(&g[2]), [-5.0, 0.0, -3.0, 0.0]);
+    assert_eq!(g.len(), 3, "o texto de perfil não aparece em planta");
+    let volta = abrir(&gravar(&a.doc, Formato::Dxf).unwrap().bytes).unwrap();
+    assert_eq!(volta.doc.blocos().len(), 4);
+    assert_eq!(geometrias(&volta.doc).iter().map(caixa).collect::<Vec<_>>(), g.iter().map(caixa).collect::<Vec<_>>());
+}
+
+#[test]
+fn bloco_de_lado_que_se_insere_em_si_mesmo_nao_trava() {
+    let b = "0 SECTION|2 BLOCKS|0 BLOCK|2 B|10 0|20 0|0 INSERT|8 0|2 B|10 1|20 0|50 1|210 1|230 1|0 LINE|8 0|10 0|20 0|11 1|21 0|0 ENDBLK|0 ENDSEC";
+    let a = abrir(com_entidades(b, "0 INSERT|8 0|2 B|10 0|20 0|220 1|230 0").as_bytes()).unwrap();
+    assert!(a.doc.blocos().len() <= 5001);
 }

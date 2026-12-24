@@ -9,6 +9,7 @@ mod colado;
 pub mod escritor;
 pub mod escritor_2004;
 pub mod leitor;
+mod plano;
 mod regiao;
 
 /// O nome com que o app marca o que é só dele no arquivo (XDATA; os outros programas o guardam sem olhar).

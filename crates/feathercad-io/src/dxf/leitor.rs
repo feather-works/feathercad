@@ -8,7 +8,7 @@ use feathercad_core::folha::nome_do_papel;
 use feathercad_core::geom::{normalizar_graus, Ponto, Transf, Vertice};
 use feathercad_core::sessao::Mensagem;
 
-use super::{decodificar_texto, decodificar_u, Objeto, CAMADA_DAS_JANELAS, FEATHERCAD};
+use super::{decodificar_texto, decodificar_u, plano, Objeto, CAMADA_DAS_JANELAS, FEATHERCAD};
 use crate::aci::aci_para_rgb;
 use crate::pdf::largura_do_conteudo;
 use crate::Aberto;
@@ -214,32 +214,18 @@ fn polilinha_pesada(objs: &[Objeto<'_>], i: usize, camadas: &mut Camadas) -> (Op
     (entidade, consumidos)
 }
 
-/// Círculo e arco vivem no OCS (o sistema do objeto): com a extrusão apontando para
-/// baixo (`230 < 0`), o eixo X é espelhado — o centro troca de lado e os ângulos se refletem.
-fn espelhado(o: &Objeto<'_>) -> bool {
-    o.numero(230).is_some_and(|z| z < 0.0)
-}
-
 /// Um `CIRCLE`.
 fn circulo(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
-    let mut centro = ponto(o, 10, 20)?;
+    let centro = ponto(o, 10, 20)?;
     let raio = o.numero(40).filter(|r| *r > 0.0)?;
-    if espelhado(o) {
-        centro.x = -centro.x;
-    }
     Some(NovaEntidade { camada: camada_da(o, camadas), cor: cor_da_entidade(o), geometria: Geometria::Circulo { centro, raio }, props: props_da(o), espaco: espaco_do(o) })
 }
 
 /// Um `ARC` (ângulos em graus, anti-horário do `50` ao `51`).
 fn arco(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
-    let mut centro = ponto(o, 10, 20)?;
+    let centro = ponto(o, 10, 20)?;
     let raio = o.numero(40).filter(|r| *r > 0.0)?;
-    let (mut inicio, mut fim) = (o.numero(50)?, o.numero(51)?);
-    if espelhado(o) {
-        centro.x = -centro.x;
-        (inicio, fim) = (180.0 - fim, 180.0 - inicio);
-    }
-    let (inicio, fim) = (normalizar_graus(inicio), normalizar_graus(fim));
+    let (inicio, fim) = (normalizar_graus(o.numero(50)?), normalizar_graus(o.numero(51)?));
     Some(NovaEntidade { camada: camada_da(o, camadas), cor: cor_da_entidade(o), geometria: Geometria::Arco { centro, raio, inicio, fim }, props: props_da(o), espaco: espaco_do(o) })
 }
 
@@ -477,10 +463,13 @@ fn elipse(o: &Objeto<'_>, camadas: &mut Camadas) -> Option<NovaEntidade> {
     let n = ((varredura.to_degrees() / 4.0).ceil() as usize).max(8);
     // Numa elipse completa o último ponto repete o primeiro: `fechada` cuida do fecho.
     let passos = if completa { n } else { n + 1 };
+    // O eixo menor é a extrusão × o maior: virada para baixo, a elipse corre ao contrário; de lado, ela se achata.
+    let [nx, ny, nz] = plano::normal(o);
+    let menor = Ponto::novo3d(razao * (ny * eixo.z - nz * eixo.y), razao * (nz * eixo.x - nx * eixo.z), razao * (nx * eixo.y - ny * eixo.x));
     let vertices = (0..passos)
         .map(|k| {
             let (s, c) = (inicio + varredura * k as f64 / n as f64).sin_cos();
-            Vertice { p: Ponto::novo(centro.x + eixo.x * c - razao * eixo.y * s, centro.y + eixo.y * c + razao * eixo.x * s), bulge: 0.0 }
+            Vertice { p: Ponto::novo3d(centro.x + eixo.x * c + menor.x * s, centro.y + eixo.y * c + menor.y * s, centro.z + eixo.z * c + menor.z * s), bulge: 0.0 }
         })
         .collect();
     Some(NovaEntidade { camada: camada_da(o, camadas), cor: cor_da_entidade(o), geometria: Geometria::Polilinha { vertices, fechada: completa }, props: props_da(o), espaco: espaco_do(o) })
@@ -1102,7 +1091,7 @@ struct Perdas {
     marca_de_ponto: bool,
 }
 
-/// As entidades 2D que vivem no OCS: a extrusão `210/220/230` gira ou espelha o que se vê.
+/// As entidades 2D que vivem no OCS: a extrusão `210/220/230` gira ou espelha o que se vê (ver `plano.rs`).
 const COM_OCS: [&str; 10] = ["LWPOLYLINE", "POLYLINE", "TEXT", "ATTRIB", "INSERT", "HATCH", "SOLID", "TRACE", "CIRCLE", "ARC"];
 
 impl Perdas {
@@ -1200,10 +1189,9 @@ impl Perdas {
         self.contar("aviso.atributoSolto", o.tipo == "ATTRIB");
         let linha = self.tipo_de_linha(o.primeiro(6));
         self.contar("aviso.linhaTrocada", linha || difere(48, 1.0));
-        let reto = !difere(210, 0.0) && !difere(220, 0.0) && (!difere(230, 1.0) || (matches!(o.tipo, "CIRCLE" | "ARC") && !difere(230, -1.0)));
         // A escala em Z que se grava é a de X e Y, se iguais; senão 1.
         let escala_z = o.tipo == "INSERT" && difere(43, 1.0) && difere(43, o.numero(41).unwrap_or(1.0).abs());
-        self.contar("aviso.plano3d", difere(39, 0.0) || escala_z || (COM_OCS.contains(&o.tipo) && !reto));
+        self.contar("aviso.plano3d", difere(39, 0.0) || escala_z || (COM_OCS.contains(&o.tipo) && plano::inclinado(plano::normal(o))));
         let translucida = o.numero(440).is_some_and(|v| (v as u32) >> 24 == 2 && (v as u32) & 0xFF != 0xFF);
         let arestas_ocultas = o.tipo == "3DFACE" && inteiro(70) != 0;
         let nome_de_cor = o.primeiro(430).is_some_and(|n| !n.trim().is_empty());
@@ -1262,6 +1250,7 @@ struct Leitura {
     /// O que foi ignorado **dentro** de definições de bloco (aviso à parte).
     ignorados_de_blocos: Ignorados,
     perdas: Perdas,
+    vistas: plano::Vistas,
     /// Inserções já criadas (para `INSERCOES_MAXIMAS`).
     insercoes: usize,
 }
@@ -1277,6 +1266,7 @@ impl Leitura {
             ignorados: Ignorados::default(),
             ignorados_de_blocos: Ignorados::default(),
             perdas: Perdas::default(),
+            vistas: plano::Vistas::default(),
             insercoes: 0,
         }
     }
@@ -1403,6 +1393,17 @@ fn ignorar(ig: &mut Ignorados, tipo: &str) {
 /// Trata a entidade `objs[i]`: acrescenta ao desenho (ou ao bloco, se `dentro`) ou conta
 /// como ignorada. Devolve quantos objetos **seguintes** ela consumiu (os `VERTEX` de uma `POLYLINE`).
 fn entidade(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<NovaEntidade>, dentro: bool) -> usize {
+    let antes = saida.len();
+    let consumidos = entidade_no_plano_dela(objs, i, l, saida, dentro);
+    if COM_OCS.contains(&objs[i].tipo) {
+        let lidas = saida.split_off(antes);
+        saida.extend(lidas.into_iter().filter_map(|e| l.vistas.por_no_desenho(&objs[i], e)));
+    }
+    consumidos
+}
+
+/// O mesmo, com o que está no OCS ainda nas coordenadas do objeto.
+fn entidade_no_plano_dela(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<NovaEntidade>, dentro: bool) -> usize {
     let o = &objs[i];
     let regiao = if o.tipo == "REGION" { o.primeiro(5).and_then(|h| l.regioes.get(&h.trim().to_uppercase())) } else { None };
     l.perdas.da_entidade(objs, i, regiao.is_some());
@@ -1818,6 +1819,7 @@ pub fn ler(bytes: &[u8]) -> Result<Aberto, String> {
     }
     let atual = camada_atual.and_then(|c| l.camadas.por_nome.get(&c)).or_else(|| l.camadas.por_nome.get("0")).copied().unwrap_or(0);
     ordem.aplicar(&mut blocos, &mut entidades, &mut l.perdas, tabelas_de_ordem);
+    std::mem::take(&mut l.vistas).montar(&mut blocos, &mut entidades);
     let doc = montar_documento(&mut l, atual, blocos, entidades, unidade, (papeis, janelas));
     let mut avisos = avisos(&l.ignorados, &l.ignorados_de_blocos);
     avisos.extend(l.perdas.avisos());

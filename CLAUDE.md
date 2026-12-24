@@ -60,7 +60,10 @@ Inventário anterior (abaixo) registra funcionalidades do app Tauri (apagado); n
   (`linhas_no_passo`), `cad_via` (espaço dos dormentes), `cad_topografia`/`cad_tin` (10 mil níveis),
   `cad_alinhamento_ajustar` (20 voltas), `cad_malha_coordenadas` (50 mil cruzamentos); o proxy ao vivo não repassa
   `tools/call` sem `id`; pedido inválido recebe -32600; o lote de exemplo `eletrica` roda (teste cobre todos).
-- **Ficou de fora:** extrusão negativa (230 < 0) fora de círculo/arco; HATCH com spline + objetos associados.
+- **Plano do objeto (OCS, 23/12/2026):** `dxf/plano.rs`. Virado para baixo (230 < 0) é espelhado; de lado passa pela conta 3D
+  e aparece visto de cima (curva vira polilinha; texto e área de perfil somem). O bloco de lado ganha uma cópia já nesse
+  plano, `NOME_VISTAn`. MTEXT não tem OCS.
+- **Ficou de fora:** HATCH com spline + objetos associados.
 
 ## Opinião, miniaturas e arrasto (21/12/2026)
 
