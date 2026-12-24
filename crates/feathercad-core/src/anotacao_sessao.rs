@@ -26,6 +26,8 @@ pub enum EtapaTexto {
 pub struct Prancheta {
     pub base: Ponto,
     pub itens: Vec<NovaEntidade>,
+    /// Os blocos que os itens usam, com o índice que tinham: o desenho pode perdê-los (Ctrl+Z) antes de colar.
+    pub blocos: Vec<(usize, crate::documento::Bloco)>,
 }
 
 /// Mais que isto de vértices numa área medida e a medição para (proteção).
@@ -301,11 +303,14 @@ impl Sessao {
 
     /// Cola a prancheta com o ponto de referência em `ponto`; a ferramenta continua (Enter termina).
     fn colar(&mut self, doc: &mut Documento, ponto: Ponto) {
-        let Some(p) = self.prancheta.clone() else { return };
+        let Some(mut p) = self.prancheta.clone() else { return };
+        let marca = doc.marca_do_historico();
+        doc.trazer_blocos(p.blocos, &mut p.itens);
         let t = Transf::mover(ponto.x - p.base.x, ponto.y - p.base.y);
         let ms: Vec<Mudanca> = p.itens.iter().map(|n| Mudanca::Novo(NovaEntidade { geometria: transformar(&n.geometria, &t), props: Propriedades { grupo: None, ..n.props.clone() }, espaco: doc.espaco_ativo().clone(), ..n.clone() })).collect();
         let n = ms.len().to_string();
         doc.aplicar_mudancas(ms);
+        doc.juntar_historico(marca);
         self.dizer(Mensagem::nova("colar.feito").com("n", &n));
     }
 
@@ -315,7 +320,7 @@ impl Sessao {
         let itens: Vec<NovaEntidade> = ids.iter().filter_map(|id| doc.entidade(*id)).filter(|e| !doc.bloqueada(e)).map(|e| NovaEntidade { camada: e.camada, cor: e.cor, geometria: e.geometria.clone(), props: e.props.clone(), espaco: e.espaco.clone() }).collect();
         if let (false, Some((min, _))) = (itens.is_empty(), caixa_dos(doc, &ids)) {
             let n = itens.len().to_string();
-            self.prancheta = Some(Prancheta { base: min, itens });
+            self.prancheta = Some(Prancheta { base: min, blocos: doc.blocos_usados(&itens), itens });
             if recortar {
                 doc.aplicar_mudancas(ids.iter().map(|id| Mudanca::Remover(*id)).collect());
             }

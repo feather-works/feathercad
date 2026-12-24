@@ -345,6 +345,35 @@ fn copiar_recortar_e_colar_pela_prancheta_interna() {
     assert!(d.desfazer() && d.entidades().len() == 4);
 }
 
+/// Bloco copiado, criação desfeita, colado: a cópia apontava para um bloco que não existe (sumia) ou para outro.
+#[test]
+fn colar_traz_o_bloco_que_o_desenho_perdeu() {
+    let caixa = |d: &feathercad_core::documento::Documento| match d.entidades().last().unwrap().geometria {
+        Geometria::Insercao { bloco, .. } => (bloco, d.blocos()[bloco].clone()),
+        ref g => panic!("{g:?}"),
+    };
+    for outro_no_lugar in [false, true] {
+        let (mut d, mut s) = duas_linhas();
+        d.adicionar_cota(vec![Geometria::Linha { a: p(50.0, 50.0), b: p(60.0, 50.0) }], p(50.0, 50.0)).unwrap();
+        let original = d.blocos()[0].clone();
+        clicar(&mut s, &mut d, 55.0, 50.0);
+        s.executar(&mut d, "copiar_area");
+        assert!(d.desfazer() && d.blocos().is_empty());
+        if outro_no_lugar {
+            d.adicionar_cota(vec![Geometria::Ponto { p: p(0.0, 0.0) }], p(0.0, 0.0)).unwrap();
+        }
+        let (n, blocos) = (d.entidades().len(), d.blocos().len());
+        s.executar(&mut d, "colar");
+        clicar(&mut s, &mut d, 100.0, 100.0);
+        clicar(&mut s, &mut d, 200.0, 100.0);
+        let (indice, colado) = caixa(&d);
+        assert_eq!((indice, &colado.entidades), (blocos, &original.entidades));
+        assert_eq!((d.entidades().len(), d.blocos().len()), (n + 2, blocos + 1), "a segunda colagem usa o mesmo bloco");
+        assert!(d.desfazer() && d.desfazer());
+        assert_eq!((d.entidades().len(), d.blocos().len()), (n, blocos), "um Ctrl+Z por colagem");
+    }
+}
+
 #[test]
 fn agrupar_seleciona_o_grupo_todo_e_de_novo_desagrupa() {
     let (mut d, mut s) = duas_linhas();

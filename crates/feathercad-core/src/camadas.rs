@@ -245,6 +245,57 @@ impl Documento {
         Ok(indice)
     }
 
+    /// Os blocos que `itens` inserem, também os de dentro deles (os de dentro vêm antes), com o índice de cada um.
+    pub(crate) fn blocos_usados(&self, itens: &[crate::documento::NovaEntidade]) -> Vec<(usize, crate::documento::Bloco)> {
+        fn descer(blocos: &[crate::documento::Bloco], itens: &[crate::documento::NovaEntidade], vistos: &mut std::collections::BTreeSet<usize>, fora: &mut Vec<(usize, crate::documento::Bloco)>) {
+            for n in itens {
+                let crate::documento::Geometria::Insercao { bloco, .. } = n.geometria else { continue };
+                let Some(b) = blocos.get(bloco).filter(|_| vistos.insert(bloco)) else { continue };
+                descer(blocos, &b.entidades, vistos, fora);
+                fora.push((bloco, b.clone()));
+            }
+        }
+        let mut fora = Vec::new();
+        descer(&self.blocos, itens, &mut Default::default(), &mut fora);
+        fora
+    }
+
+    /// Faz as inserções de `itens` apontarem para os `blocos` (de `blocos_usados`) neste desenho. O que já existe é usado;
+    /// o que não existe mais volta. De nome repetido vale a definição do desenho, menos nos anônimos (`*D1` pode ser
+    /// outra cota): esses entram com um número livre.
+    pub(crate) fn trazer_blocos(&mut self, blocos: Vec<(usize, crate::documento::Bloco)>, itens: &mut [crate::documento::NovaEntidade]) {
+        let mut novos = std::collections::BTreeMap::new();
+        let apontar = |itens: &mut [crate::documento::NovaEntidade], novos: &std::collections::BTreeMap<usize, usize>| {
+            for n in itens {
+                if let crate::documento::Geometria::Insercao { bloco, .. } = &mut n.geometria {
+                    *bloco = novos.get(bloco).copied().unwrap_or(*bloco);
+                }
+            }
+        };
+        for (antigo, mut b) in blocos {
+            apontar(&mut b.entidades, &novos);
+            // O anônimo pode ter entrado com outro número numa colagem anterior: basta o conteúdo.
+            let mesmo = |x: &crate::documento::Bloco| x.base == b.base && x.entidades == b.entidades && (x.nome == b.nome || (x.nome.starts_with('*') && b.nome.starts_with('*')));
+            let igual = self.blocos.get(antigo).filter(|x| mesmo(x)).map(|_| antigo).or_else(|| self.blocos.iter().position(mesmo));
+            let achado = igual.or_else(|| self.bloco_por_nome(&b.nome).filter(|_| !b.nome.starts_with('*')));
+            let indice = achado.unwrap_or_else(|| {
+                if self.bloco_por_nome(&b.nome).is_some() {
+                    let base = b.nome.trim_end_matches(|c: char| c.is_ascii_digit()).to_string();
+                    b.nome = (1..).map(|n| format!("{base}{n}")).find(|n| self.bloco_por_nome(n).is_none()).unwrap_or(b.nome);
+                }
+                let total = self.camadas.len();
+                b.entidades.iter_mut().filter(|n| n.camada >= total).for_each(|n| n.camada = 0);
+                self.blocos.push(b);
+                let i = self.blocos.len() - 1;
+                self.caixas_dos_blocos.push(self.caixa_do_bloco(i, 0));
+                self.desfazer.push(Passo::AdicionouBloco);
+                i
+            });
+            novos.insert(antigo, indice);
+        }
+        apontar(itens, &novos);
+    }
+
     /// Uma cota (ou outra anotação que deve valer por um objeto só): as `formas`, em coordenadas do desenho, vão para
     /// um bloco anônimo `*D<n>` e entra **uma** inserção dele, na camada atual, com a base em `base`. Selecionar,
     /// mover, copiar e apagar valem para o conjunto; o DXF grava como bloco `*D`, o que o AutoCAD lê como cota.

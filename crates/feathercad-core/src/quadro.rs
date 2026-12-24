@@ -482,11 +482,15 @@ fn desenhar_mascara(ctx: &Contexto<'_>, contornos: &[Vec<crate::geom::Vertice>],
 /// Uma família com mais traços que isto (por causa de pontos e vãos) não se desenha: vira preenchimento.
 const TRACOS_MAXIMOS_DE_UMA_FAMILIA: f64 = 60000.0;
 
+/// Daqui para cima (2⁵²) somar 1 a um `f64` pode não mudar o número: origem de hachura absurda (arquivo estragado) fazia
+/// o laço das linhas nunca acabar.
+const CONTA_EXATA: f64 = 4_503_599_627_370_496.0;
+
 /// Corta o trecho `x0..x1` (ao longo da linha) pelo padrão de traço e vão, com o padrão começando em `fase`.
 /// Ponto (`0`) vira um risco curto (12 % do espaço entre as linhas). `false` se o padrão é degenerado ou gera demais.
 fn cortar_em_tracos(x0: f64, x1: f64, tracos: &[f64], fase: f64, passo: f64, saida: &mut impl FnMut(f64, f64)) -> bool {
     let periodo: f64 = tracos.iter().map(|t| t.abs()).sum();
-    if periodo.is_nan() || periodo <= 1e-9 || (x1 - x0) / periodo > TRACOS_MAXIMOS_DE_UMA_FAMILIA {
+    if periodo.is_nan() || periodo <= 1e-9 || (x1 - x0) / periodo > TRACOS_MAXIMOS_DE_UMA_FAMILIA || x0.abs().max(x1.abs()) / periodo > CONTA_EXATA {
         return false;
     }
     let ponto = 0.12 * passo;
@@ -630,7 +634,7 @@ fn linhas_do_padrao(lacos: &[Vec<Ponto>], l: &LinhaDePadrao, maximo: f64) -> Opt
     let pts: Vec<Vec<(f64, f64)>> = lacos.iter().map(|laco| laco.iter().map(|p| de_padrao(*p)).collect()).collect();
     let (menor, maior) = pts.iter().flatten().fold((f64::MAX, f64::MIN), |(a, b), (_, y)| (a.min(*y), b.max(*y)));
     let (k0, k1) = ((menor / passo).ceil(), (maior / passo).floor());
-    if k1 - k0 > maximo {
+    if k1 - k0 > maximo || k0.abs().max(k1.abs()) > CONTA_EXATA {
         return None;
     }
     let mut fora = Vec::new();
@@ -1039,6 +1043,17 @@ mod lod {
         // escala 50: a árvore mede 100 px → círculo (muitas cordas) e a linha
         let perto = montar(&d, &Vista { centro: Ponto::novo(0.0, 0.0), escala: 50.0, largura: 1000.0, altura: 800.0, rotacao_x: 0.0, rotacao_z: 0.0 }, None, None, false);
         assert!(segmentos_do_quadro(&perto) > 10, "{}", segmentos_do_quadro(&perto));
+    }
+
+    /// Origem gigantesca (arquivo estragado): o laço das linhas não acabava e o aplicativo travava.
+    #[test]
+    fn hachura_de_origem_absurda_nao_trava() {
+        let laco = vec![Ponto::novo(0.0, 0.0), Ponto::novo(10.0, 0.0), Ponto::novo(10.0, 10.0), Ponto::novo(0.0, 10.0)];
+        for base in [Ponto::novo(0.0, 1e17), Ponto::novo(1e17, 0.0), Ponto::novo(1e300, 1e300)] {
+            for tracos in [Vec::new(), vec![0.5, -0.5]] {
+                let _ = tracos_do_padrao(std::slice::from_ref(&laco), &[LinhaDePadrao { angulo: 0.0, base, dx: 0.0, dy: 1.0, tracos }]);
+            }
+        }
     }
 
     #[test]
