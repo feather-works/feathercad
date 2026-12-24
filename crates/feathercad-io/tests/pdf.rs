@@ -441,7 +441,7 @@ fn imagem_sai_no_pdf_por_baixo_do_desenho() {
     use feathercad_core::documento::{Camada, NovaEntidade};
     let nova = |camada, geometria| NovaEntidade { camada, cor: None, geometria, props: Default::default(), espaco: Default::default() };
     let figura = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(2, 1, image::Rgba([9, 8, 7, 6])));
-    let arquivo = feathercad_io::figura::embutir(&figura).unwrap();
+    let arquivo = feathercad_io::figura::embutir(&figura, None).unwrap();
     let imagem = |arquivo: &str| Geometria::Imagem { origem: Ponto::novo(10.0, 10.0), u: Ponto::novo(20.0, 0.0), v: Ponto::novo(0.0, 10.0), arquivo: arquivo.into() };
     let linha = Geometria::Linha { a: Ponto::novo(0.0, 0.0), b: Ponto::novo(100.0, 50.0) };
     let camadas = || vec![Camada::nova("0", 0xFF_FF_FF), Camada::nova("fotos", 0xFF_FF_FF)];

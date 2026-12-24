@@ -1395,7 +1395,9 @@ fn ignorar(ig: &mut Ignorados, tipo: &str) {
 fn entidade(objs: &[Objeto<'_>], i: usize, l: &mut Leitura, saida: &mut Vec<NovaEntidade>, dentro: bool) -> usize {
     let antes = saida.len();
     let consumidos = entidade_no_plano_dela(objs, i, l, saida, dentro);
-    if COM_OCS.contains(&objs[i].tipo) {
+    // A POLYLINE 3D já vem nas coordenadas do desenho.
+    let em_3d = objs[i].tipo == "POLYLINE" && objs[i].numero(70).is_some_and(|f| (f as i32) & 8 != 0);
+    if COM_OCS.contains(&objs[i].tipo) && !em_3d {
         let lidas = saida.split_off(antes);
         saida.extend(lidas.into_iter().filter_map(|e| l.vistas.por_no_desenho(&objs[i], e)));
     }

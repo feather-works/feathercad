@@ -23,7 +23,19 @@ pub(super) fn imagem(o: &Objeto<'_>) -> Option<Geometria> {
         return None;
     }
     let figura = png.crop_imm(x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32);
-    Some(Geometria::Imagem { origem: Ponto::novo3d(cima.x, baixo.y, cima.z), u: Ponto::novo(largura, 0.0), v: Ponto::novo(0.0, altura), arquivo: crate::figura::embutir(&figura)? })
+    Some(Geometria::Imagem { origem: Ponto::novo3d(cima.x, baixo.y, cima.z), u: Ponto::novo(largura, 0.0), v: Ponto::novo(0.0, altura), arquivo: crate::figura::embutir(&figura, Some(&dados))? })
+}
+
+/// Os dados do objeto no lugar novo: os quatro cantos dele (de cima à esquerda, no sentido do relógio) vêm logo no começo.
+/// `None` = não é o objeto do AutoCAD, com o arquivo OLE depois do cabeçalho de 128 bytes.
+pub(super) fn no_lugar(mut dados: Vec<u8>, cima: Ponto, baixo: Ponto) -> Option<Vec<u8>> {
+    if !dados.starts_with(&[0x80, 0x55]) || !dados.get(128..)?.starts_with(b"\xD0\xCF\x11\xE0") {
+        return None;
+    }
+    let cantos = [cima, Ponto { x: baixo.x, ..cima }, baixo, Ponto { x: cima.x, ..baixo }];
+    let numeros = cantos.iter().flat_map(|p| [p.x, p.y, p.z]).flat_map(f64::to_le_bytes);
+    dados[2..98].iter_mut().zip(numeros).for_each(|(d, n)| *d = n);
+    Some(dados)
 }
 
 fn achar<'a>(b: &'a [u8], marca: &'a [u8]) -> impl Iterator<Item = usize> + 'a {

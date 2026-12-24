@@ -670,10 +670,33 @@ impl<'a> Escritor<'a> {
         }
     }
 
+    /// Um `OLE2FRAME`. `None` = a figura não traz o objeto de origem, ou foi girada ou espelhada (ele só fica reto).
+    fn colado(&mut self, p: &Peca, [origem, u, v]: [Ponto; 3], arquivo: &str, grupo: Option<(u32, Handle)>) -> Option<()> {
+        let torto = 1e-9 * (u.x.abs() + v.y.abs());
+        if u.x <= 0.0 || v.y <= 0.0 || [u.y, u.z, v.x, v.z].iter().any(|d| d.abs() > torto) {
+            return None;
+        }
+        let (cima, baixo) = (Ponto { y: origem.y + v.y, ..origem }, Ponto { x: origem.x + u.x, ..origem });
+        let dados = super::colado::no_lugar(crate::figura::origem(arquivo)?, cima, baixo)?;
+        self.cabeca(p, "OLE2FRAME", grupo);
+        self.tags(&[(100, "AcDbOle2Frame"), (70, "2")]);
+        ponto3d(&mut self.s, 10, cima);
+        ponto3d(&mut self.s, 11, baixo);
+        self.tags(&[(72, "1"), (73, "1")]);
+        self.tag(90, dados.len());
+        for pedaco in dados.chunks(127) {
+            self.tag(310, pedaco.iter().map(|b| format!("{b:02X}")).collect::<String>());
+        }
+        self.tag(1, "OLE");
+        Some(())
+    }
+
     fn imagem(&mut self, p: &Peca, [origem, u, v]: [Ponto; 3], arquivo: &'a str, grupo: Option<(u32, Handle)>) {
-        // A IMAGE do DXF só aponta para um arquivo.
+        // A IMAGE do DXF só aponta para um arquivo: a figura colada volta como o objeto que era.
         if crate::figura::embutida(arquivo) {
-            self.contas.imagens_embutidas += 1;
+            if self.colado(p, [origem, u, v], arquivo, grupo).is_none() {
+                self.contas.imagens_embutidas += 1;
+            }
             return;
         }
         let i = self.imagens.iter().position(|i| i.arquivo == arquivo).unwrap_or_else(|| {

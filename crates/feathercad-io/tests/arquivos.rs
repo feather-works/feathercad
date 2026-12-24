@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use feathercad_core::documento::{AlinhaH, AlinhaV, Bloco, Camada, Documento, Geometria, NovaEntidade};
-use feathercad_core::geom::{Ponto, Vertice};
+use feathercad_core::geom::{Ponto, Transf, Vertice};
 use feathercad_io::aci::{aci_para_rgb, rgb_para_aci};
 use feathercad_io::{abrir, gravar, Formato};
 
@@ -1795,6 +1795,14 @@ fn o_que_esta_virado_para_baixo_aparece_espelhado_no_lugar() {
 }
 
 #[test]
+fn a_polilinha_3d_ja_vem_no_lugar_mesmo_com_extrusao() {
+    let v = |x: i32| format!("|0 VERTEX|8 0|10 {x}|20 1|30 2|70 32");
+    let tags = |tipo: i32| format!("0 POLYLINE|8 0|66 1|70 {tipo}|230 -1{}{}|0 SEQEND", v(3), v(5));
+    let g = |tipo| caixa(&geometrias(&abrir(com_entidades("", &tags(tipo)).as_bytes()).unwrap().doc)[0]);
+    assert_eq!((g(8), g(0)), ([3.0, 1.0, 5.0, 1.0], [-5.0, 1.0, -3.0, 1.0]));
+}
+
+#[test]
 fn o_bloco_de_lado_aparece_visto_de_cima_no_lugar_certo() {
     // Extrusão -Y: o X do objeto é o X do desenho, o Y dele é a altura e o Z dele é -Y.
     let tags = "0 INSERT|8 0|2 B|10 100|20 50|30 -7|220 -1|230 0|0 INSERT|8 0|2 FORA|10 100|20 50|30 -7|220 -1|230 0|\
@@ -1822,4 +1830,29 @@ fn bloco_de_lado_que_se_insere_em_si_mesmo_nao_trava() {
     let b = "0 SECTION|2 BLOCKS|0 BLOCK|2 B|10 0|20 0|0 INSERT|8 0|2 B|10 1|20 0|50 1|210 1|230 1|0 LINE|8 0|10 0|20 0|11 1|21 0|0 ENDBLK|0 ENDSEC";
     let a = abrir(com_entidades(b, "0 INSERT|8 0|2 B|10 0|20 0|220 1|230 0").as_bytes()).unwrap();
     assert!(a.doc.blocos().len() <= 5001);
+}
+
+/// O objeto colado volta ao DXF como era, no lugar novo; girado, ele não cabe no `OLE2FRAME`, e avisa.
+#[test]
+fn figura_colada_volta_ao_dxf_como_objeto() {
+    // O cabeçalho do AutoCAD: a marca, os quatro cantos, o resto até 128 bytes e a assinatura do arquivo OLE.
+    let cabeca = format!("310\n8055{}D0CF11E0\n310\n", "00".repeat(126));
+    let a = abrir(colado(1).replacen("310\n", &cabeca, 1).as_bytes()).unwrap();
+    let original = a.doc.entidades()[0].geometria.clone();
+    let gravar_em = |t: &Transf| {
+        let g = feathercad_core::edicao::transformar(&original, t);
+        let nova = NovaEntidade { camada: 0, cor: None, geometria: g.clone(), props: Default::default(), espaco: Default::default() };
+        (g, gravar(&Documento::de_partes(vec![Camada::nova("0", 0xFF_FF_FF)], 0, vec![nova]), Formato::Dxf).unwrap())
+    };
+    let (movida, s) = gravar_em(&Transf::mover(100.0, 0.0));
+    assert!(s.avisos.is_empty(), "{:?}", s.avisos);
+    let aparencia = |g: &Geometria| match g {
+        Geometria::Imagem { origem, u, v, arquivo } => (*origem, *u, *v, feathercad_io::figura::pontos(arquivo).unwrap()),
+        g => panic!("{g:?}"),
+    };
+    assert_eq!(aparencia(&geometrias(&abrir(&s.bytes).unwrap().doc)[0]), aparencia(&movida));
+    // O primeiro canto do cabeçalho também muda: 105 e 9.
+    let canto: String = [105.0f64, 9.0].iter().flat_map(|n| n.to_le_bytes()).map(|b| format!("{b:02X}")).collect();
+    assert!(String::from_utf8(s.bytes).unwrap().contains(&format!("8055{canto}")));
+    assert_eq!(chaves(&gravar_em(&Transf::girar(p(0.0, 0.0), 30.0)).1.avisos), ["aviso.imagemNaoGravada"]);
 }
